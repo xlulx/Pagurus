@@ -70,12 +70,6 @@ fun SettingsRoute(
         onRunTest = linux::runTest,
         onRemove = linux::remove,
         onMaterialYou = settings::updateMaterialYou,
-        chatOptions = settings.chatOptions,
-        onChatOptions = { options ->
-            val previous = settings.chatOptions
-            settings.updateChatOptions(options)
-            ChatController.existing()?.optionsChanged(previous, settings.chatOptions)
-        },
         onOpenDeveloperOptions = {
             context.startActivity(
                 Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -102,8 +96,6 @@ fun SettingsScreen(
     onMaterialYou: (Boolean) -> Unit,
     onOpenDeveloperOptions: () -> Unit,
     modifier: Modifier = Modifier,
-    chatOptions: ChatOptions = ChatOptions(),
-    onChatOptions: (ChatOptions) -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -123,7 +115,6 @@ fun SettingsScreen(
         if (linux.installedVersion != null) {
             Section(stringResource(R.string.settings_agent), width) {
                 AgentSection(agent, onSignOut, onCheckAgent)
-                if (agent.status?.installed == true) AgentChoices(chatOptions, onChatOptions)
             }
         }
 
@@ -230,77 +221,6 @@ private fun AgentSection(agent: AgentUiState, onSignOut: () -> Unit, onCheckAgen
     }
     agent.busy?.let { Text(busyText(it), style = MaterialTheme.typography.bodySmall) }
     agent.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-}
-
-/** The agent's model and permission mode; a change applies to the running chat too. */
-@Composable
-internal fun AgentChoices(options: ChatOptions, onChange: (ChatOptions) -> Unit) {
-    Choice(
-        label = stringResource(R.string.settings_agent_model),
-        hint = stringResource(R.string.settings_agent_model_hint),
-        choices = AppSettings.AGENT_MODELS,
-        selected = options.model,
-        name = { modelName(it) },
-        onSelect = { onChange(options.copy(model = it)) },
-    )
-    Choice(
-        label = stringResource(R.string.settings_agent_mode),
-        hint = modeHint(options.permissionMode),
-        choices = AppSettings.AGENT_MODES,
-        selected = options.permissionMode,
-        name = { modeName(it) },
-        onSelect = { onChange(options.copy(permissionMode = it)) },
-    )
-}
-
-@Composable
-internal fun modelName(model: String?): String =
-    model?.replaceFirstChar { it.uppercase() } ?: stringResource(R.string.settings_agent_model_default)
-
-@Composable
-internal fun modeName(mode: PermissionMode): String = stringResource(
-    when (mode) {
-        PermissionMode.ACCEPT_EDITS -> R.string.mode_accept_edits
-        PermissionMode.PLAN -> R.string.mode_plan
-        PermissionMode.AUTO -> R.string.mode_auto
-        else -> R.string.mode_manual
-    },
-)
-
-@Composable
-private fun modeHint(mode: PermissionMode): String = stringResource(
-    when (mode) {
-        PermissionMode.ACCEPT_EDITS -> R.string.mode_accept_edits_hint
-        PermissionMode.PLAN -> R.string.mode_plan_hint
-        PermissionMode.AUTO -> R.string.mode_auto_hint
-        else -> R.string.mode_manual_hint
-    },
-)
-
-/** A setting with a few values: its label and hint, and the value, which opens a menu. */
-@Composable
-private fun <T> Choice(label: String, hint: String, choices: List<T>, selected: T, name: @Composable (T) -> String, onSelect: (T) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge)
-            Text(hint, style = MaterialTheme.typography.bodySmall)
-        }
-        Box {
-            OutlinedButton(onClick = { open = true }) { Text(name(selected)) }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                for (choice in choices) {
-                    DropdownMenuItem(
-                        text = { Text(name(choice)) },
-                        onClick = {
-                            open = false
-                            if (choice != selected) onSelect(choice)
-                        },
-                    )
-                }
-            }
-        }
-    }
 }
 
 @Composable

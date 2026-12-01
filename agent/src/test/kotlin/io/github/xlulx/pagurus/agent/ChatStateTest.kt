@@ -222,4 +222,11 @@ class ChatStateTest {
         val state = ChatState().userSent("one").userSent("two").reduce(AgentEvent.Exited(1, emptyList()))
         assertTrue(state.queued.isEmpty())
     }
+
+    @Test
+    fun `a turn leaves the context usage against the model's window`() {
+        val context = Fixtures.replay("hello").context!!
+        assertEquals(1_000_000L, context.window)
+        assertTrue(context.tokens > 1000)
+    }
 }

@@ -6,14 +6,18 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import io.github.xlulx.pagurus.agent.AgentEvent
 import io.github.xlulx.pagurus.agent.AgentStatus
 import io.github.xlulx.pagurus.agent.Block
+import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.ChatState
 import io.github.xlulx.pagurus.agent.ConversationStatus
 import io.github.xlulx.pagurus.agent.SessionSummary
+import io.github.xlulx.pagurus.agent.UsageWindow
+import io.github.xlulx.pagurus.ui.AccountUsage
 import io.github.xlulx.pagurus.ui.AgentActions
 import io.github.xlulx.pagurus.ui.AgentBusy
 import io.github.xlulx.pagurus.ui.AgentPane
@@ -114,5 +118,39 @@ class AgentScreenshotTest {
         compose.waitForIdle()
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         File(dir, "agent-8-side-menu.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun save(name: String) {
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private val usage get() = System.currentTimeMillis().let { now ->
+        AccountUsage(
+            listOf(UsageWindow("five_hour", 0.68, now / 1000 + 2 * 3600, "allowed"), UsageWindow("seven_day", 0.21, now / 1000 + 4 * 86400, "allowed")),
+            now - 120_000,
+        )
+    }
+
+    /** The model, effort and permissions sheet. */
+    @Test fun optionsSheet() {
+        assumeTrue(dir != null)
+        compose.setContent {
+            PagurusTheme { Surface { ChatPane(sampleChat(), ChatActions(), options = ChatOptions(model = "sonnet", effort = "high"), usage = usage) } }
+        }
+        save("agent-9-header")
+        compose.onNodeWithText("High · Ask first").performClick()
+        compose.waitForIdle()
+        save("agent-10-options")
+    }
+
+    /** The usage panel. */
+    @Test fun usagePanel() {
+        assumeTrue(dir != null)
+        val state = sampleChat().reduce(AgentEvent.TurnEnded("success", false, null, "s1", 1, 310_000, mapOf("claude-sonnet-5-5" to 1_000_000L)))
+        compose.setContent { PagurusTheme { Surface { ChatPane(state, ChatActions(), options = ChatOptions(model = "sonnet", effort = "high"), usage = usage) } } }
+        compose.onNodeWithContentDescription("Usage").performClick()
+        compose.waitForIdle()
+        save("agent-11-usage")
     }
 }

@@ -50,7 +50,16 @@ fun AgentRoute(linux: LinuxController, agent: AgentController, modifier: Modifie
     val status = agent.state.status
     if (linux.state.installedVersion != null && status != null && status.installed && status.signedIn) {
         val chat = remember { ChatController.get(context) }
-        ChatPane(chat.state, chat.actions, modifier, draft = chat.draft, conversations = chat.conversationList, atLimit = chat.atLimit)
+        ChatPane(
+            chat.state,
+            chat.actions,
+            modifier,
+            draft = chat.draft,
+            conversations = chat.conversationList,
+            atLimit = chat.atLimit,
+            options = chat.options,
+            usage = chat.usage,
+        )
         return
     }
     AgentPane(

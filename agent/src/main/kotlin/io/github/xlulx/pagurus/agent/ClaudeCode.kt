@@ -23,6 +23,9 @@ object ClaudeCode {
     fun downloadedBytes(rootfs: File): Long =
         File(rootfs, DOWNLOADS_DIR.removePrefix("/")).listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0
 
+    /** Effort levels `--effort` takes, lowest first. */
+    val EFFORTS = listOf("low", "medium", "high", "xhigh", "max")
+
     /** The official installer. Updates are left to Claude Code itself. */
     const val INSTALL_URL = "https://claude.ai/install.sh"
 
@@ -62,6 +65,7 @@ object ClaudeCode {
         add("--permission-mode"); add(options.permissionMode.cliName)
         add("--permission-prompt-tool"); add("stdio")
         options.model?.let { add("--model"); add(it) }
+        options.effort?.let { add("--effort"); add(it) }
         options.resume?.let { add("--resume"); add(it) }
         options.appendSystemPrompt?.let { add("--append-system-prompt"); add(it) }
     }

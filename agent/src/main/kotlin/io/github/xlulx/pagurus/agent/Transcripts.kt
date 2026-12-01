@@ -82,8 +82,11 @@ object Transcripts {
     fun read(lines: Sequence<String>, id: String): ChatState {
         var state = ChatState()
         var model: String? = null
+        var effort: String? = null
+        var mode: PermissionMode? = null
         for (line in lines) {
             val json = line.json() ?: continue
+            json.optStringOrNull("permissionMode")?.let(PermissionMode::fromName)?.let { mode = it }
             if (json.optBoolean("isSidechain") || json.optBoolean("isMeta") || json.optBoolean("isCompactSummary")) continue
             when (json.optString("type")) {
                 "user" -> {
@@ -100,11 +103,12 @@ object Transcripts {
                 }
                 "assistant" -> {
                     json.optJSONObject("message")?.optStringOrNull("model")?.let { model = it }
+                    json.optStringOrNull("effort")?.let { effort = it }
                     state = state.reduce(AgentEvent.parse(line))
                 }
             }
         }
-        return state.closed(id, model)
+        return state.closed(id, model, effort, mode)
     }
 
     /**

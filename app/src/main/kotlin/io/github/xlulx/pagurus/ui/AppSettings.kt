@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import io.github.xlulx.pagurus.agent.ChatOptions
+import io.github.xlulx.pagurus.agent.ClaudeCode
 import io.github.xlulx.pagurus.agent.PermissionMode
 import io.github.xlulx.pagurus.terminal.FontSize
 
@@ -19,18 +20,6 @@ class AppSettings(context: Context) {
 
     var terminalFontSize by mutableIntStateOf(prefs.getInt(KEY_FONT_SIZE, FontSize.DEFAULT))
         private set
-
-    /** The agent's model and permission mode; see [AGENT_MODELS] and [AGENT_MODES]. */
-    var chatOptions by mutableStateOf(readChatOptions(prefs))
-        private set
-
-    fun updateChatOptions(options: ChatOptions) {
-        chatOptions = options.copy(resume = null)
-        prefs.edit {
-            if (options.model == null) remove(KEY_AGENT_MODEL) else putString(KEY_AGENT_MODEL, options.model)
-            putString(KEY_AGENT_MODE, options.permissionMode.cliName)
-        }
-    }
 
     fun updateMaterialYou(enabled: Boolean) {
         materialYou = enabled
@@ -47,6 +36,7 @@ class AppSettings(context: Context) {
         private const val KEY_FONT_SIZE = "terminal_font_size"
         private const val KEY_AGENT_MODEL = "agent_model"
         private const val KEY_AGENT_MODE = "agent_permission_mode"
+        private const val KEY_AGENT_EFFORT = "agent_effort"
 
         /** Model aliases Claude Code takes; null is its default for the account. */
         val AGENT_MODELS: List<String?> = listOf(null, "fable", "opus", "sonnet", "haiku")
@@ -54,14 +44,34 @@ class AppSettings(context: Context) {
         /** The permission modes offered. Bypass mode is left out: Claude Code refuses it as root. */
         val AGENT_MODES = listOf(PermissionMode.MANUAL, PermissionMode.ACCEPT_EDITS, PermissionMode.PLAN, PermissionMode.AUTO)
 
-        /** The saved chat options, for code without an [AppSettings] (the chat outlives activities). */
-        fun chatOptions(context: Context): ChatOptions =
-            readChatOptions(context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE))
+        /**
+         * The user's last choices of model, effort and permission mode: what a
+         * new conversation starts with. They are chosen in the chat, per
+         * conversation, not in Settings.
+         */
+        fun chatOptions(context: Context): ChatOptions {
+            val prefs = prefs(context)
+            return ChatOptions(
+                model = prefs.getString(KEY_AGENT_MODEL, null)?.takeIf { it in AGENT_MODELS },
+                permissionMode = prefs.getString(KEY_AGENT_MODE, null)?.let(PermissionMode::fromName)?.takeIf { it in AGENT_MODES }
+                    ?: PermissionMode.MANUAL,
+                effort = prefs.getString(KEY_AGENT_EFFORT, null)?.takeIf { it in ClaudeCode.EFFORTS },
+            )
+        }
 
-        private fun readChatOptions(prefs: android.content.SharedPreferences) = ChatOptions(
-            model = prefs.getString(KEY_AGENT_MODEL, null)?.takeIf { it in AGENT_MODELS },
-            permissionMode = prefs.getString(KEY_AGENT_MODE, null)?.let(PermissionMode::fromName)?.takeIf { it in AGENT_MODES }
-                ?: PermissionMode.MANUAL,
-        )
+        /** Saves what changed from [previous] to [next] as the last choices; other choices stay. */
+        fun saveChatChoices(context: Context, previous: ChatOptions, next: ChatOptions) {
+            prefs(context).edit {
+                if (next.model != previous.model) {
+                    if (next.model in AGENT_MODELS && next.model != null) putString(KEY_AGENT_MODEL, next.model) else remove(KEY_AGENT_MODEL)
+                }
+                if (next.permissionMode != previous.permissionMode) putString(KEY_AGENT_MODE, next.permissionMode.cliName)
+                if (next.effort != previous.effort) {
+                    if (next.effort == null) remove(KEY_AGENT_EFFORT) else putString(KEY_AGENT_EFFORT, next.effort)
+                }
+            }
+        }
+
+        private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
     }
 }

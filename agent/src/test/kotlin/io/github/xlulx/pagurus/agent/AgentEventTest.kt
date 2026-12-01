@@ -124,6 +124,16 @@ class AgentEventTest {
     }
 
     @Test
+    fun `usage windows and the context after a turn`() {
+        val limit = Fixtures.events("hello").filterIsInstance<AgentEvent.RateLimit>().first()
+        assertEquals(listOf("five_hour", "seven_day"), limit.windows.map { it.name })
+        assertTrue(limit.windows.all { it.utilization != null && it.resetsAtEpochSeconds != null && it.status == "allowed" })
+        val turn = Fixtures.events("hello").filterIsInstance<AgentEvent.TurnEnded>().single()
+        assertTrue(turn.contextTokens!! > 1000)
+        assertEquals(mapOf("claude-haiku-5-5" to 1_000_000L), turn.contextWindows)
+    }
+
+    @Test
     fun `a replayed message is not a notice`() {
         val replays = Fixtures.events("hello").filterIsInstance<AgentEvent.UserReplayed>()
         assertEquals(listOf(AgentEvent.UserReplayed("Reply with exactly the word: hello")), replays)
@@ -147,6 +157,8 @@ class AgentEventTest {
         assertTrue(args.contains("--permission-mode plan --permission-prompt-tool stdio --model sonnet --resume abc"))
         assertFalse(ClaudeCode.chatCommand(ChatOptions()).contains("--model"))
         assertFalse(ClaudeCode.chatCommand(ChatOptions()).contains("--append-system-prompt"))
+        assertFalse(ClaudeCode.chatCommand(ChatOptions()).contains("--effort"))
+        assertTrue(ClaudeCode.chatCommand(ChatOptions(effort = "xhigh")).joinToString(" ").contains("--effort xhigh"))
     }
 
     @Test

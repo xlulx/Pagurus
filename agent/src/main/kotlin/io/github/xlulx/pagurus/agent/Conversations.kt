@@ -29,8 +29,11 @@ enum class ConversationStatus {
  */
 class Conversations(
     private val shell: GuestShell,
+    /** The options of a new conversation: the user's last choices. */
     private val options: () -> ChatOptions = { ChatOptions() },
     private val maxWorking: Int = MAX_WORKING,
+    /** The account's usage windows, whenever any conversation reports them. */
+    private val onUsage: (List<UsageWindow>) -> Unit = {},
     private val onChange: () -> Unit = {},
 ) {
     @Volatile
@@ -46,6 +49,15 @@ class Conversations(
 
     /** The conversation on screen. */
     val state: ChatState get() = current.state
+
+    /** The options of the conversation on screen. */
+    val currentOptions: ChatOptions get() = current.options
+
+    /** Changes the options of the conversation on screen; see [AgentChat.setOptions]. */
+    fun setOptions(next: ChatOptions) {
+        current.setOptions(next)
+        onChange()
+    }
 
     /** True while any conversation is working, e.g. to keep the app alive. */
     val anyWorking: Boolean get() = all().any { it.state.working }
@@ -95,11 +107,23 @@ class Conversations(
         return true
     }
 
-    /** Shows an earlier conversation read from its transcript; the next message continues it. */
+    /**
+     * Shows an earlier conversation read from its transcript; the next
+     * message continues it with the model, effort and permission mode it
+     * last ran with.
+     */
     fun open(history: ChatState) = synchronized(switching) {
         val id = history.sessionId ?: return
         if (switchTo(id)) return
-        val chat = newAgentChat()
+        val defaults = options()
+        val chat = newAgentChat(
+            defaults.copy(
+                model = history.model ?: defaults.model,
+                effort = history.effort ?: defaults.effort,
+                // Claude Code refuses bypass mode as root, which it is in the guest.
+                permissionMode = history.permissionMode?.takeIf { it != PermissionMode.BYPASS } ?: defaults.permissionMode,
+            ),
+        )
         chat.open(history)
         leave(chat)
     }
@@ -124,9 +148,9 @@ class Conversations(
         onChange()
     }
 
-    private fun newAgentChat(): AgentChat {
+    private fun newAgentChat(chatOptions: ChatOptions = options()): AgentChat {
         lateinit var chat: AgentChat
-        chat = AgentChat(shell, options) { state -> changed(chat, state) }
+        chat = AgentChat(shell, chatOptions, onUsage) { state -> changed(chat, state) }
         return chat
     }
 
