@@ -191,8 +191,8 @@ private fun ConversationRow(
                 StatusMark(status)
             }
         }
-        // Anchored at the row's end, so the menu opens on the right.
-        Box(Modifier.align(Alignment.TopEnd)) {
+        // Anchored at the row's bottom end, so the menu opens below it, on the right.
+        Box(Modifier.align(Alignment.BottomEnd)) {
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = RoundedCornerShape(16.dp)) {
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.chat_rename)) },
