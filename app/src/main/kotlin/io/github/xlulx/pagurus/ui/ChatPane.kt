@@ -1,0 +1,359 @@
+package io.github.xlulx.pagurus.ui
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import io.github.xlulx.pagurus.R
+import io.github.xlulx.pagurus.agent.AgentEvent
+import io.github.xlulx.pagurus.agent.Block
+import io.github.xlulx.pagurus.agent.ChatItem
+import io.github.xlulx.pagurus.agent.ChatState
+import io.github.xlulx.pagurus.agent.DetailLine
+import io.github.xlulx.pagurus.agent.ToolState
+import io.github.xlulx.pagurus.agent.ToolSummary
+import io.github.xlulx.pagurus.ui.theme.PagurusTheme
+import org.json.JSONObject
+import java.text.DateFormat
+import java.util.Date
+
+/**
+ * The chat with the agent: messages, tool calls as collapsed cards, and at
+ * the bottom the message box, or the oldest permission request in its place.
+ */
+@Composable
+fun ChatPane(state: ChatState, actions: ChatActions, modifier: Modifier = Modifier) {
+    val items = state.topLevel
+    val list = rememberLazyListState()
+    // Follow the conversation as it grows, including streamed text.
+    val lastSize = (items.lastOrNull() as? ChatItem.AssistantText)?.text?.length ?: 0
+    LaunchedEffect(items.size, lastSize, state.permissions.size) {
+        if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1, scrollOffset = Int.MAX_VALUE / 2)
+    }
+    Column(modifier.fillMaxSize().imePadding()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.chat_title), style = MaterialTheme.typography.titleMedium)
+                val details = listOfNotNull(state.model, state.permissionMode?.let { modeName(it) })
+                if (details.isNotEmpty()) {
+                    Text(details.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            TextButton(onClick = actions.newChat, enabled = items.isNotEmpty()) { Text(stringResource(R.string.chat_new)) }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (items.isEmpty()) {
+                Text(
+                    stringResource(R.string.chat_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.Center).widthIn(max = 420.dp).padding(24.dp),
+                )
+            }
+            LazyColumn(
+                state = list,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(items, key = { it.key }) { item -> ChatEntry(item) }
+            }
+        }
+        if (state.working) LinearProgressIndicator(Modifier.fillMaxWidth())
+        state.rateLimited?.let { limit ->
+            val time = limit.resetsAtEpochSeconds?.let { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it * 1000)) }
+            Text(
+                if (time != null) stringResource(R.string.chat_rate_limited, time) else stringResource(R.string.chat_rate_limited_no_time),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        val request = state.permissions.firstOrNull()
+        if (request != null) {
+            PermissionCard(request, waiting = state.permissions.size - 1, actions = actions)
+        } else {
+            MessageBox(working = state.working, actions = actions)
+        }
+    }
+}
+
+@Composable
+private fun ChatEntry(item: ChatItem) {
+    when (item) {
+        is ChatItem.UserMessage -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.widthIn(max = 560.dp).padding(start = 40.dp),
+            ) {
+                SelectionContainer {
+                    Text(item.text, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        is ChatItem.AssistantText -> SelectionContainer {
+            Text(item.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 4.dp))
+        }
+        is ChatItem.Thinking -> ThinkingEntry(item)
+        is ChatItem.ToolCall -> ToolCard(item)
+        is ChatItem.Notice -> Text(
+            item.text,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (item.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun ThinkingEntry(item: ChatItem.Thinking) {
+    var open by rememberSaveable(item.key) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 4.dp, vertical = 2.dp).animateContentSize()) {
+        Text(
+            (if (open) "▾ " else "▸ ") + stringResource(R.string.chat_thinking) + if (item.streaming) "…" else "",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (open && item.text.isNotBlank()) {
+            Text(
+                item.text,
+                style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** A tool call on one line: tool, target and result. Tapping shows its output or diff. */
+@Composable
+private fun ToolCard(item: ChatItem.ToolCall) {
+    var open by rememberSaveable(item.key) { mutableStateOf(false) }
+    val details = remember(item.input, item.output) { ToolSummary.details(item.name, item.input, item.output) }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier.fillMaxWidth().animateContentSize(),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().clickable(enabled = details.isNotEmpty()) { open = !open }.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(if (details.isEmpty()) " " else if (open) "▾" else "▸", style = MaterialTheme.typography.labelMedium)
+            Text(item.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(
+                ToolSummary.target(item.name, item.input).orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            ToolStateMark(item.state)
+        }
+        if (open) {
+            HorizontalDivider()
+            DetailLines(details, Modifier.heightIn(max = 360.dp).padding(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun ToolStateMark(state: ToolState) {
+    when (state) {
+        ToolState.RUNNING -> CircularProgressIndicator(
+            strokeWidth = 2.dp,
+            modifier = Modifier.size(14.dp).semantics { contentDescription = "running" },
+        )
+        ToolState.DONE -> Text("✓", color = MaterialTheme.colorScheme.primary)
+        ToolState.FAILED -> Text("✗ " + stringResource(R.string.chat_tool_failed), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+        ToolState.DENIED -> Text("⊘ " + stringResource(R.string.chat_tool_denied), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+/** Monospaced lines, coloured like a diff; scrolls sideways rather than wrapping. */
+@Composable
+private fun DetailLines(lines: List<DetailLine>, modifier: Modifier = Modifier) {
+    val added = Color(0xFF2E7D32)
+    val removed = MaterialTheme.colorScheme.error
+    SelectionContainer(modifier.verticalScroll(rememberScrollState())) {
+        Column(Modifier.horizontalScroll(rememberScrollState())) {
+            for (line in lines) {
+                Text(
+                    line.text,
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall,
+                    softWrap = false,
+                    color = when (line.kind) {
+                        DetailLine.Kind.ADDED -> added
+                        DetailLine.Kind.REMOVED -> removed
+                        DetailLine.Kind.COMMAND -> MaterialTheme.colorScheme.primary
+                        DetailLine.Kind.PLAIN -> MaterialTheme.colorScheme.onSurface
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** Takes the message box's place while the agent waits for an answer. */
+@Composable
+private fun PermissionCard(request: AgentEvent.PermissionRequest, waiting: Int, actions: ChatActions) {
+    var denying by rememberSaveable(request.requestId) { mutableStateOf(false) }
+    var reason by rememberSaveable(request.requestId) { mutableStateOf("") }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier.fillMaxWidth().padding(8.dp),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.chat_permission_title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                if (waiting > 0) Text(pluralStringResource(R.plurals.chat_permission_more, waiting, waiting), style = MaterialTheme.typography.labelSmall)
+            }
+            Text(request.toolName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            request.description?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            val preview = remember(request.requestId) { permissionPreview(request.toolName, request.input) }
+            if (preview.isNotEmpty()) {
+                Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    DetailLines(preview, Modifier.heightIn(max = 200.dp).padding(8.dp))
+                }
+            }
+            if (denying) {
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text(stringResource(R.string.chat_deny_reason)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { actions.deny(request, reason) }) { Text(stringResource(R.string.chat_deny_confirm)) }
+                    TextButton(onClick = { denying = false }) { Text(stringResource(R.string.agent_sign_in_cancel)) }
+                }
+            } else {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { actions.allow(request) }) { Text(stringResource(R.string.chat_allow)) }
+                    OutlinedButton(onClick = { actions.allowForSession(request) }) { Text(stringResource(R.string.chat_allow_session)) }
+                    TextButton(onClick = { denying = true }) { Text(stringResource(R.string.chat_deny)) }
+                }
+            }
+        }
+    }
+}
+
+/** What a permission request shows of the call: the command, the change or the target. */
+internal fun permissionPreview(toolName: String, input: JSONObject): List<DetailLine> = when (toolName) {
+    "Bash" -> input.optString("command").lines().map { DetailLine("$ $it", DetailLine.Kind.COMMAND) }
+    "Edit", "MultiEdit", "Write" -> buildList {
+        input.optString("file_path").takeIf { it.isNotEmpty() }?.let { add(DetailLine(it, DetailLine.Kind.PLAIN)) }
+        addAll(ToolSummary.details(toolName, input, null).take(PREVIEW_LINES))
+    }
+    else -> ToolSummary.target(toolName, input)?.let { listOf(DetailLine(it, DetailLine.Kind.PLAIN)) }
+        ?: input.toString(2).lines().take(PREVIEW_LINES).map { DetailLine(it, DetailLine.Kind.PLAIN) }
+}
+
+private const val PREVIEW_LINES = 40
+
+@Composable
+private fun MessageBox(working: Boolean, actions: ChatActions) {
+    var text by rememberSaveable { mutableStateOf("") }
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(8.dp),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            placeholder = { Text(stringResource(R.string.chat_hint)) },
+            maxLines = 6,
+            modifier = Modifier.weight(1f),
+        )
+        if (working) {
+            OutlinedButton(onClick = actions.stop) { Text(stringResource(R.string.chat_stop)) }
+        } else {
+            Button(onClick = { actions.send(text); text = "" }, enabled = text.isNotBlank()) { Text(stringResource(R.string.chat_send)) }
+        }
+    }
+}
+
+/** A chat with every kind of entry, for previews and screenshots. */
+internal fun sampleChat(): ChatState {
+    val bash = JSONObject().put("command", "npm test").put("description", "Run the tests")
+    val edit = JSONObject().put("file_path", "/root/sum/src/sum.js").put("old_string", "return a - b").put("new_string", "return a + b")
+    var state = ChatState().userSent("The tests fail, can you fix them?")
+    for (event in listOf(
+        AgentEvent.SessionStarted("s1", "claude-sonnet-5-5", null, "/root", "2.1.333"),
+        AgentEvent.AssistantMessage("m1", listOf(Block.Text("Running the tests.")), null),
+        AgentEvent.AssistantMessage("m1", listOf(Block.ToolUse("t1", "Bash", bash)), null),
+        AgentEvent.ToolResult("t1", "FAIL src/sum.test.js\n  ✕ adds 1 + 2 to equal 3 (3 ms)\nTests: 1 failed, 1 total", true, null),
+        AgentEvent.AssistantMessage("m2", listOf(Block.Thinking("sum subtracts instead of adding.")), null),
+        AgentEvent.AssistantMessage("m2", listOf(Block.Text("`sum` subtracts. Fixing it.")), null),
+        AgentEvent.AssistantMessage("m2", listOf(Block.ToolUse("t2", "Edit", edit)), null),
+        AgentEvent.ToolResult("t2", "The file /root/sum/src/sum.js has been updated.", false, null),
+        AgentEvent.AssistantMessage("m3", listOf(Block.ToolUse("t3", "Bash", bash)), null),
+        AgentEvent.PermissionRequest("r1", "Bash", "t3", bash, "Run the tests", null),
+    )) {
+        state = state.reduce(event)
+    }
+    return state
+}
+
+@Preview(widthDp = 420, heightDp = 760)
+@Composable
+private fun ChatPanePreview() {
+    PagurusTheme { Surface { ChatPane(sampleChat(), ChatActions()) } }
+}

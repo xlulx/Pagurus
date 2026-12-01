@@ -1,0 +1,134 @@
+package io.github.xlulx.pagurus.agent
+
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+/**
+ * The chat with the agent: starts Claude Code on the first message, keeps
+ * the [ChatState] and passes the user's answers on. After Claude Code exits,
+ * the next message continues the same conversation with `--resume`.
+ *
+ * Safe to call from any thread. Starting Claude Code and writing to it run
+ * on a background thread. [onChange] gets every new state, in order, on
+ * whichever thread changed it, while a lock is held: it must not block, so
+ * post to the UI thread.
+ */
+class AgentChat(
+    private val shell: GuestShell,
+    private val options: () -> ChatOptions = { ChatOptions() },
+    private val onChange: (ChatState) -> Unit = {},
+) {
+    private val lock = Any()
+    private val io: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "agent-chat").apply { isDaemon = true } }
+    private var session: AgentSession? = null
+
+    /** Bumped by [newChat], so events of a closed session are dropped. */
+    private var generation = 0
+
+    @Volatile
+    var state = ChatState(running = false)
+        private set
+
+    fun send(text: String) {
+        val message = text.trim()
+        if (message.isEmpty()) return
+        update { it.userSent(message) }
+        io.execute {
+            val current = synchronized(lock) { session?.takeIf { it.isRunning } } ?: start() ?: return@execute
+            write { current.send(message) }
+        }
+    }
+
+    /** Lets the tool run; with [forSession], Claude Code stops asking for calls like it this session. */
+    fun allow(request: AgentEvent.PermissionRequest, forSession: Boolean = false) {
+        update { it.permissionAnswered(request.requestId, allowed = true) }
+        io.execute { write { session?.allow(request, forSession) } }
+    }
+
+    fun deny(request: AgentEvent.PermissionRequest, reason: String? = null) {
+        update { it.permissionAnswered(request.requestId, allowed = false) }
+        io.execute { write { session?.deny(request, reason) } }
+    }
+
+    /**
+     * Applies new [ChatOptions] to the running session (model and permission
+     * mode); a session started later reads them from [options] itself.
+     */
+    fun optionsChanged(previous: ChatOptions, current: ChatOptions) {
+        if (current.permissionMode != previous.permissionMode) update { it.permissionModeChanged(current.permissionMode) }
+        io.execute {
+            val running = synchronized(lock) { session?.takeIf { it.isRunning } } ?: return@execute
+            write {
+                if (current.model != previous.model) running.setModel(current.model)
+                if (current.permissionMode != previous.permissionMode) running.setPermissionMode(current.permissionMode)
+            }
+        }
+    }
+
+    /** Stops the turn in progress. */
+    fun interrupt() {
+        io.execute { write { session?.interrupt() } }
+    }
+
+    /** Ends the session and starts over with an empty chat. */
+    fun newChat() {
+        val old = synchronized(lock) {
+            generation++
+            session.also { session = null }
+        }
+        update { ChatState(running = false) }
+        io.execute { old?.close() }
+    }
+
+    /** Ends the session; the chat stays and the next message resumes it. */
+    fun close() {
+        val old = synchronized(lock) { session }
+        io.execute { old?.close() }
+    }
+
+    /** Starts Claude Code, resuming the conversation if there is one. Runs on [io]. */
+    private fun start(): AgentSession? {
+        val myGeneration = synchronized(lock) { generation }
+        val resume = state.sessionId
+        return try {
+            val started = AgentSession.start(shell, options().copy(resume = resume)) { event ->
+                update(myGeneration) { it.reduce(event) }
+            }
+            synchronized(lock) {
+                if (generation != myGeneration) {
+                    started.close()
+                    return null
+                }
+                session = started
+            }
+            started
+        } catch (e: Exception) {
+            update(myGeneration) { it.failed("Could not start Claude Code: ${e.message ?: e.javaClass.simpleName}") }
+            null
+        }
+    }
+
+    /** Writes to Claude Code; a write to a process that has exited is reported by its Exited event. */
+    private inline fun write(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: java.io.IOException) {
+            // Claude Code exited; AgentSession reports it with an Exited event.
+        }
+    }
+
+    private fun update(change: (ChatState) -> ChatState) = update(null, change)
+
+    private fun update(forGeneration: Int?, change: (ChatState) -> ChatState) {
+        synchronized(lock) {
+            if (forGeneration != null && forGeneration != generation) return
+            state = change(state)
+            onChange(state)
+        }
+    }
+
+    /** Waits until queued work has run; for tests. */
+    internal fun drain() {
+        io.submit {}.get()
+    }
+}

@@ -1,0 +1,120 @@
+package io.github.xlulx.pagurus
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import io.github.xlulx.pagurus.terminal.TerminalTabs
+import io.github.xlulx.pagurus.ui.ChatController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+
+/**
+ * Keeps the app process, and so every Linux session in it, alive while the
+ * app is in the background. Runs while a terminal tab is open or the agent is
+ * working, and stops itself when neither is.
+ *
+ * No wake lock: with the screen off the CPU may sleep and pause work. Holding
+ * one is a battery decision, to come as a setting.
+ *
+ * Type "specialUse": none of the standard types fits a user-started Linux
+ * environment, and dataSync is limited to 6 hours a day from targetSdk 35.
+ */
+class SessionService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        createChannel()
+        ServiceCompat.startForeground(
+            this, NOTIFICATION_ID, notification(TerminalTabs.tabs.value.size, agentWorking()),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            } else {
+                0
+            },
+        )
+        scope.launch {
+            val agent = ChatController.existing()?.working ?: MutableStateFlow(false)
+            combine(TerminalTabs.tabs, agent) { tabs, working -> tabs.size to working }.collect { (tabs, working) ->
+                if (tabs == 0 && !working) {
+                    stopSelf()
+                } else {
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(tabs, working))
+                }
+            }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_EXIT) {
+            ChatController.existing()?.let { it.actions.stop(); it.close() }
+            TerminalTabs.closeAll()
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun createChannel() {
+        val channel = NotificationChannel(CHANNEL_ID, getString(R.string.sessions_channel), NotificationManager.IMPORTANCE_LOW)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    private fun agentWorking() = ChatController.existing()?.working?.value == true
+
+    private fun notification(tabs: Int, agentWorking: Boolean): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val exit = PendingIntent.getService(
+            this, 1, Intent(this, SessionService::class.java).setAction(ACTION_EXIT),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(
+                listOfNotNull(
+                    getString(R.string.sessions_agent_working).takeIf { agentWorking },
+                    resources.getQuantityString(R.plurals.sessions_running, tabs, tabs).takeIf { tabs > 0 },
+                ).joinToString(" · "),
+            )
+            .setContentIntent(open)
+            .addAction(0, getString(R.string.sessions_exit), exit)
+            .setOngoing(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .build()
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "sessions"
+        private const val NOTIFICATION_ID = 1
+        private const val ACTION_EXIT = "io.github.xlulx.pagurus.EXIT"
+
+        /** Starts the service if it is not running; call when a session opens. */
+        fun ensureRunning(context: Context) {
+            ContextCompat.startForegroundService(context, Intent(context, SessionService::class.java))
+        }
+    }
+}

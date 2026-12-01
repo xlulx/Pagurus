@@ -1,0 +1,99 @@
+package io.github.xlulx.pagurus.runtime
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.file.Files
+
+class ProotCommandTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val command = ProotCommand(
+        proot = File("/lib/libproot.so"),
+        loader = File("/lib/libproot-loader.so"),
+        tmpDir = File("/cache/proot-tmp"),
+        rootfs = File("/data/linux/rootfs"),
+    )
+
+    @Test
+    fun `argv runs proot as fake root in the rootfs, then the command in a clean env`() {
+        val argv = command.argv(listOf("/bin/bash", "-c", "true"))
+
+        assertEquals("/lib/libproot.so", argv.first())
+        assertTrue(argv.containsAll(listOf("--kill-on-exit", "--link2symlink", "-0")))
+        assertEquals("/data/linux/rootfs", argv[argv.indexOf("-r") + 1])
+        assertEquals("/root", argv[argv.indexOf("-w") + 1])
+        val env = argv.indexOf("/usr/bin/env")
+        assertEquals("-i", argv[env + 1])
+        assertTrue(argv.subList(env, argv.size).contains("HOME=/root"))
+        assertEquals(listOf("/bin/bash", "-c", "true"), argv.takeLast(3))
+    }
+
+    @Test
+    fun `every bind comes after -b and before the guest command`() {
+        val argv = command.argv(listOf("true"))
+        val env = argv.indexOf("/usr/bin/env")
+        for (bind in ProotCommand.DEFAULT_BINDS) {
+            val i = argv.indexOf(bind)
+            assertTrue(bind, i in 1 until env)
+            assertEquals("-b", argv[i - 1])
+        }
+    }
+
+    @Test
+    fun `stdio binds are only in the terminal set`() {
+        val stdio = listOf("/proc/self/fd/0:/dev/stdin", "/proc/self/fd/1:/dev/stdout", "/proc/self/fd/2:/dev/stderr")
+        assertTrue(stdio.none { it in ProotCommand.DEFAULT_BINDS })
+        assertTrue(ProotCommand.TERMINAL_BINDS.containsAll(stdio + ProotCommand.DEFAULT_BINDS))
+        assertFalse(command.argv(listOf("true")).contains("/proc/self/fd/0:/dev/stdin"))
+    }
+
+    @Test
+    fun `hostEnv points proot at its loader and drops preload variables`() {
+        val env = command.hostEnv(mapOf("LD_PRELOAD" to "/x.so", "LD_LIBRARY_PATH" to "/x", "ANDROID_ROOT" to "/system"))
+        assertEquals("/lib/libproot-loader.so", env["PROOT_LOADER"])
+        assertEquals("/cache/proot-tmp", env["PROOT_TMP_DIR"])
+        assertFalse(env.containsKey("LD_PRELOAD"))
+        assertFalse(env.containsKey("LD_LIBRARY_PATH"))
+        assertEquals("/system", env["ANDROID_ROOT"])
+    }
+
+    @Test
+    fun `resolvConf lists servers, drops zone ids and falls back when empty`() {
+        assertEquals("nameserver 10.0.0.1\nnameserver fe80::1\n", GuestFiles.resolvConf(listOf("10.0.0.1", "fe80::1%wlan0", "10.0.0.1")))
+        assertEquals("nameserver 1.1.1.1\nnameserver 8.8.8.8\n", GuestFiles.resolvConf(emptyList()))
+    }
+
+    @Test
+    fun `installTool writes an executable once and replaces symlinks`() {
+        val rootfs = tmp.newFolder("rootfs2")
+        val outside = tmp.newFile("outside2")
+        File(rootfs, "usr/local/bin").mkdirs()
+        Files.createSymbolicLink(File(rootfs, "usr/local/bin/tool").toPath(), outside.toPath())
+
+        GuestFiles.installTool(rootfs, "tool", "#!/bin/sh\n".toByteArray())
+
+        val tool = File(rootfs, "usr/local/bin/tool")
+        assertEquals("", outside.readText())
+        assertTrue(tool.canExecute())
+        assertEquals("#!/bin/sh\n", tool.readText())
+    }
+
+    @Test
+    fun `writeResolvConf replaces a symlink instead of writing through it`() {
+        val rootfs = tmp.newFolder("rootfs")
+        val outside = tmp.newFile("outside")
+        File(rootfs, "etc").mkdirs()
+        Files.createSymbolicLink(File(rootfs, "etc/resolv.conf").toPath(), outside.toPath())
+
+        GuestFiles.writeResolvConf(rootfs, listOf("9.9.9.9"))
+
+        assertEquals("", outside.readText())
+        assertFalse(Files.isSymbolicLink(File(rootfs, "etc/resolv.conf").toPath()))
+        assertEquals("nameserver 9.9.9.9\n", File(rootfs, "etc/resolv.conf").readText())
+    }
+}

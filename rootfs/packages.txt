@@ -1,0 +1,22 @@
+# Packages in the base rootfs, on top of Debian's "apt" variant (essential
+# packages + apt). Keep this small: users and the agent install the rest.
+
+# HTTPS for apt and the tools below
+ca-certificates
+curl
+
+# Shell and everyday tools
+bash-completion
+less
+nano
+procps
+psmisc
+file
+xz-utils
+unzip
+
+# Version control, which the agent uses on every task
+git
+openssh-client
+
+# Locales beyond C.UTF-8 can be added with the "locales" package

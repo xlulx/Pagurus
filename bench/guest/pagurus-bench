@@ -1,0 +1,67 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Pagurus benchmark, run inside the Linux
+# environment. The app installs it as /usr/local/bin/pagurus-bench.
+#
+#   pagurus-bench [REPO]
+#
+# REPO: a git repository for the git tests (e.g. a shallow clone of a large
+# project); without it they are skipped. Prints the results as JSON and saves
+# them to ~/pagurus-bench-DATE.json. Copy that file to bench/results/ in the
+# Pagurus repository to keep it.
+set -u
+
+repo=${1:-}
+
+now() { date +%s%N; }
+
+# time_ms NAME COMMAND...: runs COMMAND once, records its wall time in ms.
+results=()
+time_ms() {
+  local name=$1; shift
+  local start end
+  start=$(now)
+  if "$@" >/dev/null 2>&1; then
+    end=$(now)
+    local ms=$(( (end - start) / 1000000 ))
+    results+=("\"$name\": $ms")
+    printf '%-28s %8d ms\n' "$name" "$ms" >&2
+  else
+    results+=("\"$name\": null")
+    printf '%-28s %8s\n' "$name" "failed" >&2
+  fi
+}
+
+spawn_200() { for _ in $(seq 200); do /usr/bin/true; done; }
+
+time_ms spawn_true_x200 spawn_200
+if [[ -n $repo && -d $repo/.git ]]; then
+  time_ms git_status git -C "$repo" status
+  time_ms git_log_1000 git -C "$repo" log -1000 --stat
+else
+  echo "git tests skipped (pass a git repository)" >&2
+fi
+time_ms find_usr_files bash -c 'find /usr -type f | wc -l'
+time_ms tar_usr_lib tar -cf /dev/null /usr/lib
+time_ms sha256_200mb bash -c 'head -c 200M /dev/zero | sha256sum'
+
+json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+body=$(IFS=,; echo "${results[*]}")
+out=$(cat <<JSON
+{
+  "date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "backend": "$(json_escape "${PAGURUS_BACKEND:-unknown}")",
+  "device": "$(json_escape "${PAGURUS_DEVICE:-unknown}")",
+  "android": "$(json_escape "${PAGURUS_ANDROID:-unknown}")",
+  "app_version": "$(json_escape "${PAGURUS_APP_VERSION:-unknown}")",
+  "rootfs": "$(json_escape "$(grep -s PAGURUS_ROOTFS_VERSION /etc/pagurus-release | cut -d= -f2)")",
+  "kernel": "$(json_escape "$(uname -r)")",
+  "results_ms": {${body}}
+}
+JSON
+)
+file=$HOME/pagurus-bench-$(date -u +%Y%m%d-%H%M%S).json
+printf '%s\n' "$out" | tee "$file"
+echo "saved to $file" >&2

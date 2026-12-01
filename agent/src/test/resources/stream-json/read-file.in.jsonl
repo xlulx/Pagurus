@@ -1,0 +1,1 @@
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Use the Read tool to read notes.txt in the current directory, then reply with its first word only."}]}}

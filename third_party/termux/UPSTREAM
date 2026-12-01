@@ -1,0 +1,15 @@
+# termux: code taken from https://github.com/termux/termux-app
+# Written by tools/upstream-sync. Edit only the Local modifications section by hand.
+
+url: https://github.com/termux/termux-app
+commit: 8629e632fcb95da272221be327db653fb24befe9
+date: 2026-09-26
+license: Apache-2.0
+files:
+  - terminal-emulator/src/main
+  - terminal-view/src/main
+watch:
+
+## Local modifications
+
+None yet: see patches/termux/.

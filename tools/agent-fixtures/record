@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Records Claude Code stream-json sessions as test fixtures for :agent.
+
+Runs a few short tasks with the signed-in `claude` on PATH, in temporary
+directories, and writes NAME.in.jsonl (what was sent) and NAME.out.jsonl
+(what Claude Code printed) to the output directory, default
+agent/src/test/resources/stream-json. Paths are rewritten to /root/project
+and lists that depend on the machine (tools, skills, plugins) are trimmed.
+
+Each run costs a few cents of usage. Check the result for anything personal
+before committing it.
+
+    tools/agent-fixtures/record [--model haiku] [--out DIR] [NAME...]
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+TOOLS = {"Task", "AskUserQuestion", "Bash", "Edit", "Glob", "Grep", "NotebookEdit", "Read", "TodoWrite", "WebFetch", "WebSearch", "Write"}
+COMMANDS = {"clear", "compact", "context", "model", "init", "review", "security-review"}
+AGENTS = {"general-purpose", "Explore", "Plan"}
+
+
+def user(text):
+    return {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}}
+
+
+def kind(o):
+    return o.get("type")
+
+
+def is_result(o):
+    return kind(o) == "result"
+
+
+def first_delta(o):
+    return kind(o) == "stream_event" and o["event"].get("type") == "content_block_delta"
+
+
+# name: (steps, answer to permission requests); a step is (line to send, when to send the next one)
+SESSIONS = {
+    "hello": ([(user("Reply with exactly the word: hello"), is_result)], None),
+    "read-file": ([(user("Use the Read tool to read notes.txt in the current directory, then reply with its first word only."), is_result)], None),
+    "bash-allowed": ([(user("Use the Bash tool to run exactly this command: touch made-by-agent.txt. Then reply with: done."), is_result)], "allow"),
+    "bash-denied": ([(user("Use the Bash tool to run exactly this command: touch made-by-agent.txt. If you cannot, reply with: denied."), is_result)], "deny"),
+    "two-turns": ([(user("Remember the number 7. Reply with: ok"), is_result),
+                   (user("What number did I ask you to remember? Reply with the digit only."), is_result)], None),
+    "interrupt": ([(user("Write a 400 word story about a hermit crab."), first_delta),
+                   ({"type": "control_request", "request_id": "pagurus-1", "request": {"subtype": "interrupt"}}, is_result)], None),
+}
+
+
+def record(name, model, out_dir):
+    steps, answer = SESSIONS[name]
+    work = tempfile.mkdtemp(prefix="pagurus-fixture-")
+    with open(os.path.join(work, "notes.txt"), "w") as f:
+        f.write("pagurus is a hermit crab\n")
+    command = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+               "--include-partial-messages", "--permission-mode", "manual", "--permission-prompt-tool", "stdio",
+               "--model", model]
+    process = subprocess.Popen(command, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True, bufsize=1)
+    sent, got = [], []
+
+    def send(o):
+        line = json.dumps(o)
+        sent.append(line)
+        process.stdin.write(line + "\n")
+        process.stdin.flush()
+
+    step = 0
+    send(steps[0][0])
+    for line in process.stdout:
+        line = line.rstrip("\n")
+        if not line:
+            continue
+        got.append(line)
+        o = json.loads(line)
+        if kind(o) == "control_request" and o["request"].get("subtype") == "can_use_tool":
+            if answer == "allow":
+                response = {"behavior": "allow", "updatedInput": o["request"].get("input", {})}
+            else:
+                response = {"behavior": "deny", "message": "The user denied this tool call."}
+            send({"type": "control_response", "response": {"subtype": "success", "request_id": o["request_id"], "response": response}})
+        if steps[step][1](o):
+            step += 1
+            if step == len(steps):
+                break
+            send(steps[step][0])
+    process.stdin.close()
+    process.wait(60)
+    shutil.rmtree(work, ignore_errors=True)
+    with open(os.path.join(out_dir, name + ".in.jsonl"), "w") as f:
+        f.write("\n".join(sent) + "\n")
+    with open(os.path.join(out_dir, name + ".out.jsonl"), "w") as f:
+        f.write("\n".join(scrub(got, work)) + "\n")
+    print(f"{name}: {len(got)} lines, exit {process.returncode}")
+
+
+def scrub(lines, work):
+    home = os.path.expanduser("~")
+    project_key = re.sub(r"[^A-Za-z0-9]", "-", work)
+    text = "\n".join(lines).replace(project_key, "-root-project").replace(work, "/root/project").replace(home, "/root")
+    # Streamed tool input can split the path across deltas; check by hand when the result differs.
+    out = []
+    for line in text.split("\n"):
+        o = json.loads(line)
+        if kind(o) == "system" and o.get("subtype") == "init":
+            o.pop("messaging_socket_path", None)
+            o["tools"] = [t for t in o.get("tools", []) if t in TOOLS]
+            o["slash_commands"] = [c for c in o.get("slash_commands", []) if c in COMMANDS]
+            o["agents"] = [a for a in o.get("agents", []) if a in AGENTS]
+            o["skills"] = []
+            o["plugins"] = []
+            o["mcp_servers"] = []
+        out.append(json.dumps(o, ensure_ascii=False, separators=(",", ":")))
+    return out
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--model", default="haiku")
+    parser.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "../../agent/src/test/resources/stream-json"))
+    parser.add_argument("names", nargs="*", default=list(SESSIONS))
+    args = parser.parse_args()
+    if shutil.which("claude") is None:
+        sys.exit("claude is not on PATH")
+    os.makedirs(args.out, exist_ok=True)
+    for name in args.names:
+        record(name, args.model, args.out)
+
+
+if __name__ == "__main__":
+    main()

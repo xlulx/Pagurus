@@ -1,0 +1,148 @@
+package io.github.xlulx.pagurus.agent
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+
+class AgentChatTest {
+    /** A Claude Code that prints [fixture] after reading [linesIn] lines, saving them to [received]. */
+    private class FakeClaude(val fixture: String, val linesIn: Int, val received: File) : GuestShell {
+        val commands = CopyOnWriteArrayList<List<String>>()
+        override fun start(command: List<String>): Process {
+            commands += command
+            val script = buildString {
+                repeat(linesIn) { append("IFS= read -r line; printf '%s\\n' \"\$line\" >> '${received.path}'; ") }
+                append("cat '${Fixtures.file("$fixture.out.jsonl").path}'")
+            }
+            return ProcessBuilder("sh", "-c", script).start()
+        }
+    }
+
+    private fun awaitState(chat: AgentChat, done: (ChatState) -> Boolean): ChatState {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (!done(chat.state)) {
+            check(System.nanoTime() < deadline) { "timed out in ${chat.state}" }
+            Thread.sleep(20)
+        }
+        return chat.state
+    }
+
+    @Test
+    fun `a message starts Claude Code and the answer comes in`() {
+        val received = File.createTempFile("agent-in", ".jsonl")
+        try {
+            val shell = FakeClaude("hello", 1, received)
+            val states = CopyOnWriteArrayList<ChatState>()
+            val chat = AgentChat(shell, { ChatOptions(model = "haiku") }) { states += it }
+            chat.send("  Reply with exactly the word: hello ")
+            val state = awaitState(chat) { !it.running && it.sessionId != null }
+
+            assertEquals(listOf("Reply with exactly the word: hello", "hello"), state.items.mapNotNull { (it as? ChatItem.UserMessage)?.text ?: (it as? ChatItem.AssistantText)?.text })
+            assertTrue(states.first().working)
+            assertEquals(ClaudeCode.chatCommand(ChatOptions(model = "haiku")), shell.commands.single())
+            assertEquals("Reply with exactly the word: hello", JSONObject(received.readText()).getJSONObject("message").getJSONArray("content").getJSONObject(0).getString("text"))
+        } finally {
+            received.delete()
+        }
+    }
+
+    @Test
+    fun `after Claude Code exits the next message resumes the session`() {
+        val received = File.createTempFile("agent-in", ".jsonl")
+        try {
+            val shell = FakeClaude("hello", 1, received)
+            val chat = AgentChat(shell)
+            chat.send("one")
+            val sessionId = awaitState(chat) { !it.running && it.sessionId != null }.sessionId!!
+            chat.send("two")
+            awaitState(chat) { shell.commands.size == 2 && !it.running && !it.working }
+            assertTrue(shell.commands[1].containsAll(listOf("--resume", sessionId)))
+        } finally {
+            received.delete()
+        }
+    }
+
+    @Test
+    fun `answers go to Claude Code and update the chat`() {
+        val received = File.createTempFile("agent-in", ".jsonl")
+        try {
+            val chat = AgentChat(FakeClaude("bash-denied", 2, received))
+            chat.send("run it")
+            // The fake prints everything only after reading both lines, so answer the recorded request up front.
+            val request = Fixtures.events("bash-denied").filterIsInstance<AgentEvent.PermissionRequest>().single()
+            chat.deny(request, "use echo instead")
+            val state = awaitState(chat) { !it.running && it.sessionId != null }
+            val answer = JSONObject(received.readLines()[1]).getJSONObject("response").getJSONObject("response")
+            assertEquals("deny", answer.getString("behavior"))
+            assertEquals("${AgentInput.DENIED} use echo instead", answer.getString("message"))
+            assertTrue(state.permissions.isEmpty())
+        } finally {
+            received.delete()
+        }
+    }
+
+    @Test
+    fun `changed options go to the running session`() {
+        val received = File.createTempFile("agent-in", ".jsonl")
+        try {
+            // Reads three lines: the message, then the model and the mode.
+            val chat = AgentChat(FakeClaude("hello", 3, received))
+            chat.send("hi")
+            chat.drain()
+            val before = ChatOptions()
+            chat.optionsChanged(before, before.copy(model = "opus", permissionMode = PermissionMode.ACCEPT_EDITS))
+            assertEquals(PermissionMode.ACCEPT_EDITS, chat.state.permissionMode)
+            awaitState(chat) { !it.running && it.sessionId != null }
+            val requests = received.readLines().drop(1).map { JSONObject(it).getJSONObject("request") }
+            assertEquals(listOf("set_model", "set_permission_mode"), requests.map { it.getString("subtype") })
+            assertEquals("opus", requests[0].getString("model"))
+            assertEquals("acceptEdits", requests[1].getString("mode"))
+        } finally {
+            received.delete()
+        }
+    }
+
+    @Test
+    fun `a new chat drops the old session's events`() {
+        val chat = AgentChat({ ProcessBuilder("sh", "-c", "sleep 1; echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"old\"}'").start() })
+        chat.send("hi")
+        chat.drain()
+        chat.newChat()
+        Thread.sleep(1500)
+        assertTrue(chat.state.items.isEmpty())
+        assertNull(chat.state.sessionId)
+        assertFalse(chat.state.working)
+    }
+
+    @Test
+    fun `a Claude Code that cannot start says so`() {
+        val chat = AgentChat({ throw java.io.IOException("the Linux environment is not installed") })
+        chat.send("hi")
+        chat.drain()
+        val notice = chat.state.items.last() as ChatItem.Notice
+        assertTrue(notice.isError)
+        assertTrue(notice.text.contains("not installed"))
+        assertFalse(chat.state.working)
+    }
+
+    @Test
+    fun `session rules keep only allow rules, for this session`() {
+        val request = Fixtures.events("bash-allowed").filterIsInstance<AgentEvent.PermissionRequest>().single()
+        val rules = AgentInput.sessionRules(request.suggestions)
+        assertEquals(1, rules.length())
+        val rule = rules.getJSONObject(0)
+        assertEquals("addRules", rule.getString("type"))
+        assertEquals("session", rule.getString("destination"))
+        assertEquals("touch made-by-agent.txt", rule.getJSONArray("rules").getJSONObject(0).getString("ruleContent"))
+        assertEquals("localSettings", request.suggestions!!.getJSONObject(0).getString("destination"))
+        assertEquals(0, AgentInput.sessionRules(null).length())
+        assertEquals(0, AgentInput.sessionRules(JSONArray().put(JSONObject().put("type", "setMode"))).length())
+    }
+}

@@ -1,0 +1,22 @@
+# droiddeck: code taken from https://github.com/Droid-Deck/DroidDeck
+# Written by tools/upstream-sync. Edit only the Local modifications section by hand.
+
+url: https://github.com/Droid-Deck/DroidDeck
+commit: 72c8b8426d106a839bc0fb36c603c066f8344e3e
+date: 2026-11-30
+license: GPL-3.0
+files:
+  - tools/proot
+watch:
+  - tools/ci/toolchains.env
+  - tools/nativeguest
+  - app/src/main/java/com/droiddeck/launcher/runtime
+  - app/src/main/java/com/droiddeck/launcher/agent
+  - app/src/main/java/com/droiddeck/launcher/core/WirelessAdbFix.kt
+  - app/src/main/java/com/droiddeck/launcher/core/PhantomProcessLimit.kt
+  - app/src/main/cpp/waylandcomp
+
+## Local modifications
+
+- 0001-proot-source-dir.patch: build.sh can use a local termux/proot git
+  checkout (PROOT_SOURCE_DIR) instead of downloading the archive.

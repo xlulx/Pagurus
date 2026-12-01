@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="terminal_no_tabs">No terminal open. Tap + to start a shell.</string>
+</resources>

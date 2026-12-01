@@ -1,0 +1,343 @@
+package io.github.xlulx.pagurus.ui
+
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import io.github.xlulx.pagurus.R
+import io.github.xlulx.pagurus.adb.PhantomProcesses
+import io.github.xlulx.pagurus.agent.AgentStatus
+import io.github.xlulx.pagurus.agent.ChatOptions
+import io.github.xlulx.pagurus.agent.PermissionMode
+import io.github.xlulx.pagurus.ui.theme.PagurusTheme
+import io.github.xlulx.pagurus.ui.theme.materialYouAvailable
+
+/** Settings: the Linux environment, appearance, Android's limits, about. */
+@Composable
+fun SettingsRoute(
+    linux: LinuxController,
+    agent: AgentController,
+    settings: AppSettings,
+    version: String,
+    nativeInfo: String,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    SettingsScreen(
+        linux = linux.state,
+        agent = agent.state,
+        onSignOut = agent::signOut,
+        onCheckAgent = agent::refresh,
+        materialYou = settings.materialYou,
+        phantom = remember { PhantomProcesses.status(context) },
+        version = version,
+        nativeInfo = nativeInfo,
+        onInstall = linux::install,
+        onInstallFromFile = linux::installFromFile,
+        onRunTest = linux::runTest,
+        onRemove = linux::remove,
+        onMaterialYou = settings::updateMaterialYou,
+        chatOptions = settings.chatOptions,
+        onChatOptions = { options ->
+            val previous = settings.chatOptions
+            settings.updateChatOptions(options)
+            ChatController.existing()?.optionsChanged(previous, settings.chatOptions)
+        },
+        onOpenDeveloperOptions = {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        },
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun SettingsScreen(
+    linux: LinuxUiState,
+    agent: AgentUiState,
+    onSignOut: () -> Unit,
+    onCheckAgent: () -> Unit,
+    materialYou: Boolean,
+    phantom: PhantomProcesses.Status,
+    version: String,
+    nativeInfo: String,
+    onInstall: () -> Unit,
+    onInstallFromFile: () -> Unit,
+    onRunTest: () -> Unit,
+    onRemove: () -> Unit,
+    onMaterialYou: (Boolean) -> Unit,
+    onOpenDeveloperOptions: () -> Unit,
+    modifier: Modifier = Modifier,
+    chatOptions: ChatOptions = ChatOptions(),
+    onChatOptions: (ChatOptions) -> Unit = {},
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        val width = Modifier.fillMaxWidth().widthIn(max = 720.dp)
+        Text(stringResource(R.string.nav_settings), style = MaterialTheme.typography.headlineMedium, modifier = width)
+
+        Section(stringResource(R.string.settings_linux), width) {
+            LinuxSection(linux, onInstall, onInstallFromFile, onRunTest, onRemove)
+        }
+
+        if (linux.installedVersion != null) {
+            Section(stringResource(R.string.settings_agent), width) {
+                AgentSection(agent, onSignOut, onCheckAgent)
+                if (agent.status?.installed == true) AgentChoices(chatOptions, onChatOptions)
+            }
+        }
+
+        Section(stringResource(R.string.settings_appearance), width) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.settings_material_you), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        stringResource(
+                            if (materialYouAvailable) R.string.settings_material_you_hint else R.string.settings_material_you_unavailable,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(checked = materialYou, onCheckedChange = onMaterialYou, enabled = materialYouAvailable)
+            }
+        }
+
+        if (phantom == PhantomProcesses.Status.ACTIVE) {
+            Section(stringResource(R.string.phantom_title), width) {
+                Text(stringResource(R.string.phantom_body), style = MaterialTheme.typography.bodyMedium)
+                if (PhantomProcesses.hasDeveloperOption()) {
+                    Text(stringResource(R.string.phantom_steps_14), style = MaterialTheme.typography.bodyMedium)
+                    Button(onClick = onOpenDeveloperOptions) { Text(stringResource(R.string.phantom_open_developer)) }
+                } else {
+                    Text(stringResource(R.string.phantom_steps_12), style = MaterialTheme.typography.bodyMedium)
+                    SelectionContainer {
+                        Text(
+                            PhantomProcesses.ADB_COMMANDS.joinToString("\n"),
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        )
+                    }
+                }
+            }
+        }
+
+        Section(stringResource(R.string.settings_about), width) {
+            Text("${stringResource(R.string.app_name)} $version", style = MaterialTheme.typography.bodyMedium)
+            Text(nativeInfo, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** Install / test / remove, used by Settings and by the terminal pane. */
+@Composable
+fun LinuxSection(
+    linux: LinuxUiState,
+    onInstall: () -> Unit,
+    onInstallFromFile: () -> Unit,
+    onRunTest: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            linux.installedVersion?.let { stringResource(R.string.env_installed, it) }
+                ?: stringResource(R.string.env_not_installed),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        if (linux.installedVersion == null) {
+            Text(stringResource(R.string.env_install_hint), style = MaterialTheme.typography.bodyMedium)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val idle = linux.busy == null
+            if (linux.installedVersion == null) {
+                Button(onClick = onInstall, enabled = idle) { Text(stringResource(R.string.env_install)) }
+                TextButton(onClick = onInstallFromFile, enabled = idle) { Text(stringResource(R.string.env_install_file)) }
+            } else {
+                Button(onClick = onRunTest, enabled = idle) { Text(stringResource(R.string.env_run_test)) }
+                OutlinedButton(onClick = onRemove, enabled = idle) { Text(stringResource(R.string.env_remove)) }
+            }
+        }
+        linux.busy?.let { Text(busyText(it), style = MaterialTheme.typography.bodyMedium) }
+        if (linux.output.isNotEmpty()) {
+            Text(
+                linux.output,
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+/** The agent's state in Settings: version, account, sign out. */
+@Composable
+private fun AgentSection(agent: AgentUiState, onSignOut: () -> Unit, onCheckAgent: () -> Unit) {
+    val status = agent.status
+    Text(
+        when {
+            status == null -> stringResource(R.string.agent_checking)
+            !status.installed -> stringResource(R.string.agent_not_installed)
+            status.signedIn -> stringResource(R.string.agent_signed_in, status.version ?: "Claude Code")
+            else -> stringResource(R.string.agent_signed_out, status.version ?: "Claude Code")
+        },
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (status?.signedIn == true) {
+            OutlinedButton(onClick = onSignOut, enabled = agent.busy == null) { Text(stringResource(R.string.agent_sign_out)) }
+        }
+        TextButton(onClick = onCheckAgent, enabled = agent.busy == null) { Text(stringResource(R.string.agent_check)) }
+    }
+    agent.busy?.let { Text(busyText(it), style = MaterialTheme.typography.bodySmall) }
+    agent.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+}
+
+/** The agent's model and permission mode; a change applies to the running chat too. */
+@Composable
+internal fun AgentChoices(options: ChatOptions, onChange: (ChatOptions) -> Unit) {
+    Choice(
+        label = stringResource(R.string.settings_agent_model),
+        hint = stringResource(R.string.settings_agent_model_hint),
+        choices = AppSettings.AGENT_MODELS,
+        selected = options.model,
+        name = { modelName(it) },
+        onSelect = { onChange(options.copy(model = it)) },
+    )
+    Choice(
+        label = stringResource(R.string.settings_agent_mode),
+        hint = modeHint(options.permissionMode),
+        choices = AppSettings.AGENT_MODES,
+        selected = options.permissionMode,
+        name = { modeName(it) },
+        onSelect = { onChange(options.copy(permissionMode = it)) },
+    )
+}
+
+@Composable
+internal fun modelName(model: String?): String =
+    model?.replaceFirstChar { it.uppercase() } ?: stringResource(R.string.settings_agent_model_default)
+
+@Composable
+internal fun modeName(mode: PermissionMode): String = stringResource(
+    when (mode) {
+        PermissionMode.ACCEPT_EDITS -> R.string.mode_accept_edits
+        PermissionMode.PLAN -> R.string.mode_plan
+        PermissionMode.AUTO -> R.string.mode_auto
+        else -> R.string.mode_manual
+    },
+)
+
+@Composable
+private fun modeHint(mode: PermissionMode): String = stringResource(
+    when (mode) {
+        PermissionMode.ACCEPT_EDITS -> R.string.mode_accept_edits_hint
+        PermissionMode.PLAN -> R.string.mode_plan_hint
+        PermissionMode.AUTO -> R.string.mode_auto_hint
+        else -> R.string.mode_manual_hint
+    },
+)
+
+/** A setting with a few values: its label and hint, and the value, which opens a menu. */
+@Composable
+private fun <T> Choice(label: String, hint: String, choices: List<T>, selected: T, name: @Composable (T) -> String, onSelect: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            Text(hint, style = MaterialTheme.typography.bodySmall)
+        }
+        Box {
+            OutlinedButton(onClick = { open = true }) { Text(name(selected)) }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                for (choice in choices) {
+                    DropdownMenuItem(
+                        text = { Text(name(choice)) },
+                        onClick = {
+                            open = false
+                            if (choice != selected) onSelect(choice)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Card(modifier) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            content()
+        }
+    }
+}
+
+private const val MB = 1024L * 1024L
+
+@Composable
+private fun busyText(busy: Busy): String = when (busy) {
+    Busy.Checking -> stringResource(R.string.env_checking)
+    is Busy.Downloading -> stringResource(R.string.env_downloading, busy.done / MB, busy.total / MB)
+    Busy.Copying -> stringResource(R.string.env_installing)
+    is Busy.Unpacking -> pluralStringResource(R.plurals.env_unpacking, busy.files, busy.files)
+    Busy.Running -> stringResource(R.string.env_running)
+    Busy.Removing -> stringResource(R.string.env_removing)
+}
+
+@Preview(widthDp = 400, heightDp = 900)
+@Composable
+private fun SettingsScreenPreview() {
+    PagurusTheme {
+        SettingsScreen(
+            linux = LinuxUiState(installedVersion = "1"),
+            agent = AgentUiState(AgentStatus(true, "2.1.333 (Claude Code)", true, "claude.ai")),
+            onSignOut = {}, onCheckAgent = {},
+            materialYou = false,
+            phantom = PhantomProcesses.Status.ACTIVE,
+            version = "0.0.0-dev",
+            nativeInfo = "native: ok",
+            onInstall = {}, onInstallFromFile = {}, onRunTest = {}, onRemove = {}, onMaterialYou = {}, onOpenDeveloperOptions = {},
+        )
+    }
+}

@@ -1,0 +1,124 @@
+import javax.inject.Inject
+
+plugins {
+    alias(libs.plugins.android.library)
+}
+
+android {
+    namespace = "io.github.xlulx.pagurus.runtime"
+
+    // Tools the app installs into the rootfs at every start (GuestFiles.installTool).
+    sourceSets {
+        getByName("main") {
+            assets.directories += rootProject.file("bench/guest").path
+        }
+    }
+
+    defaultConfig {
+        externalNativeBuild {
+            cmake {
+                arguments += "-DANDROID_STL=none"
+            }
+        }
+    }
+
+    // All native code (later: proot, the fast path, the native hook) is built
+    // from the top-level native/ directory.
+    externalNativeBuild {
+        cmake {
+            path = file("../native/CMakeLists.txt")
+            version = providers.gradleProperty("pagurus.cmakeVersion").get()
+        }
+    }
+}
+
+/**
+ * Builds proot and its loader from DroidDeck's proot tree (third_party/droiddeck)
+ * with our patches applied, using DroidDeck's own build.sh. The results are
+ * packaged as libproot.so and libproot-loader.so so they can be exec'd from the
+ * app's native library directory.
+ */
+abstract class BuildProot : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val upstreamSources: DirectoryProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val patches: ConfigurableFileCollection
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val syncScript: RegularFileProperty
+
+    @get:Internal
+    abstract val ndkDirectory: DirectoryProperty
+
+    @get:Input
+    abstract val ndkVersion: Property<String>
+
+    /** Optional termux/proot checkout, for hosts that cannot download GitHub archives. */
+    @get:Input
+    @get:Optional
+    abstract val prootSourceDir: Property<String>
+
+    @get:Internal
+    abstract val workDirectory: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @get:Inject
+    abstract val exec: ExecOperations
+
+    @TaskAction
+    fun build() {
+        val src = workDirectory.dir("src").get().asFile
+        exec.exec {
+            commandLine("python3", "-I", syncScript.get().asFile.path, "apply", "droiddeck", src.path)
+        }
+        val abiDir = outputDirectory.dir("arm64-v8a").get().asFile
+        abiDir.deleteRecursively()
+        abiDir.mkdirs()
+        exec.exec {
+            commandLine("bash", File(src, "tools/proot/build.sh").path, abiDir.path)
+            environment("NDK", ndkDirectory.get().asFile.path)
+            prootSourceDir.orNull?.let { environment("PROOT_SOURCE_DIR", it) }
+        }
+    }
+}
+
+val buildProot = tasks.register<BuildProot>("buildProot") {
+    val root = rootProject.layout.projectDirectory
+    upstreamSources.set(root.dir("third_party/droiddeck/src"))
+    patches.from(root.dir("patches/droiddeck"))
+    syncScript.set(root.file("tools/upstream-sync"))
+    ndkDirectory.set(androidComponents.sdkComponents.ndkDirectory)
+    ndkVersion.set(providers.gradleProperty("pagurus.ndkVersion"))
+    prootSourceDir.set(providers.gradleProperty("pagurus.prootSourceDir"))
+    workDirectory.set(layout.buildDirectory.dir("proot/work"))
+    outputDirectory.set(layout.buildDirectory.dir("proot/jniLibs"))
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(buildProot, BuildProot::outputDirectory)
+    }
+}
+
+// File names in a rootfs are UTF-8; make the test JVM's file name encoding
+// match Android's, whatever the build host's locale is.
+tasks.withType<Test>().configureEach {
+    environment("LC_ALL", "C.UTF-8")
+    environment("PAGURUS_TEST_ROOTFS", providers.environmentVariable("PAGURUS_TEST_ROOTFS").getOrElse(""))
+}
+
+dependencies {
+    implementation(project(":core"))
+    // Rootfs archives are .tar.xz (see rootfs/build.sh).
+    implementation(libs.commons.compress)
+    implementation(libs.xz)
+    testImplementation(libs.junit)
+    // Android's org.json is a stub in local unit tests.
+    testImplementation(libs.org.json)
+}

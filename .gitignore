@@ -1,0 +1,27 @@
+# Gradle and build output
+.gradle/
+.kotlin/
+build/
+/local.properties
+/captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Signing keys and secrets must never be committed. The real release key
+# lives only in GitHub secrets; the public dev key is the one exception.
+*.jks
+*.keystore
+*.p12
+*.pem
+*.adbkey
+key.properties
+!app/keystores/dev.jks
+__pycache__/

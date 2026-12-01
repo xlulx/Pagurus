@@ -1,0 +1,63 @@
+# Builds the dev APK and runs the unit tests and lint.
+#
+# Runs on pull requests, on pushes to main that change code, and when started
+# by hand (Actions > CI > Run workflow). Pushes that only touch documentation
+# use no Actions minutes.
+#
+# Third-party actions are pinned to commits so a moved tag cannot change what
+# runs here.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      # The runner's preinstalled SDK has the platform and build tools; the
+      # NDK and CMake versions in gradle.properties are installed on demand.
+      # proot's loader build needs an awk with strtonum (see
+      # third_party/droiddeck/src/tools/proot/build.sh).
+      - name: Install gawk
+        run: command -v gawk >/dev/null || sudo apt-get install -y -q gawk
+
+      - name: Check third_party patches and test tools
+        run: |
+          tools/upstream-sync check
+          python3 -m unittest discover -s tools/tests
+
+      - name: Build, test and lint
+        run: ./gradlew assembleDevDebug testDevDebugUnitTest testDebugUnitTest lintDevDebug
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pagurus-dev-debug
+          path: |
+            app/build/outputs/apk/dev/debug/*.apk
+            **/build/reports/lint-results-*.html
+          retention-days: 14
+          if-no-files-found: ignore

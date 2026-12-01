@@ -1,0 +1,36 @@
+# rootfs
+
+The Debian arm64 (trixie) userland that Pagurus runs under proot.
+
+| File | What |
+|---|---|
+| `build.sh` | Builds it with mmdebstrap: `sudo rootfs/build.sh OUTDIR VERSION` |
+| `packages.txt` | Packages on top of Debian's `apt` variant |
+| `setup.sh` | Runs once inside the new rootfs: locale, apt sources, placeholders |
+| `overlay/` | Files copied into the rootfs as they are |
+
+The `Rootfs` workflow (`.github/workflows/rootfs.yml`, started by hand)
+builds it and publishes `pagurus-rootfs-VERSION.tar.xz`, its `.sha256` and
+the package list as the release `rootfs-VERSION` of the public
+`xlulx/Pagurus-Components` repository, then updates the `rootfs` entry of its
+`catalog.json` (`tools/components/update-catalog`), which the app reads.
+
+## Choices for running under proot
+
+- **Root.** Everything runs as proot's fake root, so the agent's home is
+  `/root`. `sudo` is a small script that just runs the command.
+- **apt** fetches as root (`APT::Sandbox::User "root"`): proot cannot really
+  switch to the `_apt` user. Recommended packages are not installed by default.
+- **Locale** is `C.UTF-8`, which needs no generated locale data.
+- **DNS and host name**: `/etc/resolv.conf`, `/etc/hostname` and `/etc/hosts`
+  are placeholders; the app writes them when it starts the environment.
+- `/etc/pagurus-release` records the rootfs version.
+
+## Building locally on x86
+
+```bash
+sudo apt-get install mmdebstrap qemu-user-static binfmt-support arch-test
+# (on newer Ubuntu: qemu-user-binfmt instead of qemu-user-static binfmt-support)
+arch-test arm64        # must print "arm64: ok"
+sudo rootfs/build.sh /tmp/rootfs 1
+```

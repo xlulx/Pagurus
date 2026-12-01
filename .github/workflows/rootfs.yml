@@ -1,0 +1,103 @@
+# Builds the Debian arm64 rootfs and publishes it to the public
+# xlulx/Pagurus-Components repository: a release tagged rootfs-VERSION, and
+# the rootfs entry of catalog.json, which the app reads to download it.
+#
+# Runs ONLY when started by hand: Actions > Rootfs > Run workflow, with a
+# version such as 1 or 2. A build takes roughly 5-10 minutes on an x86
+# runner (arm64 is emulated with qemu).
+#
+# Repository secret (Settings > Secrets and variables > Actions):
+#   COMPONENTS_TOKEN  - a fine-grained token with Contents: read and write on
+#                       xlulx/Pagurus-Components only
+#
+# Third-party actions are pinned to commits so a moved tag cannot change
+# what runs here.
+name: Rootfs
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Rootfs version (e.g. 1)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rootfs-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  rootfs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ inputs.version }}
+      COMPONENTS_REPO: xlulx/Pagurus-Components
+    steps:
+      - name: Check version and secret
+        env:
+          COMPONENTS_TOKEN: ${{ secrets.COMPONENTS_TOKEN }}
+        run: |
+          if [ -z "$COMPONENTS_TOKEN" ]; then
+            echo "::error::The COMPONENTS_TOKEN secret is missing."
+            exit 1
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+$ ]]; then
+            echo "::error::Version must be a whole number (got: $VERSION)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Newer Ubuntu releases replaced qemu-user-static with qemu-user-binfmt.
+      - name: Install mmdebstrap and arm64 emulation
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q mmdebstrap arch-test xz-utils gpg
+          sudo apt-get install -y -q qemu-user-static binfmt-support ||
+            sudo apt-get install -y -q qemu-user-binfmt
+          arch-test arm64
+
+      - name: Build
+        run: sudo rootfs/build.sh "$RUNNER_TEMP/out" "$VERSION"
+
+      # Order matters: GitHub cannot create a release in an empty repository,
+      # and the catalog should only point at a release that exists.
+      - name: Publish to Pagurus-Components
+        env:
+          GH_TOKEN: ${{ secrets.COMPONENTS_TOKEN }}
+          COMPONENTS_TOKEN: ${{ secrets.COMPONENTS_TOKEN }}
+        run: |
+          tag="rootfs-$VERSION"
+          name="pagurus-rootfs-$VERSION.tar.xz"
+          dir="$RUNNER_TEMP/components"
+          commit() {
+            git -C "$dir" -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "$1"
+            git -C "$dir" push -q origin HEAD:main
+          }
+
+          if gh release view "$tag" --repo "$COMPONENTS_REPO" >/dev/null 2>&1; then
+            echo "::error::$COMPONENTS_REPO already has $tag; pick a new version."
+            exit 1
+          fi
+
+          git clone -q "https://x-access-token:${COMPONENTS_TOKEN}@github.com/$COMPONENTS_REPO.git" "$dir"
+          cp tools/components/README.components.md "$dir/README.md"
+          git -C "$dir" add README.md
+          if ! git -C "$dir" rev-parse -q --verify HEAD >/dev/null || ! git -C "$dir" diff --cached --quiet; then
+            commit "Update README"
+          fi
+
+          gh release create "$tag" "$RUNNER_TEMP"/out/* --repo "$COMPONENTS_REPO" --target main \
+            --title "Rootfs $VERSION" \
+            --notes "Debian trixie arm64 rootfs for Pagurus, built from xlulx/Pagurus@$GITHUB_SHA. Installed packages and versions are in the .packages.txt asset; see the README for sources and licenses."
+
+          tools/components/update-catalog "$dir/catalog.json" rootfs --version "$VERSION" \
+            --url "https://github.com/$COMPONENTS_REPO/releases/download/$tag/$name" \
+            --file "$RUNNER_TEMP/out/$name"
+          git -C "$dir" add catalog.json
+          commit "rootfs $VERSION"

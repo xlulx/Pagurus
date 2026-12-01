@@ -1,0 +1,176 @@
+package io.github.xlulx.pagurus.agent
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChatStateTest {
+    @Test
+    fun `hello streams into one finished message`() {
+        var state = ChatState().userSent("Reply with exactly the word: hello")
+        assertTrue(state.working)
+        val events = Fixtures.events("hello")
+        for (event in events) {
+            state = state.reduce(event)
+            if (event is AgentEvent.Delta) {
+                val text = state.items.last() as ChatItem.AssistantText
+                assertTrue("streaming after a delta", text.streaming)
+            }
+        }
+        assertFalse(state.working)
+        assertEquals("claude-haiku-5-5", state.model)
+        assertEquals(PermissionMode.MANUAL, state.permissionMode)
+        assertEquals((events.first() as AgentEvent.SessionStarted).sessionId, state.sessionId)
+        assertEquals(2, state.items.size)
+        assertEquals("Reply with exactly the word: hello", (state.items[0] as ChatItem.UserMessage).text)
+        val reply = state.items[1] as ChatItem.AssistantText
+        assertEquals("hello", reply.text)
+        assertFalse(reply.streaming)
+        assertEquals(state.items.map { it.key }.distinct(), state.items.map { it.key })
+    }
+
+    @Test
+    fun `a tool call gets its input and output`() {
+        val state = Fixtures.replay("read-file")
+        val kinds = state.items.map { it::class.simpleName }
+        assertEquals(listOf("UserMessage", "ToolCall", "AssistantText"), kinds)
+        val tool = state.items[1] as ChatItem.ToolCall
+        assertEquals("Read", tool.name)
+        assertEquals("/root/project/notes.txt", tool.input!!.getString("file_path"))
+        assertEquals(ToolState.DONE, tool.state)
+        assertTrue(tool.output!!.contains("pagurus is a hermit crab"))
+        assertEquals("pagurus", (state.items[2] as ChatItem.AssistantText).text)
+    }
+
+    @Test
+    fun `a permission request waits for the user`() {
+        var state = ChatState().userSent("run it")
+        val events = Fixtures.events("bash-allowed")
+        val request = events.filterIsInstance<AgentEvent.PermissionRequest>().single()
+        for (event in events.takeWhile { it !== request }) state = state.reduce(event)
+        state = state.reduce(request)
+        assertEquals(listOf(request), state.permissions)
+        assertEquals(ToolState.RUNNING, (state.items.last() as ChatItem.ToolCall).state)
+        state = state.permissionAnswered(request.requestId, allowed = true)
+        assertTrue(state.permissions.isEmpty())
+        for (event in events.dropWhile { it !== request }.drop(1)) state = state.reduce(event)
+        val tool = state.items.filterIsInstance<ChatItem.ToolCall>().single()
+        assertEquals(ToolState.DONE, tool.state)
+        assertEquals("done", (state.items.last() as ChatItem.AssistantText).text)
+    }
+
+    @Test
+    fun `a denied tool stays denied`() {
+        val state = Fixtures.replay("bash-denied", allow = false)
+        val tool = state.items.filterIsInstance<ChatItem.ToolCall>().single()
+        assertEquals(ToolState.DENIED, tool.state)
+        assertEquals(AgentInput.DENIED, tool.output)
+        assertEquals("denied.", (state.items.last() as ChatItem.AssistantText).text)
+    }
+
+    @Test
+    fun `two turns in one session`() {
+        val state = Fixtures.replay("two-turns")
+        val texts = state.items.map {
+            when (it) {
+                is ChatItem.UserMessage -> "user: ${it.text}"
+                is ChatItem.AssistantText -> "agent: ${it.text}"
+                else -> it.toString()
+            }
+        }
+        assertEquals(
+            listOf(
+                "user: Remember the number 7. Reply with: ok",
+                "agent: ok",
+                "user: What number did I ask you to remember? Reply with the digit only.",
+                "agent: 7",
+            ),
+            texts,
+        )
+        assertFalse(state.working)
+    }
+
+    @Test
+    fun `an interrupted turn ends with one notice`() {
+        val state = Fixtures.replay("interrupt")
+        assertFalse(state.working)
+        val notices = state.items.filterIsInstance<ChatItem.Notice>()
+        assertEquals(listOf("[Request interrupted by user]"), notices.map { it.text })
+        assertTrue(state.items.none { it is ChatItem.AssistantText && it.streaming })
+        assertTrue(state.items.none { it is ChatItem.Thinking && it.streaming })
+    }
+
+    @Test
+    fun `a failed turn and an exit show why`() {
+        var state = ChatState().userSent("hi")
+        state = state.reduce(AgentEvent.TurnEnded("error_max_turns", true, null, "s1", null))
+        assertEquals("error_max_turns", (state.items.last() as ChatItem.Notice).text)
+        state = state.reduce(AgentEvent.Exited(1, listOf("Invalid API key")))
+        assertFalse(state.running)
+        val notice = state.items.last() as ChatItem.Notice
+        assertTrue(notice.isError)
+        assertTrue(notice.text.contains("Invalid API key"))
+        assertEquals(state, state.reduce(AgentEvent.Status("requesting")))
+    }
+
+    @Test
+    fun `rate limits show until the next message`() {
+        var state = ChatState().reduce(AgentEvent.RateLimit("rejected", 1L, "five_hour"))
+        assertEquals("rejected", state.rateLimited!!.status)
+        state = state.userSent("again")
+        assertNull(state.rateLimited)
+        assertNull(state.reduce(AgentEvent.RateLimit("allowed", 1L, "five_hour")).rateLimited)
+    }
+
+    @Test
+    fun `subagent work is kept out of the main list`() {
+        var state = ChatState().userSent("hi")
+        state = state.reduce(AgentEvent.AssistantMessage("m1", listOf(Block.ToolUse("t1", "Task", null)), null))
+        state = state.reduce(AgentEvent.AssistantMessage("m2", listOf(Block.Text("inside")), "t1"))
+        state = state.reduce(AgentEvent.UserText("sub prompt", "t1"))
+        assertEquals(3, state.items.size)
+        assertEquals(2, state.topLevel.size)
+        // A finished thinking block without text is not shown.
+        state = state.reduce(AgentEvent.AssistantMessage("m3", listOf(Block.Thinking("")), null))
+        state = state.reduce(AgentEvent.Delta("m4", 0, Block.Kind.THINKING, "", null))
+        assertEquals(3, state.topLevel.size)
+        state = state.reduce(AgentEvent.AssistantMessage("m4", listOf(Block.Thinking("")), null))
+        assertEquals(2, state.topLevel.size)
+    }
+
+    @Test
+    fun `deltas without a block start still stream`() {
+        var state = ChatState()
+        state = state.reduce(AgentEvent.Delta("m1", 0, Block.Kind.THINKING, "hmm", null))
+        state = state.reduce(AgentEvent.Delta("m1", 1, Block.Kind.TEXT, "he", null))
+        state = state.reduce(AgentEvent.Delta("m1", 1, Block.Kind.TEXT, "llo", null))
+        assertEquals("hmm", (state.items[0] as ChatItem.Thinking).text)
+        assertEquals("hello", (state.items[1] as ChatItem.AssistantText).text)
+        // Without partial messages, whole messages are added as they come.
+        state = ChatState().reduce(AgentEvent.AssistantMessage("m1", listOf(Block.Text("whole")), null))
+        assertEquals("whole", (state.items.single() as ChatItem.AssistantText).text)
+    }
+
+    @Test
+    fun `a refused control request shows why`() {
+        var state = ChatState().reduce(AgentEvent.ControlResponse("pagurus-1", null))
+        assertTrue(state.items.isEmpty())
+        state = state.reduce(AgentEvent.ControlResponse("pagurus-2", "Model 'bogus-model' not found"))
+        val notice = state.items.single() as ChatItem.Notice
+        assertTrue(notice.isError)
+        assertEquals("Model 'bogus-model' not found", notice.text)
+        assertEquals(PermissionMode.PLAN, state.permissionModeChanged(PermissionMode.PLAN).permissionMode)
+    }
+
+    @Test
+    fun `local command output shows without its tags`() {
+        var state = ChatState()
+        // Recorded after a set_model request (Claude Code 2.1.333).
+        state = state.reduce(AgentEvent.UserText("<local-command-stdout>Set model to `sonnet (claude-sonnet-5-5)`</local-command-stdout>", null))
+        state = state.reduce(AgentEvent.UserText("<local-command-caveat>Caveat: for the model</local-command-caveat>", null))
+        state = state.reduce(AgentEvent.UserText("<local-command-stdout></local-command-stdout>", null))
+        assertEquals(listOf("Set model to `sonnet (claude-sonnet-5-5)`"), state.items.map { (it as ChatItem.Notice).text })
+    }
+}

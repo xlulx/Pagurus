@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Manage code taken from other projects.
+
+Layout, per project NAME:
+
+    third_party/NAME/UPSTREAM   source, commit, license, files taken, files watched
+    third_party/NAME/src/       the taken files, exactly as upstream has them
+    patches/NAME/*.patch        our changes, applied in name order
+
+Commands:
+
+    add NAME --url URL --license SPDX --file PATH... [--watch PATH...] [--ref REF]
+        Take PATHs from upstream at REF (default: its default branch) into
+        third_party/NAME/src and write UPSTREAM.
+    status [NAME]
+        List upstream commits since the recorded one that touch the taken or
+        watched paths, with a summary of the changes.
+    update NAME [--ref REF]
+        Replace src/ with the taken paths at REF and record the new commit,
+        then check that every patch still applies.
+    apply NAME OUTDIR
+        Copy src/ to OUTDIR and apply the patches there. This is what builds use.
+    check [NAME]
+        Check that every patch applies (for CI). Exits non-zero if one does not.
+
+Upstream repositories are cached under $PAGURUS_UPSTREAM_CACHE
+(default: ~/.cache/pagurus-upstream).
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(os.environ.get("PAGURUS_ROOT", Path(__file__).resolve().parent.parent))
+THIRD_PARTY = ROOT / "third_party"
+PATCHES = ROOT / "patches"
+CACHE = Path(os.environ.get("PAGURUS_UPSTREAM_CACHE", Path.home() / ".cache" / "pagurus-upstream"))
+
+MODIFICATIONS_HEADER = "## Local modifications"
+
+
+class SyncError(Exception):
+    pass
+
+
+@dataclass
+class Upstream:
+    name: str
+    url: str
+    commit: str
+    date: str
+    license: str
+    files: list[str] = field(default_factory=list)
+    watch: list[str] = field(default_factory=list)
+    modifications: str = "None yet: see patches/{name}/.\n"
+
+    @property
+    def dir(self) -> Path:
+        return THIRD_PARTY / self.name
+
+    @property
+    def src(self) -> Path:
+        return self.dir / "src"
+
+    @property
+    def patches(self) -> list[Path]:
+        return sorted((PATCHES / self.name).glob("*.patch"))
+
+    def write(self) -> None:
+        lines = [
+            f"# {self.name}: code taken from {self.url}",
+            "# Written by tools/upstream-sync. Edit only the Local modifications section by hand.",
+            "",
+            f"url: {self.url}",
+            f"commit: {self.commit}",
+            f"date: {self.date}",
+            f"license: {self.license}",
+            "files:",
+            *[f"  - {p}" for p in self.files],
+            "watch:",
+            *[f"  - {p}" for p in self.watch],
+            "",
+            MODIFICATIONS_HEADER,
+            "",
+            self.modifications.format(name=self.name).rstrip("\n"),
+            "",
+        ]
+        self.dir.mkdir(parents=True, exist_ok=True)
+        (self.dir / "UPSTREAM").write_text("\n".join(lines))
+
+    @classmethod
+    def read(cls, name: str) -> "Upstream":
+        path = THIRD_PARTY / name / "UPSTREAM"
+        if not path.is_file():
+            raise SyncError(f"{path.relative_to(ROOT)} not found: is '{name}' a third_party project?")
+        text = path.read_text()
+        head, _, modifications = text.partition(MODIFICATIONS_HEADER)
+        values: dict[str, str] = {}
+        lists: dict[str, list[str]] = {"files": [], "watch": []}
+        current = None
+        for raw in head.splitlines():
+            line = raw.rstrip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("  - ") and current in lists:
+                lists[current].append(line[4:].strip())
+                continue
+            key, sep, value = line.partition(":")
+            if not sep:
+                raise SyncError(f"{path.relative_to(ROOT)}: cannot read line: {raw!r}")
+            current = key.strip()
+            if value.strip():
+                values[current] = value.strip()
+        missing = [k for k in ("url", "commit", "date", "license") if k not in values]
+        if missing:
+            raise SyncError(f"{path.relative_to(ROOT)}: missing {', '.join(missing)}")
+        return cls(name=name, url=values["url"], commit=values["commit"], date=values["date"],
+                   license=values["license"], files=lists["files"], watch=lists["watch"],
+                   modifications=modifications.strip("\n") + "\n" if modifications.strip() else cls.modifications)
+
+
+def projects() -> list[str]:
+    if not THIRD_PARTY.is_dir():
+        return []
+    return sorted(p.name for p in THIRD_PARTY.iterdir() if (p / "UPSTREAM").is_file())
+
+
+def git(*args: str, cwd: Path | None = None) -> str:
+    result = subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True)
+    if result.returncode != 0:
+        raise SyncError(f"git {' '.join(args)} failed:\n{result.stderr.strip()}")
+    return result.stdout
+
+
+def mirror(name: str, url: str) -> Path:
+    """A local clone of the upstream repository, with history but blobs fetched on demand."""
+    repo = CACHE / name
+    if (repo / ".git").is_dir():
+        git("remote", "set-url", "origin", url, cwd=repo)
+        git("fetch", "--quiet", "--tags", "origin", cwd=repo)
+    else:
+        repo.parent.mkdir(parents=True, exist_ok=True)
+        git("clone", "--quiet", "--filter=blob:none", "--no-checkout", url, str(repo))
+    return repo
+
+
+def resolve(repo: Path, ref: str | None) -> tuple[str, str]:
+    target = ref or "origin/HEAD"
+    try:
+        commit = git("rev-parse", "--verify", f"{target}^{{commit}}", cwd=repo).strip()
+    except SyncError:
+        git("fetch", "--quiet", "origin", target, cwd=repo)
+        commit = git("rev-parse", "--verify", "FETCH_HEAD^{commit}", cwd=repo).strip()
+    date = git("show", "-s", "--format=%cs", commit, cwd=repo).strip()
+    return commit, date
+
+
+def export(repo: Path, commit: str, paths: list[str], dest: Path) -> None:
+    """Write PATHs as they are at COMMIT into DEST, keeping their relative paths."""
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True)
+    for path in paths:
+        if not git("ls-tree", "--name-only", commit, "--", path, cwd=repo).strip():
+            raise SyncError(f"{path} does not exist upstream at {commit[:12]}")
+    archive = subprocess.run(["git", "archive", "--format=tar", commit, "--", *paths],
+                             cwd=repo, capture_output=True)
+    if archive.returncode != 0:
+        raise SyncError(f"git archive failed:\n{archive.stderr.decode().strip()}")
+    subprocess.run(["tar", "-xf", "-", "-C", str(dest)], input=archive.stdout, check=True)
+
+
+def apply_patches(up: Upstream, outdir: Path) -> list[tuple[Path, str]]:
+    """Copy src/ to OUTDIR and apply the patches in order. Returns the failures."""
+    if outdir.exists():
+        shutil.rmtree(outdir)
+    shutil.copytree(up.src, outdir, symlinks=True)
+    failures = []
+    for patch in up.patches:
+        result = subprocess.run(["git", "apply", "--whitespace=nowarn", str(patch)],
+                                cwd=outdir, text=True, capture_output=True,
+                                # OUTDIR may sit inside this repository (e.g. a build
+                                # directory); stop git from treating it as part of it.
+                                env={**os.environ, "GIT_CEILING_DIRECTORIES": str(outdir.resolve().parent)})
+        if result.returncode != 0:
+            failures.append((patch, result.stderr.strip()))
+    return failures
+
+
+def report(up: Upstream, failures: list[tuple[Path, str]]) -> bool:
+    if not failures:
+        print(f"{up.name}: {len(up.patches)} patch(es) apply cleanly")
+        return True
+    for patch, error in failures:
+        print(f"{up.name}: {patch.relative_to(ROOT)} does not apply:\n  " + error.replace("\n", "\n  "))
+    return False
+
+
+def cmd_add(args: argparse.Namespace) -> int:
+    if (THIRD_PARTY / args.name / "UPSTREAM").exists():
+        raise SyncError(f"{args.name} already exists; use 'update' instead")
+    repo = mirror(args.name, args.url)
+    commit, date = resolve(repo, args.ref)
+    up = Upstream(args.name, args.url, commit, date, args.license, list(args.file), list(args.watch or []))
+    export(repo, commit, up.files, up.src)
+    up.write()
+    print(f"{up.name}: took {', '.join(up.files)} at {commit[:12]} ({date})")
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    names = [args.name] if args.name else projects()
+    if not names:
+        print("No third_party projects yet.")
+    for name in names:
+        up = Upstream.read(name)
+        repo = mirror(name, up.url)
+        latest, date = resolve(repo, None)
+        print(f"== {name}: recorded {up.commit[:12]} ({up.date}), upstream {latest[:12]} ({date})")
+        for label, paths in (("taken", up.files), ("watched", up.watch)):
+            if not paths:
+                continue
+            log = git("log", "--format=  %h %cs %s", f"{up.commit}..{latest}", "--", *paths, cwd=repo)
+            print(f"-- {label} paths: " + ("no changes" if not log.strip() else ""))
+            if log.strip():
+                print(log.rstrip())
+                print(git("diff", "--stat", up.commit, latest, "--", *paths, cwd=repo).rstrip())
+    return 0
+
+
+def cmd_update(args: argparse.Namespace) -> int:
+    up = Upstream.read(args.name)
+    repo = mirror(up.name, up.url)
+    commit, date = resolve(repo, args.ref)
+    if commit == up.commit:
+        print(f"{up.name}: already at {commit[:12]}")
+        return 0
+    old = up.commit
+    export(repo, commit, up.files, up.src)
+    up.commit, up.date = commit, date
+    up.write()
+    print(f"{up.name}: {old[:12]} -> {commit[:12]} ({date})")
+    with tempfile.TemporaryDirectory() as tmp:
+        ok = report(up, apply_patches(up, Path(tmp) / "out"))
+    if not ok:
+        print("Fix the patches above for the new code, or undo the update with git.")
+    return 0 if ok else 1
+
+
+def cmd_apply(args: argparse.Namespace) -> int:
+    up = Upstream.read(args.name)
+    return 0 if report(up, apply_patches(up, Path(args.outdir))) else 1
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    ok = True
+    names = [args.name] if args.name else projects()
+    if not names:
+        print("No third_party projects yet.")
+    for name in names:
+        up = Upstream.read(name)
+        with tempfile.TemporaryDirectory() as tmp:
+            ok = report(up, apply_patches(up, Path(tmp) / "out")) and ok
+    return 0 if ok else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("add", help="take files from a new upstream project")
+    p.add_argument("name")
+    p.add_argument("--url", required=True)
+    p.add_argument("--license", required=True, help="SPDX identifier, e.g. GPL-3.0-only")
+    p.add_argument("--file", action="append", required=True, help="path to take (repeatable)")
+    p.add_argument("--watch", action="append", help="path to watch but not take (repeatable)")
+    p.add_argument("--ref", help="branch, tag or commit (default: upstream default branch)")
+    p.set_defaults(func=cmd_add)
+
+    p = sub.add_parser("status", help="list upstream changes since the recorded commit")
+    p.add_argument("name", nargs="?")
+    p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("update", help="move to a newer upstream commit")
+    p.add_argument("name")
+    p.add_argument("--ref")
+    p.set_defaults(func=cmd_update)
+
+    p = sub.add_parser("apply", help="write src/ with the patches applied to OUTDIR")
+    p.add_argument("name")
+    p.add_argument("outdir")
+    p.set_defaults(func=cmd_apply)
+
+    p = sub.add_parser("check", help="check that every patch applies")
+    p.add_argument("name", nargs="?")
+    p.set_defaults(func=cmd_check)
+
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except SyncError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
