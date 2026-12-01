@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.xlulx.pagurus.BuildConfig
@@ -27,7 +28,11 @@ data class ChatActions(
     val allowForSession: (AgentEvent.PermissionRequest) -> Unit = {},
     val deny: (AgentEvent.PermissionRequest, String?) -> Unit = { _, _ -> },
     val stop: () -> Unit = {},
+    /** Stops the turn so Claude Code starts the next one with the queued messages. */
+    val sendNow: () -> Unit = {},
     val newChat: () -> Unit = {},
+    /** The text in the message box changed. */
+    val editDraft: (String) -> Unit = {},
 )
 
 /**
@@ -51,6 +56,12 @@ class ChatController private constructor(private val context: Context) {
     var state by mutableStateOf(chat.state)
         private set
 
+    /** Unsent text of each conversation ("" for one not started yet), while the process lives. */
+    private val drafts = mutableStateMapOf<String, String>()
+
+    /** The unsent text of the conversation on screen. */
+    val draft: String get() = drafts[state.sessionId.orEmpty()].orEmpty()
+
     private val _working = MutableStateFlow(false)
 
     /** True while a turn runs; the session service keeps the app alive meanwhile. */
@@ -62,10 +73,13 @@ class ChatController private constructor(private val context: Context) {
         allowForSession = { chat.allow(it, forSession = true) },
         deny = { request, reason -> chat.deny(request, reason) },
         stop = { chat.interrupt() },
+        sendNow = { chat.interrupt() },
         newChat = { chat.newChat() },
+        editDraft = { drafts[state.sessionId.orEmpty()] = it },
     )
 
     private fun send(text: String) {
+        drafts.remove(state.sessionId.orEmpty())
         chat.send(text)
         publish()
         // Android may stop a background app mid-turn; the service keeps it running.

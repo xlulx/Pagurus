@@ -1,7 +1,7 @@
 package io.github.xlulx.pagurus.ui
 
+import android.view.InputDevice
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -9,25 +9,30 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -44,9 +49,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -70,10 +85,11 @@ import java.util.Date
 
 /**
  * The chat with the agent: messages, tool calls as collapsed cards, and at
- * the bottom the message box, or the oldest permission request in its place.
+ * the bottom the message box with [draft], or the oldest permission request
+ * in its place.
  */
 @Composable
-fun ChatPane(state: ChatState, actions: ChatActions, modifier: Modifier = Modifier) {
+fun ChatPane(state: ChatState, actions: ChatActions, modifier: Modifier = Modifier, draft: String = "") {
     val items = state.topLevel
     val list = rememberLazyListState()
     // Follow the conversation as it grows, including streamed text.
@@ -110,7 +126,8 @@ fun ChatPane(state: ChatState, actions: ChatActions, modifier: Modifier = Modifi
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(items, key = { it.key }) { item -> ChatEntry(item) }
+                val lastQueued = state.queued.lastOrNull()?.key
+                items(items, key = { it.key }) { item -> ChatEntry(item, sendNow = if (item.key == lastQueued) actions.sendNow else null) }
             }
         }
         if (state.working) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -127,24 +144,27 @@ fun ChatPane(state: ChatState, actions: ChatActions, modifier: Modifier = Modifi
         if (request != null) {
             PermissionCard(request, waiting = state.permissions.size - 1, actions = actions)
         } else {
-            MessageBox(working = state.working, actions = actions)
+            MessageBox(draft, working = state.working, actions = actions)
         }
     }
 }
 
+/** One entry; [sendNow] is set on the last queued message. */
 @Composable
-private fun ChatEntry(item: ChatItem) {
+private fun ChatEntry(item: ChatItem, sendNow: (() -> Unit)? = null) {
     when (item) {
-        is ChatItem.UserMessage -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        is ChatItem.UserMessage -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
                 shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.widthIn(max = 560.dp).padding(start = 40.dp),
+                // A queued message is faded until Claude Code hands it to the agent.
+                modifier = Modifier.widthIn(max = 560.dp).padding(start = 40.dp).alpha(if (item.queued) 0.55f else 1f),
             ) {
                 SelectionContainer {
                     Text(item.text, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
                 }
             }
+            if (item.queued) QueuedLine(sendNow)
         }
         is ChatItem.AssistantText -> SelectionContainer {
             Text(item.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 4.dp))
@@ -307,28 +327,99 @@ internal fun permissionPreview(toolName: String, input: JSONObject): List<Detail
 
 private const val PREVIEW_LINES = 40
 
+/** "Queued", and "Send now" under the last queued message. */
 @Composable
-private fun MessageBox(working: Boolean, actions: ChatActions) {
-    var text by rememberSaveable { mutableStateOf("") }
-    Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(8.dp),
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        OutlinedTextField(
-            value = text,
-            onValueChange = { text = it },
-            placeholder = { Text(stringResource(R.string.chat_hint)) },
-            maxLines = 6,
-            modifier = Modifier.weight(1f),
+private fun QueuedLine(sendNow: (() -> Unit)?) {
+    Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            stringResource(R.string.chat_queued),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (working) {
-            OutlinedButton(onClick = actions.stop) { Text(stringResource(R.string.chat_stop)) }
-        } else {
-            Button(onClick = { actions.send(text); text = "" }, enabled = text.isNotBlank()) { Text(stringResource(R.string.chat_send)) }
+        if (sendNow != null) {
+            Text(" · ", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                stringResource(R.string.chat_send_now),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable(role = Role.Button, onClick = sendNow).padding(vertical = 4.dp),
+            )
         }
     }
 }
+
+/**
+ * The message box: a rounded field that grows to six lines, and one round
+ * button that sends, or stops the turn while the agent works and the box is
+ * empty. A message sent while the agent works is queued by Claude Code.
+ */
+@Composable
+private fun MessageBox(text: String, working: Boolean, actions: ChatActions) {
+    val stop = working && text.isBlank()
+    val send = {
+        if (text.isNotBlank()) {
+            actions.send(text)
+            actions.editDraft("")
+        }
+    }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(Modifier.padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
+            BasicTextField(
+                value = text,
+                onValueChange = actions.editDraft,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                maxLines = 6,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 10.dp)
+                    .onPreviewKeyEvent { event ->
+                        val enter = event.type == KeyEventType.KeyDown && event.key == Key.Enter
+                        if (enter && sendsOnEnter(event.isShiftPressed, isPhysicalKeyboard(event.nativeKeyEvent))) {
+                            send()
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                decorationBox = { field ->
+                    Box {
+                        if (text.isEmpty()) {
+                            Text(stringResource(R.string.chat_hint), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        field()
+                    }
+                },
+            )
+            Spacer(Modifier.width(8.dp))
+            FilledIconButton(
+                onClick = if (stop) actions.stop else send,
+                enabled = stop || text.isNotBlank(),
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    painterResource(if (stop) R.drawable.ic_stop else R.drawable.ic_arrow_upward),
+                    contentDescription = stringResource(if (stop) R.string.chat_stop else R.string.chat_send),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Enter sends from a physical keyboard, and Shift+Enter starts a new line.
+ * The on-screen keyboard's Enter always starts a new line.
+ */
+internal fun sendsOnEnter(shift: Boolean, physicalKeyboard: Boolean): Boolean = physicalKeyboard && !shift
+
+private fun isPhysicalKeyboard(event: android.view.KeyEvent): Boolean =
+    InputDevice.getDevice(event.deviceId)?.let { !it.isVirtual } ?: false
 
 /** A chat with every kind of entry, for previews and screenshots. */
 internal fun sampleChat(): ChatState {

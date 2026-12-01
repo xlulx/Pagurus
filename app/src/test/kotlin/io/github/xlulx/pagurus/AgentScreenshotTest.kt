@@ -6,7 +6,10 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import io.github.xlulx.pagurus.agent.AgentEvent
 import io.github.xlulx.pagurus.agent.AgentStatus
+import io.github.xlulx.pagurus.agent.Block
+import io.github.xlulx.pagurus.agent.ChatState
 import io.github.xlulx.pagurus.ui.AgentActions
 import io.github.xlulx.pagurus.ui.AgentBusy
 import io.github.xlulx.pagurus.ui.AgentPane
@@ -15,6 +18,7 @@ import io.github.xlulx.pagurus.ui.ChatActions
 import io.github.xlulx.pagurus.ui.ChatPane
 import io.github.xlulx.pagurus.ui.sampleChat
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
+import org.json.JSONObject
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -63,5 +67,25 @@ class AgentScreenshotTest {
         compose.setContent { PagurusTheme { Surface { ChatPane(sampleChat(), ChatActions()) } } }
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         File(dir, "agent-5-chat.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** A turn in progress with a queued message, and text being typed. */
+    @Test fun queued() {
+        assumeTrue(dir != null)
+        var state = ChatState().userSent("The tests fail, can you fix them?")
+        state = state.reduce(AgentEvent.UserReplayed("The tests fail, can you fix them?"))
+        state = state.reduce(AgentEvent.AssistantMessage("m1", listOf(Block.Text("Running the tests.")), null))
+        state = state.reduce(AgentEvent.AssistantMessage("m1", listOf(Block.ToolUse("t1", "Bash", JSONObject().put("command", "npm test"))), null))
+        state = state.userSent("Also update the README when you are done.")
+        compose.setContent { PagurusTheme { Surface { ChatPane(state, ChatActions(), draft = "And commit the") } } }
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        File(dir, "agent-6-queued.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun emptyChat() {
+        assumeTrue(dir != null)
+        compose.setContent { PagurusTheme { Surface { ChatPane(ChatState(), ChatActions()) } } }
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        File(dir, "agent-7-empty.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }
