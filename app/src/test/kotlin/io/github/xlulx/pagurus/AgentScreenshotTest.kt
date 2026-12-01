@@ -5,17 +5,22 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import io.github.xlulx.pagurus.agent.AgentEvent
 import io.github.xlulx.pagurus.agent.AgentStatus
 import io.github.xlulx.pagurus.agent.Block
 import io.github.xlulx.pagurus.agent.ChatState
+import io.github.xlulx.pagurus.agent.ConversationStatus
+import io.github.xlulx.pagurus.agent.SessionSummary
 import io.github.xlulx.pagurus.ui.AgentActions
 import io.github.xlulx.pagurus.ui.AgentBusy
 import io.github.xlulx.pagurus.ui.AgentPane
 import io.github.xlulx.pagurus.ui.AgentUiState
 import io.github.xlulx.pagurus.ui.ChatActions
 import io.github.xlulx.pagurus.ui.ChatPane
+import io.github.xlulx.pagurus.ui.ConversationList
 import io.github.xlulx.pagurus.ui.sampleChat
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
 import org.json.JSONObject
@@ -87,5 +92,27 @@ class AgentScreenshotTest {
         compose.setContent { PagurusTheme { Surface { ChatPane(ChatState(), ChatActions()) } } }
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         File(dir, "agent-7-empty.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** The side menu over the chat, with a working and an unseen conversation. */
+    @Test fun sideMenu() {
+        assumeTrue(dir != null)
+        val now = System.currentTimeMillis()
+        val day = 24 * 60 * 60 * 1000L
+        val list = ConversationList(
+            listOf(
+                SessionSummary("s1", "The tests fail, can you fix them?", now),
+                SessionSummary("s2", "Set up a Python project with a virtual environment", now - 60 * 60 * 1000L),
+                SessionSummary("s3", "Clone pagurus and explain its modules", now - day),
+                SessionSummary("s4", "What is installed here?", now - 3 * day),
+                SessionSummary("s5", "Create a small web server", now - 20 * day),
+            ),
+            mapOf("s2" to ConversationStatus.WORKING, "s3" to ConversationStatus.UNSEEN),
+        )
+        compose.setContent { PagurusTheme { Surface { ChatPane(sampleChat(), ChatActions(), conversations = list) } } }
+        compose.onNodeWithContentDescription("Conversations").performClick()
+        compose.waitForIdle()
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        File(dir, "agent-8-side-menu.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }

@@ -8,18 +8,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import io.github.xlulx.pagurus.BuildConfig
 import io.github.xlulx.pagurus.SessionService
-import io.github.xlulx.pagurus.agent.AgentChat
 import io.github.xlulx.pagurus.agent.AgentEvent
 import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.ChatState
+import io.github.xlulx.pagurus.agent.ConversationStatus
+import io.github.xlulx.pagurus.agent.Conversations
 import io.github.xlulx.pagurus.agent.EnvironmentPrompt
 import io.github.xlulx.pagurus.agent.GuestShell
+import io.github.xlulx.pagurus.agent.SessionSummary
+import io.github.xlulx.pagurus.agent.Transcripts
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+import java.util.concurrent.Executors
 
 /** What the chat screen can do; all no-ops by default for previews. */
 data class ChatActions(
@@ -33,19 +39,32 @@ data class ChatActions(
     val newChat: () -> Unit = {},
     /** The text in the message box changed. */
     val editDraft: (String) -> Unit = {},
+    /** Shows the conversation with this session id. */
+    val openConversation: (String) -> Unit = {},
+    /** Reads the conversation list again. */
+    val refreshConversations: () -> Unit = {},
+)
+
+/** The conversations for the side menu: Claude Code's transcripts, and the status of those that have one. */
+data class ConversationList(
+    val items: List<SessionSummary> = emptyList(),
+    val statuses: Map<String, ConversationStatus> = emptyMap(),
 )
 
 /**
  * The chat with the agent, for the whole app process: it outlives the
  * activity, so turning the device or resizing the window keeps the
- * conversation and Claude Code running.
+ * conversations and Claude Code running. Work in a conversation goes on
+ * when another one is opened ([Conversations]).
  */
 class ChatController private constructor(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor { Thread(it, "chat-io").apply { isDaemon = true } }
+    private val prefs = context.getSharedPreferences("chat", Context.MODE_PRIVATE)
 
     private val environment by lazy { LinuxEnvironment(context) }
 
-    private val chat: AgentChat = AgentChat(GuestShell { environment.start(it) }, ::chatOptions) {
+    private val conversations = Conversations(GuestShell { environment.start(it) }, ::chatOptions) {
         main.post { publish() }
     }
 
@@ -53,7 +72,15 @@ class ChatController private constructor(private val context: Context) {
     private fun chatOptions(): ChatOptions =
         AppSettings.chatOptions(context).copy(appendSystemPrompt = EnvironmentPrompt.text(environmentInfo()))
 
-    var state by mutableStateOf(chat.state)
+    /** The conversation on screen. */
+    var state by mutableStateOf(conversations.state)
+        private set
+
+    /** True when the conversation on screen cannot start a turn because three others work. */
+    var atLimit by mutableStateOf(false)
+        private set
+
+    var conversationList by mutableStateOf(ConversationList())
         private set
 
     /** Unsent text of each conversation ("" for one not started yet), while the process lives. */
@@ -64,43 +91,91 @@ class ChatController private constructor(private val context: Context) {
 
     private val _working = MutableStateFlow(false)
 
-    /** True while a turn runs; the session service keeps the app alive meanwhile. */
+    /** True while any conversation works; the session service keeps the app alive meanwhile. */
     val working: StateFlow<Boolean> = _working.asStateFlow()
+
+    private val _waiting = MutableStateFlow(false)
+
+    /** True while any conversation waits for a permission answer; the notification says so. */
+    val waiting: StateFlow<Boolean> = _waiting.asStateFlow()
 
     val actions = ChatActions(
         send = ::send,
-        allow = { chat.allow(it) },
-        allowForSession = { chat.allow(it, forSession = true) },
-        deny = { request, reason -> chat.deny(request, reason) },
-        stop = { chat.interrupt() },
-        sendNow = { chat.interrupt() },
-        newChat = { chat.newChat() },
+        allow = { conversations.current.allow(it) },
+        allowForSession = { conversations.current.allow(it, forSession = true) },
+        deny = { request, reason -> conversations.current.deny(request, reason) },
+        stop = { conversations.current.interrupt() },
+        sendNow = { conversations.current.interrupt() },
+        newChat = { conversations.newChat() },
         editDraft = { drafts[state.sessionId.orEmpty()] = it },
+        openConversation = ::open,
+        refreshConversations = ::refreshList,
     )
 
+    init {
+        restoreLast()
+    }
+
     private fun send(text: String) {
+        if (!conversations.send(text)) return
         drafts.remove(state.sessionId.orEmpty())
-        chat.send(text)
         publish()
         // Android may stop a background app mid-turn; the service keeps it running.
         SessionService.ensureRunning(context)
     }
 
+    /** Shows conversation [id]: still open in the background, or read back from its transcript. */
+    private fun open(id: String) {
+        if (conversations.switchTo(id)) return
+        io.execute {
+            val history = Transcripts.load(transcripts(), id) ?: return@execute
+            main.post { conversations.open(history) }
+        }
+    }
+
+    /** Reads the conversation list again, e.g. when the side menu opens. */
+    private fun refreshList() {
+        io.execute {
+            val items = Transcripts.list(transcripts())
+            main.post { conversationList = ConversationList(items, conversations.statuses()) }
+        }
+    }
+
+    /** Opens the conversation that was on screen when the app last ran, unless one was started since. */
+    private fun restoreLast() {
+        val id = prefs.getString(KEY_LAST, null) ?: return
+        io.execute {
+            val history = Transcripts.load(transcripts(), id) ?: return@execute
+            main.post {
+                if (state.sessionId == null && state.items.isEmpty()) conversations.open(history)
+            }
+        }
+    }
+
+    private fun transcripts(): File = Transcripts.directory(environment.installer.rootfsDir)
+
     /** Applies a new model or permission mode to the running session. */
     fun optionsChanged(previous: ChatOptions, current: ChatOptions) {
-        chat.optionsChanged(previous, current)
+        conversations.current.optionsChanged(previous, current)
         publish()
     }
 
-    /** Ends Claude Code, e.g. when the user exits from the notification. */
-    fun close() = chat.close()
+    /** Stops every turn and ends every Claude Code process, e.g. when the user exits from the notification. */
+    fun close() = conversations.closeAll()
 
     private fun publish() {
-        state = chat.state
-        _working.value = state.working
+        state = conversations.state
+        atLimit = conversations.atLimit
+        conversationList = conversationList.copy(statuses = conversations.statuses())
+        _working.value = conversations.anyWorking
+        _waiting.value = conversations.anyWaiting
+        val id = state.sessionId
+        if (id != null && id != prefs.getString(KEY_LAST, null)) prefs.edit { putString(KEY_LAST, id) }
     }
 
     companion object {
+        private const val KEY_LAST = "last_conversation"
+
         private fun environmentInfo() = EnvironmentPrompt.Info(
             appVersion = BuildConfig.VERSION_NAME,
             androidVersion = "${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})",
