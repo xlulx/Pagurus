@@ -145,4 +145,22 @@ class AgentChatTest {
         assertEquals(0, AgentInput.sessionRules(null).length())
         assertEquals(0, AgentInput.sessionRules(JSONArray().put(JSONObject().put("type", "setMode"))).length())
     }
+
+    @Test
+    fun `an opened conversation is shown and the next message resumes it`() {
+        val received = File.createTempFile("agent-in", ".jsonl")
+        try {
+            val shell = FakeClaude("hello", 1, received)
+            val chat = AgentChat(shell)
+            val history = Transcripts.read(sequenceOf("""{"type":"user","message":{"role":"user","content":"earlier"}}"""), "earlier-session")
+            chat.open(history)
+            assertEquals(listOf("earlier"), chat.state.items.map { (it as ChatItem.UserMessage).text })
+            assertFalse(chat.state.working)
+            chat.send("again")
+            awaitState(chat) { shell.commands.size == 1 && !it.running && !it.working }
+            assertTrue(shell.commands.single().containsAll(listOf("--resume", "earlier-session")))
+        } finally {
+            received.delete()
+        }
+    }
 }
