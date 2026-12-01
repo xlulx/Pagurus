@@ -107,9 +107,10 @@ workflow artifact for 14 days.
 
 ### Releases
 
-A release is a pull request: it sets `pagurus.version` in `gradle.properties`
-and adds the version's section to [CHANGELOG.md](CHANGELOG.md). Merging it
-runs `.github/workflows/release.yml`, which runs the tests, builds the signed
+A release is a pull request with the `release` label: it sets
+`pagurus.version` in `gradle.properties` and adds the version's section to
+[CHANGELOG.md](CHANGELOG.md). Only maintainers can add the label, so other
+pull requests never release anything. Merging it runs `.github/workflows/release.yml`, which runs the tests, builds the signed
 `Pagurus-x.y.z.apk` and publishes it as a GitHub release with that section as
 its notes. The workflow can also be started by hand (**Actions → Release → Run
 workflow**) or by pushing a `v*` tag. The version code comes from the version

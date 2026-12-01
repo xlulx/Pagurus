@@ -2,11 +2,13 @@
 #
 # Ways to cut a release:
 #   - The usual way: a pull request that sets `pagurus.version` in
-#     gradle.properties (e.g. 0.2.0) and adds a "## 0.2.0" section to
-#     CHANGELOG.md. Merging it to main runs this workflow, which releases the
-#     version with that section as its notes. Pushes to main that leave both
-#     files alone do not run it; a push that changes them for a version that
-#     is already released only updates that release's notes.
+#     gradle.properties (e.g. 0.2.0), adds a "## 0.2.0" section to
+#     CHANGELOG.md and has the "release" label. Merging it to main runs this
+#     workflow, which releases the version with that section as its notes.
+#     Only people with write access can add the label, so a pull request from
+#     anyone else cannot release anything, even if it changes the version.
+#     Pushes to main that leave both files alone do not run it; a labelled
+#     merge for a version that is already released only updates its notes.
 #   - By hand: GitHub > Actions > Release > Run workflow (version: 0.2.0, or
 #     empty for the version in gradle.properties). Rebuilds the APK even if
 #     the release exists.
@@ -40,6 +42,8 @@ on:
 
 permissions:
   contents: write
+  # To read the labels of the merged pull request.
+  pull-requests: read
 
 concurrency:
   group: release-${{ github.ref }}-${{ inputs.version }}
@@ -58,6 +62,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
+          # A push to main releases only what a pull request labelled
+          # "release" merged.
+          publish=true
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "branch" ]; then
+            labels=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[].labels[].name')
+            if ! grep -qx release <<<"$labels"; then
+              echo "::notice::No pull request labelled 'release' merged this commit; nothing to release."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             version=${GITHUB_REF_NAME#v}
           elif [ -n "$INPUT_VERSION" ]; then
@@ -102,6 +118,7 @@ jobs:
             echo "code=$((major * 10000 + minor * 100 + patch))"
             echo "prerelease=$([ "$major" = 0 ] && echo true || echo false)"
             echo "build=$build"
+            echo "publish=$publish"
           } >> "$GITHUB_OUTPUT"
 
       # Fail before the long build if a secret is missing.
@@ -156,6 +173,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/release.jks"
 
       - name: Publish the release
+        if: steps.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
