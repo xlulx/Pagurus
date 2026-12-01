@@ -10,12 +10,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -54,11 +57,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -71,6 +76,8 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -154,30 +161,6 @@ private fun ChatContent(
     var sheet by rememberSaveable { mutableStateOf(false) }
     if (sheet) ChatOptionsSheet(options, actions.setOptions, onDismiss = { sheet = false })
     val items = state.topLevel
-    val list = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    // The list is laid out from the bottom (reverseLayout, newest entry first), so it keeps to the end by
-    // itself while the keyboard opens or a reply grows. The end is the first item at offset 0.
-    val atEnd by remember { derivedStateOf { !list.canScrollBackward } }
-    var unseen by remember { mutableStateOf(false) }
-    // A new entry: stay at the end if it was shown, and always after sending a message or opening a
-    // conversation. Requested during composition, so the new entry is laid out at the end right away.
-    val newest = items.lastOrNull()?.key
-    val lastSent = items.lastOrNull { it is ChatItem.UserMessage }?.key
-    val seen = remember { SeenEntries() }
-    if (newest != seen.newest || lastSent != seen.lastSent || state.sessionId != seen.session) {
-        if (atEnd || lastSent != seen.lastSent || state.sessionId != seen.session) list.requestScrollToItem(0)
-        seen.newest = newest
-        seen.lastSent = lastSent
-        seen.session = state.sessionId
-    }
-    val lastSize = (items.lastOrNull() as? ChatItem.AssistantText)?.text?.length ?: 0
-    LaunchedEffect(items.size, lastSize, state.permissions.size) {
-        if (!atEnd) unseen = true
-    }
-    LaunchedEffect(atEnd) {
-        if (atEnd) unseen = false
-    }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).imePadding()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp),
@@ -192,37 +175,17 @@ private fun ChatContent(
                 Icon(painterResource(R.drawable.ic_edit_square), contentDescription = stringResource(R.string.chat_new))
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (items.isEmpty()) {
+        if (items.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
                 EmptyChat(options.permissionMode, onSuggestion = actions.editDraft)
-            } else LazyColumn(
-                state = list,
-                modifier = Modifier.fillMaxSize(),
-                reverseLayout = true,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                val lastQueued = state.queued.lastOrNull()?.key
-                val copies = turnCopies(items, state.working)
-                items(items.asReversed(), key = { it.key }, contentType = { it::class }) { item ->
-                    // New entries fade in and slide into place.
-                    Box(Modifier.animateItem(fadeInSpec = tween(ENTRY_FADE_MS), placementSpec = spring(stiffness = Spring.StiffnessMediumLow))) {
-                        ChatEntry(item, sendNow = if (item.key == lastQueued) actions.sendNow else null, copy = copies[item.key])
-                    }
-                }
             }
-            if (!atEnd) {
-                ScrollToEndButton(
-                    unseen = unseen,
-                    onClick = {
-                        unseen = false
-                        scope.launch { list.animateScrollToItem(0) }
-                    },
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
-                )
-            }
+        } else {
+            ChatList(state, items, actions, Modifier.weight(1f).fillMaxWidth())
         }
-        if (state.working) LinearProgressIndicator(Modifier.fillMaxWidth())
+        // The bar's room is always there, so that the chat does not move when a turn starts or ends.
+        Box(Modifier.fillMaxWidth().height(4.dp)) {
+            if (state.working) LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
         state.rateLimited?.let { limit ->
             val time = limit.resetsAtEpochSeconds?.let { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it * 1000)) }
             Text(
@@ -250,13 +213,145 @@ private fun ChatContent(
     }
 }
 
-/** What the chat list last saw at its end, to tell a new entry from a list that was scrolled. */
-private class SeenEntries {
-    var newest: String? = null
-    var lastSent: String? = null
-    var session: String? = null
+/**
+ * The conversation, laid out top to bottom like the Claude app's:
+ *
+ * - Sending a message slides it to the top of the chat. Below the last turn
+ *   there is room down to the bottom of the screen, which shrinks as the
+ *   reply grows, so the reply is written downwards and nothing above it
+ *   moves.
+ * - The chat does not follow a reply past the bottom of the screen: ↓ shows
+ *   (with a dot when new output came) and takes you to the end.
+ * - When the chat gets shorter (the keyboard opens) while its end is shown,
+ *   the end stays in view, in the same frame.
+ * - Opening a conversation shows its end.
+ */
+@Composable
+private fun ChatList(state: ChatState, items: List<ChatItem>, actions: ChatActions, modifier: Modifier = Modifier) {
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val spacing = with(density) { ENTRY_SPACING.roundToPx() }
+    val padding = with(density) { LIST_PADDING.roundToPx() }
+    // The measured height of each entry, for the room below the last turn.
+    val heights = remember { mutableStateMapOf<String, Int>() }
+    val track = remember { ListTrack() }
+    // The message the latest turn starts with, kept at the top while its reply comes in.
+    val lastSent = items.lastOrNull { it is ChatItem.UserMessage && !it.sentWhileWorking }?.key
+    if (track.fresh) {
+        // First shown: a turn that was just sent is pinned; an earlier conversation shows its end.
+        track.fresh = false
+        track.session = state.sessionId
+        track.lastSent = lastSent
+        if (state.working && lastSent != null) track.pinned = lastSent else list.requestScrollToItem(items.size)
+    } else if (state.sessionId != track.session) {
+        // A new conversation getting its id is the same one; any other change is another conversation.
+        val same = track.session == null && lastSent == track.lastSent
+        track.session = state.sessionId
+        if (!same) {
+            track.lastSent = lastSent
+            track.pinned = null
+            list.requestScrollToItem(items.size)
+        }
+    }
+    if (lastSent != track.lastSent) {
+        track.lastSent = lastSent
+        track.pinned = lastSent
+    }
+    val pinned = track.pinned
+    BoxWithConstraints(modifier) {
+        val viewport = constraints.maxHeight
+        // The keyboard (or anything else) made the chat shorter while its end was shown: keep the end in view.
+        if (viewport != track.viewport) {
+            if (track.viewport != 0 && track.atEnd) list.requestScrollToItem(items.size, Int.MAX_VALUE / 2)
+            track.viewport = viewport
+        }
+        val room = if (pinned == null) {
+            0
+        } else {
+            val from = items.indexOfFirst { it.key == pinned }
+            if (from < 0) {
+                0
+            } else {
+                val tail = items.subList(from, items.size).sumOf { heights[it.key] ?: 0 } + spacing * (items.size - from)
+                (viewport - 2 * padding - tail).coerceAtLeast(0)
+            }
+        }
+        val atEnd by remember { derivedStateOf { !list.canScrollForward } }
+        track.atEnd = atEnd
+        // Real content below the screen (not just the room below the last turn).
+        val below by remember(items.size) {
+            derivedStateOf {
+                val info = list.layoutInfo
+                val last = info.visibleItemsInfo.firstOrNull { it.index == items.lastIndex }
+                if (last == null) info.visibleItemsInfo.none { it.index > items.lastIndex } else last.offset + last.size > info.viewportEndOffset - info.afterContentPadding + 1
+            }
+        }
+        var unseen by remember { mutableStateOf(false) }
+        val lastSize = (items.lastOrNull() as? ChatItem.AssistantText)?.text?.length ?: 0
+        LaunchedEffect(items.size, lastSize, state.permissions.size) {
+            if (below) unseen = true
+        }
+        LaunchedEffect(below) {
+            if (!below) unseen = false
+        }
+        // A message just sent slides to the top.
+        LaunchedEffect(pinned) {
+            val index = items.indexOfFirst { it.key == pinned }
+            if (pinned != null && index >= 0) {
+                // Once it and the room below it are laid out.
+                withFrameNanos { }
+                list.animateScrollToItem(index)
+            }
+        }
+        LazyColumn(
+            state = list,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = LIST_PADDING),
+            verticalArrangement = Arrangement.spacedBy(ENTRY_SPACING),
+        ) {
+            val lastQueued = state.queued.lastOrNull()?.key
+            val copies = turnCopies(items, state.working)
+            items(items, key = { it.key }, contentType = { it::class }) { item ->
+                // New entries fade in; nothing slides, so entries never overlap while a reply grows.
+                Box(
+                    Modifier
+                        .animateItem(fadeInSpec = tween(ENTRY_FADE_MS), placementSpec = null, fadeOutSpec = null)
+                        .onSizeChanged { heights[item.key] = it.height },
+                ) {
+                    ChatEntry(item, sendNow = if (item.key == lastQueued) actions.sendNow else null, copy = copies[item.key])
+                }
+            }
+            item(key = ROOM_KEY, contentType = ROOM_KEY) {
+                Spacer(Modifier.height(with(density) { room.toDp() }))
+            }
+        }
+        if (below) {
+            ScrollToEndButton(
+                unseen = unseen,
+                onClick = {
+                    unseen = false
+                    scope.launch { list.animateScrollToItem(items.size) }
+                },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+            )
+        }
+    }
 }
 
+/** What the chat list remembers between frames without causing them. */
+private class ListTrack {
+    var fresh = true
+    var session: String? = null
+    var lastSent: String? = null
+    var pinned: String? = null
+    var viewport = 0
+    var atEnd = true
+}
+
+private const val ROOM_KEY = "room-below-last-turn"
+private val ENTRY_SPACING = 6.dp
+private val LIST_PADDING = 8.dp
 private const val ENTRY_FADE_MS = 220
 
 /** ↓ over the end of the chat; a dot when new output came while scrolled up. */

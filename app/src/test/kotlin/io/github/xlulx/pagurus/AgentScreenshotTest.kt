@@ -2,6 +2,9 @@ package io.github.xlulx.pagurus
 
 import android.graphics.Bitmap
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -214,5 +217,19 @@ class AgentScreenshotTest {
         compose.onNodeWithText("Delete").performClick()
         compose.waitForIdle()
         save("agent-17-delete")
+    }
+
+    /** A question just sent: at the top, its reply being written below it. */
+    @Test fun pinnedTurn() {
+        assumeTrue(dir != null)
+        var state by mutableStateOf(markdownChat())
+        compose.setContent { PagurusTheme { Surface { ChatPane(state, ChatActions(), options = ChatOptions(model = "sonnet")) } } }
+        state = state.userSent("Now add a test for negative numbers.")
+        compose.waitForIdle()
+        state = state.reduce(AgentEvent.BlockStarted("m9", 0, Block.Text(""), null))
+            .reduce(AgentEvent.Delta("m9", 0, Block.Kind.TEXT, "Sure. I will add a test that sums **-2 and 5**, then run the whole suite again so", null))
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        save("agent-18-pinned-turn")
     }
 }

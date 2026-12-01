@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyDescendant
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.xlulx.pagurus.agent.AgentEvent
@@ -38,7 +40,9 @@ import io.github.xlulx.pagurus.ui.ChatPane
 import io.github.xlulx.pagurus.ui.ConversationList
 import io.github.xlulx.pagurus.ui.DateGroup
 import io.github.xlulx.pagurus.ui.ReplyCache
+import io.github.xlulx.pagurus.ui.Revealed
 import io.github.xlulx.pagurus.ui.conversationGroups
+import io.github.xlulx.pagurus.ui.fadeEnd
 import io.github.xlulx.pagurus.ui.markdownChat
 import io.github.xlulx.pagurus.ui.nextRevealEnd
 import io.github.xlulx.pagurus.ui.permissionPreview
@@ -140,8 +144,7 @@ class ChatPaneTest {
     @Test
     fun `a tool card opens to show its output`() {
         show(sampleChat(), ChatActions())
-        // The list is newest first: the oldest "npm test" card, the one with output, is the last node.
-        compose.onAllNodesWithText("npm test").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
+        compose.onAllNodesWithText("npm test")[0].performClick()
         compose.onNodeWithText("Tests: 1 failed, 1 total").assertIsDisplayed()
         compose.onNodeWithText("return a - b", substring = true).assertDoesNotExist()
         compose.onNodeWithText("/root/sum/src/sum.js").performClick()
@@ -284,8 +287,7 @@ class ChatPaneTest {
     @Test
     fun `an opened tool card copies its output`() {
         show(sampleChat(), ChatActions())
-        // The list is newest first: the oldest "npm test" card, the one with output, is the last node.
-        compose.onAllNodesWithText("npm test").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
+        compose.onAllNodesWithText("npm test")[0].performClick()
         compose.onNodeWithContentDescription("Copy").performClick()
         val clipboard = ApplicationProvider.getApplicationContext<android.content.Context>().getSystemService(ClipboardManager::class.java)
         assertTrue(clipboard.primaryClip!!.getItemAt(0).text.toString().contains("Tests: 1 failed, 1 total"))
@@ -294,7 +296,7 @@ class ChatPaneTest {
     @Test
     fun `scrolled up, the chat offers to go back to the end`() {
         var state = ChatState()
-        repeat(30) { state = state.userSent("message $it") }
+        repeat(30) { state = state.userSent("message $it").reduce(AgentEvent.TurnEnded("success", false, null, "s", 1)) }
         show(state, ChatActions())
         compose.onNodeWithText("message 29").assertIsDisplayed()
         compose.onNodeWithContentDescription("Scroll to the end").assertDoesNotExist()
@@ -317,7 +319,7 @@ class ChatPaneTest {
         val text = "word ".repeat(100).trim()
         var shown = ""
         compose.mainClock.autoAdvance = false
-        compose.setContent { shown = rememberRevealedText(text, streaming = true).value }
+        compose.setContent { shown = rememberRevealedText(text, streaming = true).text }
         compose.mainClock.advanceTimeBy(100)
         assertTrue("after 100 ms: ${shown.length}", shown.isNotEmpty() && shown.length < text.length)
         // Words come whole.
@@ -331,9 +333,33 @@ class ChatPaneTest {
     }
 
     @Test
+    fun `the newest characters fade in, then the reveal stops`() {
+        val text = "word ".repeat(60).trim()
+        var revealed = Revealed("", 0)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { revealed = rememberRevealedText(text, streaming = true) }
+        compose.mainClock.advanceTimeBy(200)
+        assertTrue("fading ${revealed.fading} of ${revealed.text.length}", revealed.fading in 1..revealed.text.length)
+        compose.mainClock.advanceTimeBy(3_000)
+        assertEquals(Revealed(text, 0), revealed)
+        compose.mainClock.autoAdvance = true
+        // Nothing left to animate: the test clock can go idle.
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `fading characters get fainter towards the end`() {
+        val faded = fadeEnd(AnnotatedString("abcdef"), 3, Color.Black)
+        val alphas = faded.spanStyles.sortedBy { it.start }.map { it.item.color.alpha }
+        assertEquals(listOf(3, 4, 5), faded.spanStyles.map { it.start }.sorted())
+        assertTrue(alphas.toString(), alphas.zipWithNext().all { (a, b) -> a > b })
+        assertEquals(AnnotatedString("abc"), fadeEnd(AnnotatedString("abc"), 0, Color.Black))
+    }
+
+    @Test
     fun `a reply that is not streaming shows at once`() {
         var shown = ""
-        compose.setContent { shown = rememberRevealedText("All of it", streaming = false).value }
+        compose.setContent { shown = rememberRevealedText("All of it", streaming = false).text }
         compose.waitForIdle()
         assertEquals("All of it", shown)
     }
@@ -350,29 +376,52 @@ class ChatPaneTest {
         assertEquals(5, nextRevealEnd("hello world", 0, 0.03))
     }
 
+    /** The top of [text]'s node, in the root. */
+    private fun top(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().first().boundsInRoot.top
+
     @Test
-    fun `a streaming reply is followed while at the end`() {
+    fun `a message just sent slides to the top, and its reply is written downwards without moving it`() {
         var state by mutableStateOf(ChatState())
-        repeat(20) { state = state.userSent("message $it") }
-        state = state.reduce(AgentEvent.BlockStarted("m", 0, Block.Text(""), null))
+        repeat(20) { state = state.userSent("message $it").reduce(AgentEvent.TurnEnded("success", false, null, "s", 1)) }
         compose.setContent { PagurusTheme { Surface { ChatPane(state, ChatActions()) } } }
-        for (n in 1..12) {
-            state = state.reduce(AgentEvent.Delta("m", 0, Block.Kind.TEXT, "line $n\n\n", null))
-            compose.waitForIdle()
-        }
-        compose.mainClock.advanceTimeBy(1_000)
+        state = state.userSent("the new question")
         compose.waitForIdle()
-        // The last line is inside the list's visible area, i.e. the list kept up with the growing reply.
-        val list = compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("message 19"))).fetchSemanticsNode().boundsInRoot
-        val last = compose.onAllNodesWithText("line 12", substring = true).fetchSemanticsNodes().single().boundsInRoot
-        assertTrue("$last not within $list", last.top >= list.top && last.bottom <= list.bottom)
-        compose.onNodeWithContentDescription("Scroll to the end").assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(1_000)
+        val list = compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("the new question"))).fetchSemanticsNode().boundsInRoot
+        val pinnedTop = top("the new question")
+        assertTrue("$pinnedTop vs list ${list.top}", pinnedTop - list.top < 100f)
+
+        state = state.reduce(AgentEvent.BlockStarted("m", 0, Block.Text(""), null))
+        compose.mainClock.autoAdvance = false
+        var lastReplyTop = Float.NaN
+        for (n in 1..8) {
+            state = state.reduce(AgentEvent.Delta("m", 0, Block.Kind.TEXT, "line $n of the answer\n\n", null))
+            repeat(6) {
+                compose.mainClock.advanceTimeByFrame()
+                // The question does not move, and never overlaps the reply.
+                assertEquals(pinnedTop, top("the new question"), 0.5f)
+                val question = compose.onAllNodesWithText("the new question").fetchSemanticsNodes().first().boundsInRoot
+                compose.onAllNodesWithText("line 1 of", substring = true).fetchSemanticsNodes().firstOrNull()?.let {
+                    assertTrue("overlap: $question / ${it.boundsInRoot}", question.bottom <= it.boundsInRoot.top + 0.5f)
+                    if (!lastReplyTop.isNaN()) assertEquals(lastReplyTop, it.boundsInRoot.top, 0.5f)
+                    lastReplyTop = it.boundsInRoot.top
+                }
+            }
+        }
+        compose.mainClock.autoAdvance = true
+
+        // Past the bottom of the screen the chat still does not move; ↓ offers the end.
+        for (n in 9..80) state = state.reduce(AgentEvent.Delta("m", 0, Block.Kind.TEXT, "line $n of the answer\n\n", null))
+        compose.mainClock.advanceTimeBy(5_000)
+        compose.waitForIdle()
+        assertEquals(pinnedTop, top("the new question"), 0.5f)
+        compose.onNodeWithContentDescription("Scroll to the end").assertIsDisplayed()
     }
 
     @Test
     fun `the end stays in view when the chat gets shorter, as when the keyboard opens`() {
         var state = ChatState()
-        repeat(30) { state = state.userSent("message $it") }
+        repeat(30) { state = state.userSent("message $it").reduce(AgentEvent.TurnEnded("success", false, null, "s", 1)) }
         var height by mutableStateOf(800.dp)
         compose.setContent { PagurusTheme { Surface { ChatPane(state, ChatActions(), Modifier.height(height)) } } }
         fun lastInView(): Boolean {
