@@ -43,6 +43,26 @@ def first_delta(o):
     return kind(o) == "stream_event" and o["event"].get("type") == "content_block_delta"
 
 
+def tool_result(o):
+    content = o.get("message", {}).get("content") if kind(o) == "user" else None
+    return isinstance(content, list) and any(b.get("type") == "tool_result" for b in content)
+
+
+def after_replays(n):
+    """The first successful result after Claude Code has replayed n user messages sent from this step on."""
+    seen = []
+
+    def check(o):
+        if kind(o) == "user" and o.get("isReplay"):
+            seen.append(o)
+        return is_result(o) and o.get("subtype") == "success" and len(seen) >= n
+    return check
+
+
+SLEEPS = "Use the Bash tool three times, one call at a time: run `sleep 2` each time. Then reply with: done."
+QUEUED = "Also: end your final reply with the word BANANA."
+
+
 # name: (steps, answer to permission requests); a step is (line to send, when to send the next one)
 SESSIONS = {
     "hello": ([(user("Reply with exactly the word: hello"), is_result)], None),
@@ -53,17 +73,23 @@ SESSIONS = {
                    (user("What number did I ask you to remember? Reply with the digit only."), is_result)], None),
     "interrupt": ([(user("Write a 400 word story about a hermit crab."), first_delta),
                    ({"type": "control_request", "request_id": "pagurus-1", "request": {"subtype": "interrupt"}}, is_result)], None),
+    # A message sent while the agent works: Claude Code hands it over at the next tool step.
+    "queued": lambda: ([(user(SLEEPS), tool_result), (user(QUEUED), after_replays(1))], "allow"),
+    # The same, then an interrupt: Claude Code starts a new turn with the queued message ("Send now").
+    "send-now": lambda: ([(user(SLEEPS), tool_result), (user(QUEUED), lambda o: True),
+                          ({"type": "control_request", "request_id": "pagurus-1", "request": {"subtype": "interrupt"}}, after_replays(1))], "allow"),
 }
 
 
 def record(name, model, out_dir):
-    steps, answer = SESSIONS[name]
+    session = SESSIONS[name]
+    steps, answer = session() if callable(session) else session
     work = tempfile.mkdtemp(prefix="pagurus-fixture-")
     with open(os.path.join(work, "notes.txt"), "w") as f:
         f.write("pagurus is a hermit crab\n")
     command = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                "--include-partial-messages", "--permission-mode", "manual", "--permission-prompt-tool", "stdio",
-               "--model", model]
+               "--replay-user-messages", "--model", model]
     process = subprocess.Popen(command, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, bufsize=1)
     sent, got = [], []
@@ -147,7 +173,7 @@ def scrub(lines, work):
 # with the system prompt, account and machine details, bookkeeping) is dropped.
 TRANSCRIPT_TYPES = {"user", "assistant", "ai-title", "custom-title", "summary"}
 TRANSCRIPT_FIELDS = {"type", "uuid", "parentUuid", "isSidechain", "isMeta", "timestamp", "sessionId", "cwd", "version",
-                     "message", "toolUseResult", "aiTitle", "customTitle", "summary", "leafUuid"}
+                     "message", "toolUseResult", "aiTitle", "customTitle", "summary", "leafUuid", "permissionMode", "effort"}
 
 
 def scrub_transcript(lines, work):

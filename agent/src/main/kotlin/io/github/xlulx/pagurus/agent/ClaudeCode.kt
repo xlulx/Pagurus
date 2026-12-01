@@ -57,6 +57,8 @@ object ClaudeCode {
         add("--output-format"); add("stream-json")
         add("--verbose")
         add("--include-partial-messages")
+        // Tells when Claude Code hands a message to the agent, so a queued one can show as such.
+        add("--replay-user-messages")
         add("--permission-mode"); add(options.permissionMode.cliName)
         add("--permission-prompt-tool"); add("stdio")
         options.model?.let { add("--model"); add(it) }

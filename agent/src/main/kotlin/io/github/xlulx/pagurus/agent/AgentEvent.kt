@@ -58,6 +58,13 @@ sealed interface AgentEvent {
         val parentToolUseId: String?,
     ) : AgentEvent
 
+    /**
+     * Claude Code took a message the app sent and gave it to the agent
+     * (`--replay-user-messages`): at once when idle, or at the next tool step
+     * when it was sent while the agent worked.
+     */
+    data class UserReplayed(val text: String) : AgentEvent
+
     /** Text Claude Code put in the user's place, e.g. "[Request interrupted by user]". */
     data class UserText(val text: String, val parentToolUseId: String?) : AgentEvent
 
@@ -147,7 +154,11 @@ sealed interface AgentEvent {
                         parentToolUseId = parent,
                     )
                 }
-                "user" -> userMessage(json.getJSONObject("message"), parent)
+                "user" -> if (json.optBoolean("isReplay")) {
+                    UserReplayed(replayedText(json.getJSONObject("message")))
+                } else {
+                    userMessage(json.getJSONObject("message"), parent)
+                }
                 "control_request" -> {
                     val request = json.getJSONObject("request")
                     if (request.optString("subtype") != "can_use_tool") return Ignored("control_request")
@@ -225,6 +236,14 @@ sealed interface AgentEvent {
                 }
             }
             return Ignored("user")
+        }
+
+        private fun replayedText(message: JSONObject): String = when (val content = message.opt("content")) {
+            is String -> content
+            is JSONArray -> (0 until content.length())
+                .mapNotNull { content.optJSONObject(it)?.takeIf { block -> block.optString("type") == "text" }?.optString("text") }
+                .joinToString("\n")
+            else -> ""
         }
 
         /** A tool result's content is a string or a list of blocks. */

@@ -10,8 +10,18 @@ sealed interface ChatItem {
     /** Set for what a subagent did inside the tool call with this id. */
     val parentToolUseId: String?
 
-    data class UserMessage(override val key: String, val text: String) : ChatItem {
+    data class UserMessage(
+        override val key: String,
+        val text: String,
+        /** Sent while the agent was working. */
+        val sentWhileWorking: Boolean = false,
+        /** Claude Code has given it to the agent. */
+        val delivered: Boolean = true,
+    ) : ChatItem {
         override val parentToolUseId: String? get() = null
+
+        /** Waits in Claude Code's queue for the agent's next step. */
+        val queued: Boolean get() = sentWhileWorking && !delivered
     }
 
     /** Assistant text; [streaming] until Claude Code sends the whole block. */
@@ -76,8 +86,12 @@ data class ChatState(
     val topLevel: List<ChatItem>
         get() = items.filter { it.parentToolUseId == null && !(it is ChatItem.Thinking && !it.streaming && it.text.isBlank()) }
 
+    /** The user sent [text]; while the agent works, Claude Code queues it. */
     fun userSent(text: String): ChatState =
-        add(ChatItem.UserMessage(key(), text)).copy(working = true, rateLimited = null)
+        add(ChatItem.UserMessage(key(), text, sentWhileWorking = working, delivered = false)).copy(working = true, rateLimited = null)
+
+    /** Messages waiting in Claude Code's queue, oldest first. */
+    val queued: List<ChatItem.UserMessage> get() = items.filterIsInstance<ChatItem.UserMessage>().filter { it.queued }
 
     fun permissionModeChanged(mode: PermissionMode): ChatState = copy(permissionMode = mode)
 
@@ -98,7 +112,7 @@ data class ChatState(
 
     /** A chat read back from session [id]'s transcript: nothing runs until the next message resumes it. */
     internal fun closed(id: String, model: String?): ChatState =
-        finishStreaming().copy(working = false, permissions = emptyList(), running = false, sessionId = id, model = model ?: this.model)
+        finishStreaming().allDelivered().copy(working = false, permissions = emptyList(), running = false, sessionId = id, model = model ?: this.model)
 
     fun reduce(event: AgentEvent): ChatState = when (event) {
         is AgentEvent.SessionStarted -> copy(
@@ -124,6 +138,12 @@ data class ChatState(
                 output = event.output,
             )
         }
+        // The oldest message not yet given to the agent; a turn runs from here on.
+        is AgentEvent.UserReplayed -> {
+            val index = items.indexOfFirst { it is ChatItem.UserMessage && !it.delivered }
+            val delivered = if (index < 0) this else copy(items = items.toMutableList().apply { set(index, (items[index] as ChatItem.UserMessage).copy(delivered = true)) })
+            delivered.copy(working = true)
+        }
         is AgentEvent.UserText -> {
             val text = noticeText(event.text)
             if (event.parentToolUseId == null && text != null) add(ChatItem.Notice(key(), text, isError = false)) else this
@@ -141,7 +161,7 @@ data class ChatState(
             }
         }
         is AgentEvent.Exited -> {
-            val ended = finishStreaming().copy(working = false, permissions = emptyList(), running = false)
+            val ended = finishStreaming().allDelivered().copy(working = false, permissions = emptyList(), running = false)
             if (event.code == 0) ended else ended.add(ChatItem.Notice(ended.key(), exitText(event), isError = true))
         }
         // e.g. a model the account cannot use.
@@ -213,6 +233,10 @@ data class ChatState(
             }
         }
     }
+
+    /** Nothing is waiting in a queue any more, e.g. once Claude Code has exited. */
+    private fun allDelivered(): ChatState =
+        copy(items = items.map { if (it is ChatItem.UserMessage && !it.delivered) it.copy(delivered = true) else it })
 
     /** Ends any streaming that will not finish, e.g. after an interrupt. */
     private fun finishStreaming(): ChatState = copy(
