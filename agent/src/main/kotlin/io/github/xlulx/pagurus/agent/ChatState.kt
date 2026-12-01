@@ -93,13 +93,13 @@ data class ChatState(
     /**
      * What the main list shows: everything not done by a subagent, without
      * finished thinking blocks that have no text (some models hide it), and
-     * without the task tools' calls, which show as the task list instead.
+     * without the calls of [HIDDEN_TOOLS].
      */
     val topLevel: List<ChatItem>
         get() = items.filter {
             it.parentToolUseId == null &&
                 !(it is ChatItem.Thinking && !it.streaming && it.text.isBlank()) &&
-                !(it is ChatItem.ToolCall && it.name in TASK_TOOLS)
+                !(it is ChatItem.ToolCall && it.name in HIDDEN_TOOLS)
         }
 
     /**
@@ -369,6 +369,9 @@ data class ChatState(
     companion object {
         /** Tools that keep the agent's task list; their calls show as [tasks], not as cards. */
         val TASK_TOOLS = setOf("TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TodoWrite")
+
+        /** Tools whose calls are not shown as cards: the task tools, and ToolSearch, which only loads other tools. */
+        val HIDDEN_TOOLS = TASK_TOOLS + "ToolSearch"
 
         private val CREATED_TASK = Regex("""Task #(\w+) created""")
         private val LOCAL_COMMAND_TAG = Regex("</?local-command-(?:stdout|stderr)>")
