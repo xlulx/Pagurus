@@ -20,6 +20,7 @@ import io.github.xlulx.pagurus.agent.EnvironmentPrompt
 import io.github.xlulx.pagurus.agent.GuestShell
 import io.github.xlulx.pagurus.agent.SessionSummary
 import io.github.xlulx.pagurus.agent.Transcripts
+import io.github.xlulx.pagurus.agent.UsageWindow
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +44,8 @@ data class ChatActions(
     val openConversation: (String) -> Unit = {},
     /** Reads the conversation list again. */
     val refreshConversations: () -> Unit = {},
+    /** New model, effort or permission mode for the conversation on screen. */
+    val setOptions: (ChatOptions) -> Unit = {},
 )
 
 /** The conversations for the side menu: Claude Code's transcripts, and the status of those that have one. */
@@ -64,11 +67,14 @@ class ChatController private constructor(private val context: Context) {
 
     private val environment by lazy { LinuxEnvironment(context) }
 
-    private val conversations = Conversations(GuestShell { environment.start(it) }, ::chatOptions) {
-        main.post { publish() }
-    }
+    private val conversations = Conversations(
+        GuestShell { environment.start(it) },
+        options = ::chatOptions,
+        onUsage = { windows -> main.post { usageReported(windows) } },
+        onChange = { main.post { publish() } },
+    )
 
-    /** The saved model and permission mode, and what the agent is told about the environment. */
+    /** The last choices of model, effort and permission mode, and what the agent is told about the environment. */
     private fun chatOptions(): ChatOptions =
         AppSettings.chatOptions(context).copy(appendSystemPrompt = EnvironmentPrompt.text(environmentInfo()))
 
@@ -81,6 +87,14 @@ class ChatController private constructor(private val context: Context) {
         private set
 
     var conversationList by mutableStateOf(ConversationList())
+        private set
+
+    /** The model, effort and permission mode of the conversation on screen. */
+    var options by mutableStateOf(conversations.currentOptions)
+        private set
+
+    /** The account's usage as last reported by any conversation, kept across app starts. */
+    var usage by mutableStateOf(AccountUsage.fromJson(prefs.getString(KEY_USAGE, null)))
         private set
 
     /** Unsent text of each conversation ("" for one not started yet), while the process lives. */
@@ -110,6 +124,7 @@ class ChatController private constructor(private val context: Context) {
         editDraft = { drafts[state.sessionId.orEmpty()] = it },
         openConversation = ::open,
         refreshConversations = ::refreshList,
+        setOptions = ::changeOptions,
     )
 
     init {
@@ -154,10 +169,16 @@ class ChatController private constructor(private val context: Context) {
 
     private fun transcripts(): File = Transcripts.directory(environment.installer.rootfsDir)
 
-    /** Applies a new model or permission mode to the running session. */
-    fun optionsChanged(previous: ChatOptions, current: ChatOptions) {
-        conversations.current.optionsChanged(previous, current)
-        publish()
+    /** Changes the conversation on screen; what changed is also what new conversations start with. */
+    private fun changeOptions(next: ChatOptions) {
+        AppSettings.saveChatChoices(context, conversations.currentOptions, next)
+        conversations.setOptions(next)
+    }
+
+    private fun usageReported(windows: List<UsageWindow>) {
+        val reported = AccountUsage(windows, System.currentTimeMillis())
+        usage = reported
+        prefs.edit { putString(KEY_USAGE, reported.toJson()) }
     }
 
     /** Stops every turn and ends every Claude Code process, e.g. when the user exits from the notification. */
@@ -165,6 +186,7 @@ class ChatController private constructor(private val context: Context) {
 
     private fun publish() {
         state = conversations.state
+        options = conversations.currentOptions
         atLimit = conversations.atLimit
         conversationList = conversationList.copy(statuses = conversations.statuses())
         _working.value = conversations.anyWorking
@@ -175,6 +197,7 @@ class ChatController private constructor(private val context: Context) {
 
     companion object {
         private const val KEY_LAST = "last_conversation"
+        private const val KEY_USAGE = "usage"
 
         private fun environmentInfo() = EnvironmentPrompt.Info(
             appVersion = BuildConfig.VERSION_NAME,

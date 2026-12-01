@@ -56,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -80,6 +81,7 @@ import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.agent.AgentEvent
 import io.github.xlulx.pagurus.agent.Block
 import io.github.xlulx.pagurus.agent.ChatItem
+import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.ChatState
 import io.github.xlulx.pagurus.agent.Conversations
 import io.github.xlulx.pagurus.agent.DetailLine
@@ -95,7 +97,9 @@ import java.util.Date
  * The chat with the agent: messages, tool calls as collapsed cards, and at
  * the bottom the message box with [draft], or the oldest permission request
  * in its place. ≡ opens the side menu with the [conversations]; it covers
- * this pane only. With [atLimit], no new turn can start.
+ * this pane only. With [atLimit], no new turn can start. The header shows
+ * the conversation's [options], which open a sheet to change them, and the
+ * account's [usage].
  */
 @Composable
 fun ChatPane(
@@ -105,6 +109,8 @@ fun ChatPane(
     draft: String = "",
     conversations: ConversationList = ConversationList(),
     atLimit: Boolean = false,
+    options: ChatOptions = ChatOptions(),
+    usage: AccountUsage? = null,
 ) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -123,12 +129,22 @@ fun ChatPane(
             )
         },
     ) {
-        ChatContent(state, actions, draft, atLimit, openMenu = { scope.launch { drawer.open() } })
+        ChatContent(state, actions, draft, atLimit, options, usage, openMenu = { scope.launch { drawer.open() } })
     }
 }
 
 @Composable
-private fun ChatContent(state: ChatState, actions: ChatActions, draft: String, atLimit: Boolean, openMenu: () -> Unit) {
+private fun ChatContent(
+    state: ChatState,
+    actions: ChatActions,
+    draft: String,
+    atLimit: Boolean,
+    options: ChatOptions,
+    usage: AccountUsage?,
+    openMenu: () -> Unit,
+) {
+    var sheet by rememberSaveable { mutableStateOf(false) }
+    if (sheet) ChatOptionsSheet(options, actions.setOptions, onDismiss = { sheet = false })
     val items = state.topLevel
     val list = rememberLazyListState()
     // Follow the conversation as it grows, including streamed text.
@@ -144,13 +160,8 @@ private fun ChatContent(state: ChatState, actions: ChatActions, draft: String, a
             IconButton(onClick = openMenu) {
                 Icon(painterResource(R.drawable.ic_menu), contentDescription = stringResource(R.string.chat_conversations))
             }
-            Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                Text(stringResource(R.string.chat_title), style = MaterialTheme.typography.titleMedium)
-                val details = listOfNotNull(state.model, state.permissionMode?.let { modeName(it) })
-                if (details.isNotEmpty()) {
-                    Text(details.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+            ChatHeading(state, options, Modifier.weight(1f)) { sheet = true }
+            UsageButton(usage, state.context)
             IconButton(onClick = actions.newChat, enabled = items.isNotEmpty()) {
                 Icon(painterResource(R.drawable.ic_edit_square), contentDescription = stringResource(R.string.chat_new))
             }
@@ -198,6 +209,35 @@ private fun ChatContent(state: ChatState, actions: ChatActions, draft: String, a
         } else {
             MessageBox(draft, working = state.working, canStart = !atLimit, actions = actions)
         }
+    }
+}
+
+/** "Sonnet ▾" over "High · Ask first": the conversation's model, effort and permission mode. */
+@Composable
+private fun ChatHeading(state: ChatState, options: ChatOptions, modifier: Modifier, onClick: () -> Unit) {
+    val description = stringResource(R.string.chat_options)
+    Column(
+        modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClickLabel = description, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                modelLabel(options.model, state.model) ?: stringResource(R.string.chat_options_default),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Icon(painterResource(R.drawable.ic_arrow_drop_down), contentDescription = description)
+        }
+        val effort = options.effort
+        Text(
+            listOfNotNull(effort?.let { effortName(it) }, modeName(options.permissionMode)).joinToString(" · "),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
