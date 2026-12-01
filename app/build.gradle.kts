@@ -13,8 +13,9 @@ android {
         applicationId = appId
         targetSdk = providers.gradleProperty("pagurus.targetSdk").get().toInt()
         // Set by the release workflow from the version: 1.2.3 -> 10203
-        // (see .github/workflows/release.yml). Local builds use the defaults.
-        versionName = providers.gradleProperty("versionName").getOrElse("0.0.0-dev")
+        // (see .github/workflows/release.yml). Local builds are "<version>-dev".
+        versionName = providers.gradleProperty("versionName")
+            .getOrElse(providers.gradleProperty("pagurus.version").get() + "-dev")
         versionCode = providers.gradleProperty("versionCode").getOrElse("1").toInt()
     }
 
