@@ -40,7 +40,7 @@ class AgentChatTest {
         try {
             val shell = FakeClaude("hello", 1, received)
             val states = CopyOnWriteArrayList<ChatState>()
-            val chat = AgentChat(shell, { ChatOptions(model = "haiku") }) { states += it }
+            val chat = AgentChat(shell, ChatOptions(model = "haiku")) { states += it }
             chat.send("  Reply with exactly the word: hello ")
             val state = awaitState(chat) { !it.running && it.sessionId != null }
 
@@ -88,6 +88,52 @@ class AgentChatTest {
         }
     }
 
+    /** A Claude Code that prints [fixture] for its first message, then stays up until stdin closes. */
+    private class StayingClaude(val fixture: String) : GuestShell {
+        val commands = CopyOnWriteArrayList<List<String>>()
+        val processes = CopyOnWriteArrayList<Process>()
+        override fun start(command: List<String>): Process {
+            commands += command
+            val script = "IFS= read -r line; cat '${Fixtures.file("$fixture.out.jsonl").path}'; cat > /dev/null"
+            return ProcessBuilder("sh", "-c", script).start().also { processes += it }
+        }
+    }
+
+    @Test
+    fun `a new effort restarts Claude Code at the next message, resuming the conversation`() {
+        val shell = StayingClaude("hello")
+        val chat = AgentChat(shell, ChatOptions(effort = "low"))
+        chat.send("one")
+        val sessionId = awaitState(chat) { it.sessionId != null && !it.working }.sessionId!!
+        assertTrue(shell.commands.single().containsAll(listOf("--effort", "low")))
+
+        chat.setOptions(ChatOptions(effort = "high"))
+        assertEquals("high", chat.options.effort)
+        chat.send("two")
+        awaitState(chat) { shell.commands.size == 2 }
+        val second = shell.commands[1]
+        assertEquals("high", second[second.indexOf("--effort") + 1])
+        assertEquals(sessionId, second[second.indexOf("--resume") + 1])
+        assertTrue(shell.processes[0].waitFor(10, TimeUnit.SECONDS))
+        // The old process ending is not reported: the conversation goes on.
+        assertTrue(chat.state.items.none { it is ChatItem.Notice })
+        chat.close()
+    }
+
+    @Test
+    fun `the account's usage windows are reported`() {
+        val received = File.createTempFile("agent-in", ".jsonl")
+        try {
+            val usage = CopyOnWriteArrayList<List<UsageWindow>>()
+            val chat = AgentChat(FakeClaude("hello", 1, received), onUsage = { usage += it })
+            chat.send("hi")
+            awaitState(chat) { !it.running && it.sessionId != null }
+            assertEquals(listOf("five_hour", "seven_day"), usage.first().map { it.name })
+        } finally {
+            received.delete()
+        }
+    }
+
     @Test
     fun `changed options go to the running session`() {
         val received = File.createTempFile("agent-in", ".jsonl")
@@ -96,8 +142,7 @@ class AgentChatTest {
             val chat = AgentChat(FakeClaude("hello", 3, received))
             chat.send("hi")
             chat.drain()
-            val before = ChatOptions()
-            chat.optionsChanged(before, before.copy(model = "opus", permissionMode = PermissionMode.ACCEPT_EDITS))
+            chat.setOptions(ChatOptions(model = "opus", permissionMode = PermissionMode.ACCEPT_EDITS))
             assertEquals(PermissionMode.ACCEPT_EDITS, chat.state.permissionMode)
             awaitState(chat) { !it.running && it.sessionId != null }
             val requests = received.readLines().drop(1).map { JSONObject(it).getJSONObject("request") }

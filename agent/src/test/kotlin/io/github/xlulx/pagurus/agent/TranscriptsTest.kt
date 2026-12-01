@@ -48,6 +48,8 @@ class TranscriptsTest {
             assertFalse(loaded.running)
             assertFalse(loaded.working)
             assertEquals("claude-haiku-5-5", loaded.model)
+            assertEquals("medium", loaded.effort)
+            assertEquals(PermissionMode.MANUAL, loaded.permissionMode)
         }
     }
 

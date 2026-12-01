@@ -73,6 +73,10 @@ data class ChatState(
     val sessionId: String? = null,
     val model: String? = null,
     val permissionMode: PermissionMode? = null,
+    /** The effort the conversation last ran with, when known (from its transcript). */
+    val effort: String? = null,
+    /** How full the context window was after the last turn. */
+    val context: ContextUsage? = null,
     /** Set when the usage limit was hit, until the next turn starts. */
     val rateLimited: AgentEvent.RateLimit? = null,
     /** False once Claude Code has exited. */
@@ -111,8 +115,16 @@ data class ChatState(
     internal fun toolDenied(toolUseId: String): ChatState = updateTool(toolUseId) { it.copy(state = ToolState.DENIED) }
 
     /** A chat read back from session [id]'s transcript: nothing runs until the next message resumes it. */
-    internal fun closed(id: String, model: String?): ChatState =
-        finishStreaming().allDelivered().copy(working = false, permissions = emptyList(), running = false, sessionId = id, model = model ?: this.model)
+    internal fun closed(id: String, model: String?, effort: String? = null, permissionMode: PermissionMode? = null): ChatState =
+        finishStreaming().allDelivered().copy(
+            working = false,
+            permissions = emptyList(),
+            running = false,
+            sessionId = id,
+            model = model ?: this.model,
+            effort = effort ?: this.effort,
+            permissionMode = permissionMode ?: this.permissionMode,
+        )
 
     fun reduce(event: AgentEvent): ChatState = when (event) {
         is AgentEvent.SessionStarted -> copy(
@@ -152,7 +164,12 @@ data class ChatState(
         is AgentEvent.PermissionCancelled -> copy(permissions = permissions.filterNot { it.requestId == event.requestId })
         is AgentEvent.RateLimit -> copy(rateLimited = event.takeIf { it.status != "allowed" && it.status.isNotEmpty() })
         is AgentEvent.TurnEnded -> {
-            val ended = finishStreaming().copy(working = false, permissions = emptyList(), sessionId = event.sessionId ?: sessionId)
+            val ended = finishStreaming().copy(
+                working = false,
+                permissions = emptyList(),
+                sessionId = event.sessionId ?: sessionId,
+                context = contextAfter(event) ?: context,
+            )
             when {
                 !event.isError -> ended
                 // After an interrupt Claude Code has already said so in a UserText.
@@ -170,6 +187,13 @@ data class ChatState(
         is AgentEvent.Output,
         is AgentEvent.Ignored,
         -> this
+    }
+
+    /** The context after [turn], against the window of this conversation's model (or the largest one reported). */
+    private fun contextAfter(turn: AgentEvent.TurnEnded): ContextUsage? {
+        val tokens = turn.contextTokens ?: return null
+        val window = turn.contextWindows[model] ?: turn.contextWindows.values.maxOrNull()
+        return ContextUsage(tokens, window)
     }
 
     private fun key(): String = "i$nextKey"

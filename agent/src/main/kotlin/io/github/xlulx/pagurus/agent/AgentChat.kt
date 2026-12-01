@@ -4,9 +4,11 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * The chat with the agent: starts Claude Code on the first message, keeps
- * the [ChatState] and passes the user's answers on. After Claude Code exits,
- * the next message continues the same conversation with `--resume`.
+ * One conversation with the agent: starts Claude Code on the first message,
+ * keeps the [ChatState] and passes the user's answers on. After Claude Code
+ * exits, the next message continues the same conversation with `--resume`.
+ * Its [options] belong to this conversation; [onUsage] gets the account's
+ * usage windows whenever Claude Code reports them.
  *
  * Safe to call from any thread. Starting Claude Code and writing to it run
  * on a background thread. [onChange] gets every new state, in order, on
@@ -15,7 +17,8 @@ import java.util.concurrent.Executors
  */
 class AgentChat(
     private val shell: GuestShell,
-    private val options: () -> ChatOptions = { ChatOptions() },
+    options: ChatOptions = ChatOptions(),
+    private val onUsage: (List<UsageWindow>) -> Unit = {},
     private val onChange: (ChatState) -> Unit = {},
 ) {
     private val lock = Any()
@@ -29,12 +32,27 @@ class AgentChat(
     var state = ChatState(running = false)
         private set
 
+    /** The model, effort and permission mode of this conversation; see [setOptions]. */
+    @Volatile
+    var options: ChatOptions = options
+        private set
+
+    /** Set when the effort changed while Claude Code ran: it takes effect when Claude Code starts again. */
+    @Volatile
+    private var restartForEffort = false
+
     fun send(text: String) {
         val message = text.trim()
         if (message.isEmpty()) return
+        val wasWorking = state.working
         update { it.userSent(message) }
         io.execute {
-            val current = synchronized(lock) { session?.takeIf { it.isRunning } } ?: start() ?: return@execute
+            var running = synchronized(lock) { session?.takeIf { it.isRunning } }
+            if (running != null && restartForEffort && !wasWorking) {
+                restart(running)
+                running = null
+            }
+            val current = running ?: start() ?: return@execute
             write { current.send(message) }
         }
     }
@@ -51,16 +69,20 @@ class AgentChat(
     }
 
     /**
-     * Applies new [ChatOptions] to the running session (model and permission
-     * mode); a session started later reads them from [options] itself.
+     * Changes this conversation's options. The model and permission mode
+     * apply at once to a running Claude Code. The effort is only taken at
+     * start: with Claude Code running, it is restarted (with `--resume`) at
+     * the next message that does not go into a working turn.
      */
-    fun optionsChanged(previous: ChatOptions, current: ChatOptions) {
-        if (current.permissionMode != previous.permissionMode) update { it.permissionModeChanged(current.permissionMode) }
+    fun setOptions(next: ChatOptions) {
+        val previous = synchronized(lock) { options.also { options = next } }
+        if (next.effort != previous.effort) restartForEffort = true
+        if (next.permissionMode != previous.permissionMode) update { it.permissionModeChanged(next.permissionMode) }
         io.execute {
             val running = synchronized(lock) { session?.takeIf { it.isRunning } } ?: return@execute
             write {
-                if (current.model != previous.model) running.setModel(current.model)
-                if (current.permissionMode != previous.permissionMode) running.setPermissionMode(current.permissionMode)
+                if (next.model != previous.model) running.setModel(next.model)
+                if (next.permissionMode != previous.permissionMode) running.setPermissionMode(next.permissionMode)
             }
         }
     }
@@ -97,12 +119,25 @@ class AgentChat(
         io.execute { old?.close() }
     }
 
+    /** Ends [running] without reporting it, so the next [start] takes the new effort. Runs on [io]. */
+    private fun restart(running: AgentSession) {
+        synchronized(lock) {
+            // Its exit is not news: the conversation goes on in the next process.
+            generation++
+            if (session === running) session = null
+        }
+        running.close()
+        running.join(RESTART_WAIT_MS)
+    }
+
     /** Starts Claude Code, resuming the conversation if there is one. Runs on [io]. */
     private fun start(): AgentSession? {
         val myGeneration = synchronized(lock) { generation }
         val resume = state.sessionId
+        restartForEffort = false
         return try {
-            val started = AgentSession.start(shell, options().copy(resume = resume)) { event ->
+            val started = AgentSession.start(shell, options.copy(resume = resume)) { event ->
+                if (event is AgentEvent.RateLimit && event.windows.isNotEmpty()) onUsage(event.windows)
                 update(myGeneration) { it.reduce(event) }
             }
             synchronized(lock) {
@@ -136,6 +171,11 @@ class AgentChat(
             state = change(state)
             onChange(state)
         }
+    }
+
+    private companion object {
+        /** How long a restart waits for the old Claude Code to exit (it is stopped after 5 s). */
+        const val RESTART_WAIT_MS = 7_000L
     }
 
     /** Waits until queued work has run; for tests. */

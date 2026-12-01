@@ -148,4 +148,22 @@ class ConversationsTest {
         conversations.closeAll()
         assertNull(conversations.statuses()["earlier-session"])
     }
+
+    @Test
+    fun `an opened conversation continues with its own model, effort and mode`() {
+        val shell = PausingClaude("hello" to untilResult())
+        val conversations = Conversations(shell, { ChatOptions(model = "opus", effort = "max") })
+        assertEquals(ChatOptions(model = "opus", effort = "max"), conversations.currentOptions)
+        val lines = Fixtures.file("hello.transcript.jsonl").readLines().filter { it.isNotBlank() }
+        conversations.open(Transcripts.read(lines.asSequence(), "from-transcript"))
+        assertEquals("claude-haiku-5-5", conversations.currentOptions.model)
+        assertEquals("medium", conversations.currentOptions.effort)
+        assertEquals(PermissionMode.MANUAL, conversations.currentOptions.permissionMode)
+
+        conversations.setOptions(conversations.currentOptions.copy(effort = "low"))
+        assertEquals("low", conversations.currentOptions.effort)
+        conversations.newChat()
+        assertEquals(ChatOptions(model = "opus", effort = "max"), conversations.currentOptions)
+        shell.flags.forEach { it.createNewFile() }
+    }
 }

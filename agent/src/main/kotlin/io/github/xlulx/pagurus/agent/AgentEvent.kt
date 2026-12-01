@@ -90,8 +90,17 @@ sealed interface AgentEvent {
     /** e.g. "requesting" while waiting for the model. */
     data class Status(val status: String) : AgentEvent
 
-    /** The account's usage limit; [status] is "allowed" unless the limit was hit. */
-    data class RateLimit(val status: String, val resetsAtEpochSeconds: Long?, val kind: String?) : AgentEvent
+    /**
+     * The account's usage limit; [status] is "allowed" unless the limit was
+     * hit. [windows] are the account's usage windows (5-hour, weekly, …) when
+     * Claude Code reports them.
+     */
+    data class RateLimit(
+        val status: String,
+        val resetsAtEpochSeconds: Long?,
+        val kind: String?,
+        val windows: List<UsageWindow> = emptyList(),
+    ) : AgentEvent
 
     /** A turn ended; Claude Code waits for the next message. */
     data class TurnEnded(
@@ -101,6 +110,10 @@ sealed interface AgentEvent {
         val result: String?,
         val sessionId: String?,
         val durationMs: Long?,
+        /** Tokens in the context after the turn's last request, when reported. */
+        val contextTokens: Long? = null,
+        /** The context window of each model used, by model name. */
+        val contextWindows: Map<String, Long> = emptyMap(),
     ) : AgentEvent
 
     /** A line that is not JSON, e.g. an error Claude Code printed before starting. */
@@ -185,6 +198,7 @@ sealed interface AgentEvent {
                         status = info.optString("status"),
                         resetsAtEpochSeconds = if (info.has("resetsAt")) info.optLong("resetsAt") else null,
                         kind = info.optStringOrNull("rateLimitType"),
+                        windows = usageWindows(info.optJSONObject("unifiedWindows")),
                     )
                 }
                 "result" -> TurnEnded(
@@ -193,6 +207,8 @@ sealed interface AgentEvent {
                     result = json.optStringOrNull("result"),
                     sessionId = json.optStringOrNull("session_id"),
                     durationMs = if (json.has("duration_ms")) json.optLong("duration_ms") else null,
+                    contextTokens = contextTokens(json.optJSONObject("usage")),
+                    contextWindows = contextWindows(json.optJSONObject("modelUsage")),
                 )
                 else -> Ignored(type)
             }
@@ -238,6 +254,35 @@ sealed interface AgentEvent {
             return Ignored("user")
         }
 
+        private fun usageWindows(windows: JSONObject?): List<UsageWindow> {
+            if (windows == null) return emptyList()
+            return windows.keys().asSequence().sorted().mapNotNull { name ->
+                val window = windows.optJSONObject(name) ?: return@mapNotNull null
+                UsageWindow(
+                    name = name,
+                    utilization = if (window.has("utilization")) window.optDouble("utilization").takeIf { !it.isNaN() } else null,
+                    resetsAtEpochSeconds = if (window.has("resetsAt")) window.optLong("resetsAt") else null,
+                    status = window.optStringOrNull("status"),
+                )
+            }.toList()
+        }
+
+        /** Input, cached and output tokens of the turn's last request: what the context holds now. */
+        private fun contextTokens(usage: JSONObject?): Long? {
+            if (usage == null) return null
+            val last = usage.optJSONArray("iterations")?.let { it.optJSONObject(it.length() - 1) } ?: usage
+            val keys = listOf("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+            if (keys.none { last.has(it) }) return null
+            return keys.sumOf { last.optLong(it) }
+        }
+
+        private fun contextWindows(models: JSONObject?): Map<String, Long> {
+            if (models == null) return emptyMap()
+            return models.keys().asSequence().mapNotNull { name ->
+                models.optJSONObject(name)?.optLong("contextWindow")?.takeIf { it > 0 }?.let { name to it }
+            }.toMap()
+        }
+
         private fun replayedText(message: JSONObject): String = when (val content = message.opt("content")) {
             is String -> content
             is JSONArray -> (0 until content.length())
@@ -256,6 +301,19 @@ sealed interface AgentEvent {
         }
     }
 }
+
+/** One of the account's usage windows, e.g. "five_hour" or "seven_day". */
+data class UsageWindow(
+    val name: String,
+    /** How much of it is used, 0 to 1; null when not reported. */
+    val utilization: Double?,
+    val resetsAtEpochSeconds: Long?,
+    /** "allowed" unless the limit was hit. */
+    val status: String?,
+)
+
+/** How full a conversation's context window is. */
+data class ContextUsage(val tokens: Long, val window: Long?)
 
 /** A block of an assistant message. */
 sealed interface Block {

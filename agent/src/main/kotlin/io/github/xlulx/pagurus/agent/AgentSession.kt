@@ -8,6 +8,8 @@ data class ChatOptions(
     /** A model alias such as "sonnet", or a full model name; null for Claude Code's default. */
     val model: String? = null,
     val permissionMode: PermissionMode = PermissionMode.MANUAL,
+    /** One of [ClaudeCode.EFFORTS]; null for the model's default. Only taken at start. */
+    val effort: String? = null,
     /** A session to continue, from [AgentEvent.SessionStarted.sessionId]. */
     val resume: String? = null,
     /** Added to the end of Claude Code's own system prompt, e.g. [EnvironmentPrompt.text]. */
