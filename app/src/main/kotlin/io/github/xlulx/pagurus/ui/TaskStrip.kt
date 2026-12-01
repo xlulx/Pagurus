@@ -35,8 +35,8 @@ import io.github.xlulx.pagurus.agent.AgentTask
 import io.github.xlulx.pagurus.agent.TaskStatus
 
 /**
- * The agent's task list, pinned above the message box: one line with how
- * many tasks are done and what is being done now; tapping it opens the list.
+ * The agent's task list, pinned above the message box: one line with how many tasks are done and what is being
+ * done now; tapping it opens the list.
  */
 @Composable
 fun TaskStrip(tasks: List<AgentTask>, modifier: Modifier = Modifier) {

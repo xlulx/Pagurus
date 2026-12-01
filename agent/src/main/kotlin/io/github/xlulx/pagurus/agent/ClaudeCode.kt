@@ -3,20 +3,12 @@ package io.github.xlulx.pagurus.agent
 import org.json.JSONObject
 import java.io.File
 
-/**
- * Claude Code inside the Linux environment: where it lives and the commands
- * that install it, read its state and sign in and out. Checked against
- * Claude Code 2.1 (`claude auth login|logout|status`).
- */
+/** Claude Code in the guest: paths and commands (checked against 2.1). */
 object ClaudeCode {
     /** Where the official installer puts it (the guest's ~/.local/bin). */
     const val BINARY = "/root/.local/bin/claude"
 
-    /**
-     * Where the installer downloads Claude Code before installing it. It
-     * prints nothing while downloading (about 200 MB), so the app shows the
-     * size of what is there instead.
-     */
+    /** The installer downloads here silently (~200 MB); the app shows the size as progress. */
     const val DOWNLOADS_DIR = "/root/.claude/downloads"
 
     /** Bytes downloaded so far into [DOWNLOADS_DIR] of [rootfs]. */
@@ -50,10 +42,8 @@ object ClaudeCode {
     val signOutCommand: List<String> = listOf(BINARY, "auth", "logout")
 
     /**
-     * A chat session that reads messages from stdin and reports events on
-     * stdout as JSON lines ([AgentInput], [AgentEvent]). Permission requests
-     * come as `control_request` events through `--permission-prompt-tool stdio`,
-     * which is what the Agent SDKs use; it is not in `claude --help`.
+     * Chat over stream-json. Permission requests come through `--permission-prompt-tool stdio` (used by the
+     * SDKs, not in `--help`).
      */
     fun chatCommand(options: ChatOptions): List<String> = buildList {
         // Turns on the task list tools (TaskCreate, TaskUpdate, ...), which -p mode leaves out; the chat

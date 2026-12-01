@@ -66,12 +66,7 @@ sealed interface ExtraKey {
     }
 }
 
-/**
- * The terminal: tabs on top, the current tab's screen, and extra keys.
- *
- * [onNewTab] opens a tab (the caller starts the shell and the foreground
- * service); [fontSize] and [onFontSize] keep the size across tabs and starts.
- */
+/** The terminal: tabs on top, the current tab's screen, and extra keys. */
 @Composable
 fun TerminalScreen(
     onNewTab: () -> Unit,
@@ -218,13 +213,7 @@ internal object TerminalTabsClipboard {
     }
 }
 
-/**
- * A Termux terminal view, set up for the app.
- *
- * The text size must be set first: Termux's TerminalView has no renderer until
- * then, and calling setTypeface() before it crashed the app on the first tab.
- * The renderer's default typeface is already monospace.
- */
+/** The Termux view, set up for the app. Text size first: setTypeface() before it crashed (no renderer yet). */
 internal fun createTerminalView(context: Context, client: TerminalViewClient, textSizePx: Int): TerminalView =
     TerminalView(context, null).apply {
         setTextSize(textSizePx)

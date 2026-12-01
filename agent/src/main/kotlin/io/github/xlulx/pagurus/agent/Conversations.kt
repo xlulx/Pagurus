@@ -15,17 +15,9 @@ enum class ConversationStatus {
 }
 
 /**
- * The conversations of the chat: the one on screen, and those whose agent
- * still works in the background. Switching to another conversation does not
- * stop work: a working conversation moves to the background, and its Claude
- * Code process is closed when its turn ends. An idle conversation that is
- * left is closed and dropped; it can be read back from its transcript.
- *
- * At most [maxWorking] conversations work at once: past that, [send] does
- * not start a new turn.
- *
- * Safe to call from any thread. [onChange] is called after every change, on
- * whichever thread made it: it must not block, so post to the UI thread.
+ * The chat's conversations: the one on screen and those still working off screen. Leaving a working one keeps it
+ * running and closes its process when the turn ends; leaving an idle one closes and drops it (its transcript
+ * remains). At most [maxWorking] work at once. Thread-safe; [onChange] must not block.
  */
 class Conversations(
     private val shell: GuestShell,
@@ -93,11 +85,7 @@ class Conversations(
         leave(newAgentChat())
     }
 
-    /**
-     * Shows the conversation [sessionId] if it is still open in the
-     * background. False when it is not: read it with [Transcripts.load] and
-     * pass it to [open].
-     */
+    /** Shows [sessionId] if still open; false otherwise (load it with [Transcripts.load] and [open] it). */
     fun switchTo(sessionId: String): Boolean = synchronized(switching) {
         if (current.state.sessionId == sessionId) return true
         val chat = background.firstOrNull { it.state.sessionId == sessionId } ?: return false
@@ -107,11 +95,7 @@ class Conversations(
         return true
     }
 
-    /**
-     * Shows an earlier conversation read from its transcript; the next
-     * message continues it with the model, effort and permission mode it
-     * last ran with.
-     */
+    /** Opens a conversation read from its transcript, with its last model, effort and mode. */
     fun open(history: ChatState) = synchronized(switching) {
         val id = history.sessionId ?: return
         if (switchTo(id)) return
@@ -131,11 +115,7 @@ class Conversations(
     /** True while the agent works in conversation [sessionId] (or waits for a permission answer there). */
     fun isWorking(sessionId: String): Boolean = all().any { it.state.sessionId == sessionId && it.state.working }
 
-    /**
-     * Lets go of conversation [sessionId] before it is deleted: its Claude
-     * Code process ends, and if it is on screen a new chat takes its place.
-     * False while the agent works in it: it must be stopped first.
-     */
+    /** Releases [sessionId] before it is deleted (a new chat replaces it on screen). False while it works. */
     fun forget(sessionId: String): Boolean = synchronized(switching) {
         val chat = all().firstOrNull { it.state.sessionId == sessionId } ?: return true
         if (chat.state.working) return false

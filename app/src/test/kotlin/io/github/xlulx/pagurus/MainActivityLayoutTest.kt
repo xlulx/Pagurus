@@ -13,9 +13,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Starts the app on a phone-sized and a tablet-sized screen with no Linux
- * environment installed, and checks the layout: chat and terminal side by
- * side on tablets, one pane at a time with bottom tabs on phones.
+ * Starts the app on a phone-sized and a tablet-sized screen with no Linux environment installed, and checks the
+ * layout: chat and terminal side by side on tablets, one pane at a time with bottom tabs on phones.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

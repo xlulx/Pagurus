@@ -38,11 +38,7 @@ internal val SUGGESTIONS = listOf(
     R.string.chat_suggestion_installed,
 )
 
-/**
- * A chat with no message yet: the app's icon, a greeting, what the chosen
- * permission [mode] lets the agent do, and four suggestions. Tapping one puts
- * its text in the message box ([onSuggestion]) without sending it.
- */
+/** The empty chat: icon, greeting, mode hint, and suggestions that fill the box ([onSuggestion]). */
 @Composable
 fun EmptyChat(mode: PermissionMode, onSuggestion: (String) -> Unit, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier.fillMaxSize()) {

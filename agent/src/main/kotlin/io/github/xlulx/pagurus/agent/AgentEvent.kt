@@ -5,13 +5,8 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /**
- * What Claude Code reports on stdout with `--output-format stream-json`,
- * one event per line. Only what the chat shows is read; everything else is
- * [Ignored], so new fields and message types do not break the app.
- *
- * The format was recorded from Claude Code 2.1 (see the test fixtures). It is
- * the format the Agent SDKs read, but it is not documented as a stable
- * interface, so the parser is lenient: a missing field means "unknown".
+ * Claude Code's stream-json output, one event per line. Undocumented (recorded from 2.1, see the fixtures):
+ * unknown types are [Ignored], missing fields mean unknown.
  */
 sealed interface AgentEvent {
     /** The session started or restarted (Claude Code sends this at every turn). */
@@ -40,21 +35,14 @@ sealed interface AgentEvent {
         val parentToolUseId: String?,
     ) : AgentEvent
 
-    /**
-     * A complete assistant message, or part of one: Claude Code sends one
-     * of these per content block, all with the same [messageId].
-     */
+    /** An assistant message part: one per content block, all with the same [messageId]. */
     data class AssistantMessage(
         val messageId: String,
         val blocks: List<Block>,
         val parentToolUseId: String?,
     ) : AgentEvent
 
-    /**
-     * A tool finished. [output] is its text output; images are left out.
-     * [data] is Claude Code's structured result when it gives one, e.g. the
-     * new task of TaskCreate.
-     */
+    /** A finished tool; [data] is Claude Code's structured result when given (e.g. TaskCreate's task). */
     data class ToolResult(
         val toolUseId: String,
         val output: String,
@@ -64,9 +52,8 @@ sealed interface AgentEvent {
     ) : AgentEvent
 
     /**
-     * Claude Code took a message the app sent and gave it to the agent
-     * (`--replay-user-messages`): at once when idle, or at the next tool step
-     * when it was sent while the agent worked.
+     * A message was handed to the agent (`--replay-user-messages`): at once, or at the next tool step if it was
+     * queued.
      */
     data class UserReplayed(val text: String) : AgentEvent
 
@@ -96,9 +83,8 @@ sealed interface AgentEvent {
     data class Status(val status: String) : AgentEvent
 
     /**
-     * The account's usage limit; [status] is "allowed" unless the limit was
-     * hit. [windows] are the account's usage windows (5-hour, weekly, …) when
-     * Claude Code reports them.
+     * [status] is "allowed" unless the limit was hit; [windows] are the account's usage windows (5-hour, weekly,
+     * …).
      */
     data class RateLimit(
         val status: String,
@@ -349,10 +335,7 @@ sealed interface Block {
     }
 }
 
-/**
- * Claude Code's permission modes: [cliName] as `--permission-mode` takes it,
- * [protocolName] as Claude Code reports it and takes it in a control request.
- */
+/** Permission modes: [cliName] for `--permission-mode`, [protocolName] as reported and in control requests. */
 enum class PermissionMode(val cliName: String, val protocolName: String = cliName) {
     /** Asks before edits and commands (Claude Code's default). */
     MANUAL("manual", "default"),

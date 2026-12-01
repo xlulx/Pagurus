@@ -3,12 +3,8 @@ package io.github.xlulx.pagurus.runtime
 import java.io.File
 
 /**
- * Stand-ins for /proc files that Android does not let apps read (SELinux
- * denies /proc/stat, /proc/loadavg and others on recent versions). Tools such
- * as top, ps, free, uptime and some installers stop when they cannot read
- * them. Each fake is bound over the real path only when the real one is
- * unreadable; the values are fixed and plausible, as in DroidDeck and
- * proot-distro.
+ * Stand-ins for /proc files Android denies (SELinux) that top, ps, free, uptime and some installers need; bound
+ * only where the real file is unreadable (fixed plausible values, as in DroidDeck and proot-distro).
  */
 object ProcFakes {
     data class Fake(val guestPath: String, val fileName: String, val content: String)
@@ -34,11 +30,7 @@ object ProcFakes {
         Fake("/proc/sys/vm/overcommit_memory", "overcommit_memory", "0\n"),
     )
 
-    /**
-     * Writes the fakes for unreadable paths into [dir] and returns proot bind
-     * specs (`HOST:GUEST`) for them. [readable] tells whether the device lets
-     * the app read a path.
-     */
+    /** Writes the fakes for unreadable paths into [dir] and returns proot bind specs (`HOST:GUEST`) for them. */
     fun binds(dir: File, readable: (String) -> Boolean = ::canRead): List<String> {
         val missing = ALL.filterNot { readable(it.guestPath) }
         if (missing.isEmpty()) return emptyList()

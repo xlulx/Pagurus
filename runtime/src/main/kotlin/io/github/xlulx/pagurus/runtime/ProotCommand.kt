@@ -3,11 +3,8 @@ package io.github.xlulx.pagurus.runtime
 import java.io.File
 
 /**
- * How to run a command inside the rootfs with proot (the PROOT backend).
- *
- * Everything runs as proot's fake root (`-0`), with `--link2symlink` because
- * Android refuses hard links in app data. The guest command starts from an
- * empty environment (`env -i`), so nothing from Android's environment leaks in.
+ * The proot command (PROOT backend): fake root (`-0`), `--link2symlink` (no hard links in app data), and a guest
+ * environment from scratch (`env -i`).
  */
 data class ProotCommand(
     /** libproot.so in the app's native library directory. */
@@ -57,10 +54,8 @@ data class ProotCommand(
         )
 
         /**
-         * /dev/stdin, /dev/stdout and /dev/stderr. proot resolves these once, at
-         * start, so they only make sense when its standard streams are a terminal
-         * (a terminal tab). For pipes it cannot bind them and warns
-         * "can't sanitize binding"; /dev/fd/0..2 work either way.
+         * /dev/std* binds work only when proot's streams are a terminal; for pipes proot warns, while
+         * /dev/fd/0..2 work either way.
          */
         val TERMINAL_BINDS = DEFAULT_BINDS + listOf(
             "/proc/self/fd/0:/dev/stdin",

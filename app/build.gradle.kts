@@ -25,9 +25,8 @@ android {
         buildConfig = true
     }
 
-    // Native executables (proot and its loader) are packaged as lib*.so and
-    // run from nativeLibraryDir: Android 10+ only allows exec from there. That
-    // needs them extracted on install, so legacy packaging stays on.
+    // proot is exec'd from nativeLibraryDir (Android 10+ allows exec only there), so native libraries must be
+    // extracted: legacy packaging.
     packaging {
         jniLibs {
             useLegacyPackaging = true

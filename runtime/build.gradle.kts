@@ -33,10 +33,8 @@ android {
 }
 
 /**
- * Builds proot and its loader from DroidDeck's proot tree (third_party/droiddeck)
- * with our patches applied, using DroidDeck's own build.sh. The results are
- * packaged as libproot.so and libproot-loader.so so they can be exec'd from the
- * app's native library directory.
+ * Builds proot and its loader from third_party/droiddeck with our patches (DroidDeck's build.sh), packaged as
+ * libproot.so and libproot-loader.so so they can be exec'd.
  */
 abstract class BuildProot : DefaultTask() {
     @get:InputDirectory

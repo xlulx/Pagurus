@@ -8,10 +8,7 @@ fun interface GuestShell {
     fun start(command: List<String>): Process
 }
 
-/**
- * Installs Claude Code in the Linux environment and signs it in and out.
- * Every call blocks: run them off the main thread.
- */
+/** Installs Claude Code and signs it in and out. Blocking. */
 class AgentSetup(private val shell: GuestShell) {
     /** Whether Claude Code is installed, its version and whether it is signed in. */
     fun status(): AgentStatus {
@@ -35,9 +32,8 @@ class AgentSetup(private val shell: GuestShell) {
     fun signOut(onLine: (String) -> Unit = {}): Int = run(ClaudeCode.signOutCommand, onLine)
 
     /**
-     * Starts signing in. [onUrl] gets the claude.ai page to open (once per
-     * distinct URL); after signing in there, the page sends Claude Code the
-     * result itself, or shows a code to pass to [SignIn.submitCode].
+     * Starts sign-in: [onUrl] gets the page to open; the page completes sign-in or shows a code for
+     * [SignIn.submitCode].
      */
     fun signIn(onUrl: (String) -> Unit, onLine: (String) -> Unit = {}): SignIn =
         SignIn(shell.start(ClaudeCode.signInCommand), onUrl, onLine)

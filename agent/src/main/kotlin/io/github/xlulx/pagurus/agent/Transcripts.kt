@@ -15,16 +15,8 @@ data class SessionSummary(
 )
 
 /**
- * Past conversations, read from the transcripts Claude Code keeps itself in
- * `~/.claude/projects/<working directory>/<session id>.jsonl`. The app keeps
- * no copy of its own.
- *
- * The format was recorded from Claude Code 2.1 (the `*.transcript.jsonl`
- * test fixtures). Its user and assistant lines carry the same messages as
- * the stream-json output, which [AgentEvent] reads. It is not a documented
- * interface either, so reading is lenient: lines that cannot be read are
- * skipped. Lines are read in file order; after a rewind in Claude Code's own
- * interface, the abandoned messages show too.
+ * Conversations from Claude Code's transcripts (`~/.claude/projects/<cwd>/<id>.jsonl`); the app keeps no copy.
+ * Undocumented format, read leniently, in file order (rewound branches show too).
  */
 object Transcripts {
     /** Where the transcripts of conversations started in [cwd] are, under the guest's [rootfs]. */
@@ -78,22 +70,14 @@ object Transcripts {
         }
     }
 
-    /**
-     * Deletes conversation [id] for good: its transcript, and the folder
-     * Claude Code may keep beside it (subagents, large tool results). True
-     * when its transcript was there.
-     */
+    /** Deletes [id]'s transcript and the folder beside it; true if the transcript existed. */
     fun delete(directory: File, id: String): Boolean {
         if (!SESSION_FILE.matches("$id.jsonl")) return false
         File(directory, id).takeIf { it.isDirectory }?.deleteRecursively()
         return File(directory, "$id.jsonl").delete()
     }
 
-    /**
-     * Gives conversation [id] the title [title] the way Claude Code keeps one
-     * set by the user: a custom-title line at the end of its transcript, which
-     * [summary] reads. False when there is no such conversation or no title.
-     */
+    /** Sets [id]'s title as Claude Code does: a `custom-title` line appended to the transcript. */
     fun rename(directory: File, id: String, title: String): Boolean {
         if (!SESSION_FILE.matches("$id.jsonl")) return false
         val file = File(directory, "$id.jsonl")
@@ -139,11 +123,7 @@ object Transcripts {
         return state.closed(id, model, effort, mode)
     }
 
-    /**
-     * What the user typed, or null when the line is not a prompt: tool
-     * results, notices such as "[Request interrupted by user]", and the
-     * output of commands such as /model are user lines too.
-     */
+    /** What the user typed, or null for tool results, notices and command output (also user lines). */
     private fun userPrompt(json: JSONObject): String? {
         if (json.optString("type") != "user" || json.optBoolean("isMeta") || json.optBoolean("isSidechain")) return null
         val message = json.optJSONObject("message") ?: return null

@@ -24,16 +24,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * Keeps the app process, and so every Linux session in it, alive while the
- * app is in the background. Runs while a terminal tab is open or the agent is
- * working in any conversation, and stops itself when neither is. The
- * notification says when the agent waits for a permission answer.
- *
- * No wake lock: with the screen off the CPU may sleep and pause work. Holding
- * one is a battery decision, to come as a setting.
- *
- * Type "specialUse": none of the standard types fits a user-started Linux
- * environment, and dataSync is limited to 6 hours a day from targetSdk 35.
+ * Keeps the process and its Linux sessions alive while a terminal tab is open or the agent works. No wake lock
+ * (a battery decision still to make).
  */
 class SessionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

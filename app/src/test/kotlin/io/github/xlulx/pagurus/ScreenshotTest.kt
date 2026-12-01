@@ -16,10 +16,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
-/**
- * Saves screenshots of the main screens to $PAGURUS_SCREENSHOTS (a
- * directory) for design reviews. Skipped when it is not set.
- */
+/** Saves screenshots of the main screens to $PAGURUS_SCREENSHOTS (a directory) for design reviews. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

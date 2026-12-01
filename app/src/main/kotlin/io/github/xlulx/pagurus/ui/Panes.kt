@@ -60,10 +60,7 @@ fun TerminalPane(
     }
 }
 
-/**
- * Two panes side by side with a draggable divider. The split is kept across
- * configuration changes, between a quarter and three quarters of the width.
- */
+/** Two panes side by side with a draggable divider. */
 @Composable
 fun SplitPanes(
     start: @Composable (Modifier) -> Unit,

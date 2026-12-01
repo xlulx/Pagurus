@@ -12,11 +12,7 @@ object ToolSummary {
         return value.lineSequence().first().let { if (it.length < value.length) "$it …" else it }
     }
 
-    /**
-     * The lines to show when the card is opened. An edit shows its change
-     * as a diff ("- " old, "+ " new), a new file its content, a command its
-     * full text and output, anything else its output.
-     */
+    /** The lines to show when the card is opened. */
     fun details(name: String, input: JSONObject?, output: String?): List<DetailLine> = buildList {
         when (name) {
             "Edit" -> if (input != null) addDiff(input.optString("old_string"), input.optString("new_string"))

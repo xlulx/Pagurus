@@ -24,9 +24,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * The side menu's rename and delete. Robolectric's default screen: with the
- * phone-sized qualifiers of the other tests, a dialog holding a text field
- * never lets the test go idle.
+ * Rename and delete in the side menu, on the default screen: with phone qualifiers a dialog holding a text field
+ * never lets Robolectric go idle.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

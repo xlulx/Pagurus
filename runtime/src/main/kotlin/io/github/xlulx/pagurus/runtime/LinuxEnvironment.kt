@@ -6,11 +6,7 @@ import android.net.Uri
 import java.io.File
 import java.io.IOException
 
-/**
- * The app's single Linux environment: where it lives, installing it and
- * starting processes in it. Terminal sessions are started by the :terminal
- * module from [terminalLaunch] and kept alive by the app's foreground service.
- */
+/** The app's Linux environment: where it lives, installing it, starting processes in it. */
 class LinuxEnvironment(private val context: Context) {
     /** A command line and the environment to start it with, e.g. in a PTY. */
     data class Launch(val argv: List<String>, val env: Map<String, String>, val cwd: String)
@@ -54,8 +50,8 @@ class LinuxEnvironment(private val context: Context) {
     }
 
     /**
-     * The rootfs to install: from the components catalog when it can be read,
-     * otherwise the one this app was built with. Blocking.
+     * The rootfs to install: from the components catalog when it can be read, otherwise the one this app was
+     * built with.
      */
     fun rootfsComponent(): Component = try {
         ComponentCatalog.fetch(appVersionCode())["rootfs"] ?: ComponentCatalog.BUILT_IN_ROOTFS
@@ -63,10 +59,7 @@ class LinuxEnvironment(private val context: Context) {
         ComponentCatalog.BUILT_IN_ROOTFS
     }
 
-    /**
-     * Downloads [rootfs] (resuming an earlier partial download) and installs
-     * it. The download is kept only until it is installed. Blocking.
-     */
+    /** Downloads [rootfs] (resuming an earlier partial download) and installs it. */
     fun downloadAndInstall(
         rootfs: Component,
         download: Downloader.Progress? = null,
@@ -85,10 +78,7 @@ class LinuxEnvironment(private val context: Context) {
         }
     }
 
-    /**
-     * Installs the rootfs from a document the user picked (e.g. the release
-     * asset downloaded in a browser). It must match [expected]. Blocking.
-     */
+    /** Installs the rootfs from a document the user picked (e.g. the release asset downloaded in a browser). */
     fun installFromDocument(uri: Uri, expected: Component, progress: RootfsArchive.Progress? = null): RootfsInstaller.Installed {
         val copy = File(context.cacheDir, expected.fileName)
         try {
@@ -100,10 +90,7 @@ class LinuxEnvironment(private val context: Context) {
         }
     }
 
-    /**
-     * Starts [command] in the rootfs with stdout and stderr merged into a pipe.
-     * Writes the device's DNS servers into the rootfs first.
-     */
+    /** Starts [command] in the rootfs with stdout and stderr merged into a pipe. */
     fun start(command: List<String>): Process {
         val launch = prepare(command, terminal = false)
         val builder = ProcessBuilder(launch.argv).redirectErrorStream(true)

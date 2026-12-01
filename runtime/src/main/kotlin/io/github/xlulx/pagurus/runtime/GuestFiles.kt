@@ -12,10 +12,7 @@ object GuestFiles {
         return (usable.ifEmpty { FALLBACK_DNS }).joinToString("") { "nameserver $it\n" }
     }
 
-    /**
-     * Writes /etc/resolv.conf for [servers]. A symlink there (some images point
-     * it into /run) is replaced by a file rather than followed.
-     */
+    /** Writes /etc/resolv.conf; a symlink there is replaced, not followed. */
     fun writeResolvConf(rootfs: File, servers: List<String>) {
         val file = File(rootfs, "etc/resolv.conf")
         val text = resolvConf(servers)
@@ -24,10 +21,7 @@ object GuestFiles {
         file.writeText(text)
     }
 
-    /**
-     * Installs an app-provided tool as /usr/local/bin/[name], executable,
-     * when it differs from what is there. A symlink there is replaced.
-     */
+    /** Installs a tool as /usr/local/bin/[name] when it changed; a symlink there is replaced. */
     fun installTool(rootfs: File, name: String, content: ByteArray) {
         val file = File(rootfs, "usr/local/bin/$name")
         val path = file.toPath()

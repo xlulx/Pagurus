@@ -27,11 +27,7 @@ import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.ClaudeCode
 import io.github.xlulx.pagurus.agent.PermissionMode
 
-/**
- * The model, effort and permission mode of the conversation on screen, in
- * one bottom sheet opened from the chat header. Each choice applies at once
- * ([onChange]); the effort from the next message.
- */
+/** The sheet for the conversation's model, effort and permission mode; effort applies from the next message. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatOptionsSheet(options: ChatOptions, onChange: (ChatOptions) -> Unit, onDismiss: () -> Unit) {
@@ -98,20 +94,13 @@ private fun RadioRow(name: String, hint: String?, selected: Boolean, onSelect: (
     }
 }
 
-/**
- * Which of [AppSettings.AGENT_MODELS] [model] is: an alias as it is, a full
- * name (from a transcript) by the alias it contains.
- */
+/** [model] as one of [AppSettings.AGENT_MODELS]; a full name maps to the alias it contains. */
 internal fun modelChoice(model: String?): String? = when {
     model == null || model in AppSettings.AGENT_MODELS -> model
     else -> AppSettings.AGENT_MODELS.firstOrNull { it != null && model.contains(it) }
 }
 
-/**
- * The model for the chat header: the alias chosen ("Sonnet"), a full name
- * made readable ("claude-sonnet-5-5" → "Sonnet 5.5"), or null for Claude
- * Code's default with nothing reported yet.
- */
+/** The header's label: the chosen alias, a readable full name ("claude-sonnet-5-5" → "Sonnet 5.5"), or null. */
 internal fun modelLabel(chosen: String?, reported: String?): String? {
     val model = chosen ?: reported ?: return null
     if (model in AppSettings.AGENT_MODELS) return model.replaceFirstChar { it.uppercase() }

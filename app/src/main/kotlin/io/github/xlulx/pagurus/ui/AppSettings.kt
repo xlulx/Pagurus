@@ -44,11 +44,7 @@ class AppSettings(context: Context) {
         /** The permission modes offered. Bypass mode is left out: Claude Code refuses it as root. */
         val AGENT_MODES = listOf(PermissionMode.MANUAL, PermissionMode.ACCEPT_EDITS, PermissionMode.PLAN, PermissionMode.AUTO)
 
-        /**
-         * The user's last choices of model, effort and permission mode: what a
-         * new conversation starts with. They are chosen in the chat, per
-         * conversation, not in Settings.
-         */
+        /** The user's last choices of model, effort and permission mode: what a new conversation starts with. */
         fun chatOptions(context: Context): ChatOptions {
             val prefs = prefs(context)
             return ChatOptions(

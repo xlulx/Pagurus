@@ -17,9 +17,8 @@ data class ChatOptions(
 )
 
 /**
- * A running Claude Code chat: writes [AgentInput] lines to its stdin and
- * passes each line it prints, parsed, to [onEvent] on a reader thread. The
- * last event is always [AgentEvent.Exited].
+ * A running Claude Code: writes [AgentInput] lines and parses its output on a reader thread; the last event is
+ * always [AgentEvent.Exited].
  */
 class AgentSession private constructor(
     private val process: Process,

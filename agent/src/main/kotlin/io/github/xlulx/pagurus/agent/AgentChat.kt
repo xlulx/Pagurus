@@ -4,16 +4,8 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * One conversation with the agent: starts Claude Code on the first message,
- * keeps the [ChatState] and passes the user's answers on. After Claude Code
- * exits, the next message continues the same conversation with `--resume`.
- * Its [options] belong to this conversation; [onUsage] gets the account's
- * usage windows whenever Claude Code reports them.
- *
- * Safe to call from any thread. Starting Claude Code and writing to it run
- * on a background thread. [onChange] gets every new state, in order, on
- * whichever thread changed it, while a lock is held: it must not block, so
- * post to the UI thread.
+ * One conversation: starts Claude Code on the first message and resumes it with `--resume` after it exits.
+ * Thread-safe; [onChange] runs under a lock and must not block.
  */
 class AgentChat(
     private val shell: GuestShell,
@@ -69,10 +61,8 @@ class AgentChat(
     }
 
     /**
-     * Changes this conversation's options. The model and permission mode
-     * apply at once to a running Claude Code. The effort is only taken at
-     * start: with Claude Code running, it is restarted (with `--resume`) at
-     * the next message that does not go into a working turn.
+     * Model and mode apply live; effort is only read at start, so Claude Code restarts with `--resume` at the
+     * next message outside a turn.
      */
     fun setOptions(next: ChatOptions) {
         val previous = synchronized(lock) { options.also { options = next } }
@@ -96,8 +86,8 @@ class AgentChat(
     fun newChat() = replace(ChatState(running = false))
 
     /**
-     * Ends the session and shows an earlier conversation, e.g. one read by
-     * [Transcripts.load]; the next message continues it with `--resume`.
+     * Ends the session and shows an earlier conversation, e.g. one read by [Transcripts.load]; the next message
+     * continues it with `--resume`.
      */
     fun open(history: ChatState) {
         require(history.sessionId != null) { "a conversation to open needs its session id" }

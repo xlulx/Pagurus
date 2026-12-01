@@ -5,14 +5,8 @@ import android.os.Build
 import android.provider.Settings
 
 /**
- * Android 12 and later kill an app's child processes ("phantom processes")
- * beyond 32 across all apps, and those using too much CPU in the background.
- * Under proot every Linux process is one, so apt, npm or a build can be
- * killed halfway. The limit can be turned off: in Developer options on
- * Android 14+, or over adb on Android 12 and 13.
- *
- * Doing it for the user over wireless debugging (Kadb) comes later; for now
- * the app explains the steps.
+ * Android 12+ kills child ("phantom") processes beyond 32 across all apps; under proot every Linux process is
+ * one. The limit can be turned off in Developer options (14+) or over adb (12, 13).
  */
 object PhantomProcesses {
     enum class Status {
