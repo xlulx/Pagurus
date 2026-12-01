@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.NavigationBar
@@ -96,7 +97,8 @@ private fun PagurusApp(settings: AppSettings) {
 
     if (wide) {
         Scaffold { padding ->
-            Row(Modifier.fillMaxSize().padding(padding)) {
+            // Consumed, so that the chat's imePadding adds only what the keyboard covers beyond the system bars.
+            Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 NavigationRail {
                     NavigationRailItem(
                         selected = destination != Destination.SETTINGS,
@@ -137,7 +139,8 @@ private fun PagurusApp(settings: AppSettings) {
                 }
             },
         ) { padding ->
-            val modifier = Modifier.padding(padding)
+            // Consumed, so that the chat's imePadding adds only what the keyboard covers beyond the bottom bar.
+            val modifier = Modifier.padding(padding).consumeWindowInsets(padding)
             when (destination) {
                 Destination.CHAT -> chat(modifier)
                 Destination.TERMINAL -> terminal(modifier)

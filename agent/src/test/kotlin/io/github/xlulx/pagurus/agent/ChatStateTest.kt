@@ -248,6 +248,9 @@ class ChatStateTest {
         )
         val shownTools = state.topLevel.filterIsInstance<ChatItem.ToolCall>().map { it.name }.toSet()
         assertTrue(shownTools.none { it in ChatState.TASK_TOOLS })
+        // ToolSearch, which loaded the task tools, is not shown either.
+        assertTrue(state.items.filterIsInstance<ChatItem.ToolCall>().any { it.name == "ToolSearch" })
+        assertTrue("ToolSearch" !in shownTools)
         assertTrue(state.items.filterIsInstance<ChatItem.ToolCall>().any { it.name == "TaskCreate" })
 
         // A list whose tasks are all done goes away with the next message.

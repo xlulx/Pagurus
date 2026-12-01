@@ -3,7 +3,6 @@ package io.github.xlulx.pagurus.agent
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -145,8 +144,11 @@ class ConversationsTest {
         conversations.send("again")
         await("Claude Code starts") { shell.processes.isNotEmpty() }
         shell.finish(0)
+        // The turn ends on its own; the conversation on screen has no status in the list.
+        await("the turn ends") { !conversations.anyWorking }
+        assertTrue(conversations.statuses().isEmpty())
         conversations.closeAll()
-        assertNull(conversations.statuses()["earlier-session"])
+        await("Claude Code exits") { !shell.processes[0].isAlive }
     }
 
     @Test
@@ -165,5 +167,26 @@ class ConversationsTest {
         conversations.newChat()
         assertEquals(ChatOptions(model = "opus", effort = "max"), conversations.currentOptions)
         shell.flags.forEach { it.createNewFile() }
+    }
+
+    @Test
+    fun `a conversation is let go before it is deleted, but not while it works`() {
+        val shell = PausingClaude(pausedBeforeResult("hello"), "two-turns" to untilResult())
+        val conversations = Conversations(shell)
+        conversations.send("Reply with exactly the word: hello")
+        await("the turn runs") { conversations.state.sessionId != null }
+        val working = conversations.state.sessionId!!
+        assertTrue(conversations.isWorking(working))
+        assertFalse(conversations.forget(working))
+
+        // On screen and idle: a new chat takes its place.
+        shell.finish(0)
+        await("the turn ends") { !conversations.anyWorking }
+        assertTrue(conversations.forget(working))
+        assertTrue(conversations.state.items.isEmpty())
+        await("its process is closed") { !shell.processes[0].isAlive }
+        assertFalse(conversations.switchTo(working))
+        // One that is not open at all has nothing to let go.
+        assertTrue(conversations.forget("not-open"))
     }
 }

@@ -128,6 +128,28 @@ class Conversations(
         leave(chat)
     }
 
+    /** True while the agent works in conversation [sessionId] (or waits for a permission answer there). */
+    fun isWorking(sessionId: String): Boolean = all().any { it.state.sessionId == sessionId && it.state.working }
+
+    /**
+     * Lets go of conversation [sessionId] before it is deleted: its Claude
+     * Code process ends, and if it is on screen a new chat takes its place.
+     * False while the agent works in it: it must be stopped first.
+     */
+    fun forget(sessionId: String): Boolean = synchronized(switching) {
+        val chat = all().firstOrNull { it.state.sessionId == sessionId } ?: return true
+        if (chat.state.working) return false
+        if (chat === current) {
+            current = newAgentChat()
+        } else {
+            background.remove(chat)
+            unseen.remove(chat)
+        }
+        chat.close()
+        onChange()
+        true
+    }
+
     /** Stops every turn and ends every Claude Code process, e.g. when the user exits the app. */
     fun closeAll() {
         for (chat in all()) {

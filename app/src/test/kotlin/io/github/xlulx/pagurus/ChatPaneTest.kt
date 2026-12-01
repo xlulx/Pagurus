@@ -1,10 +1,13 @@
 package io.github.xlulx.pagurus
 
 import android.content.ClipboardManager
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyDescendant
@@ -19,8 +22,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import io.github.xlulx.pagurus.agent.AgentEvent
 import io.github.xlulx.pagurus.agent.AgentTask
+import io.github.xlulx.pagurus.agent.Block
 import io.github.xlulx.pagurus.agent.ChatItem
 import io.github.xlulx.pagurus.agent.ChatState
 import io.github.xlulx.pagurus.agent.ConversationStatus
@@ -31,9 +37,12 @@ import io.github.xlulx.pagurus.ui.ChatActions
 import io.github.xlulx.pagurus.ui.ChatPane
 import io.github.xlulx.pagurus.ui.ConversationList
 import io.github.xlulx.pagurus.ui.DateGroup
+import io.github.xlulx.pagurus.ui.ReplyCache
 import io.github.xlulx.pagurus.ui.conversationGroups
 import io.github.xlulx.pagurus.ui.markdownChat
+import io.github.xlulx.pagurus.ui.nextRevealEnd
 import io.github.xlulx.pagurus.ui.permissionPreview
+import io.github.xlulx.pagurus.ui.rememberRevealedText
 import io.github.xlulx.pagurus.ui.sampleChat
 import io.github.xlulx.pagurus.ui.sendsOnEnter
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
@@ -41,6 +50,7 @@ import io.github.xlulx.pagurus.ui.turnCopies
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -130,7 +140,8 @@ class ChatPaneTest {
     @Test
     fun `a tool card opens to show its output`() {
         show(sampleChat(), ChatActions())
-        compose.onAllNodesWithText("npm test")[0].performClick()
+        // The list is newest first: the oldest "npm test" card, the one with output, is the last node.
+        compose.onAllNodesWithText("npm test").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
         compose.onNodeWithText("Tests: 1 failed, 1 total").assertIsDisplayed()
         compose.onNodeWithText("return a - b", substring = true).assertDoesNotExist()
         compose.onNodeWithText("/root/sum/src/sum.js").performClick()
@@ -264,12 +275,17 @@ class ChatPaneTest {
         assertEquals(mapOf("t2" to "First.\n\nSecond."), turnCopies(listOf(a, b, c, d, e, f), working = true))
         assertEquals(mapOf("t2" to "First.\n\nSecond.", "t3" to "Working on it"), turnCopies(listOf(a, b, c, d, e, f), working = false))
         assertTrue(turnCopies(listOf(a), working = false).isEmpty())
+        // A message queued while the agent worked does not end its turn.
+        val queued = ChatItem.UserMessage("u3", "also this", sentWhileWorking = true)
+        assertTrue(turnCopies(listOf(a, b, queued), working = true).isEmpty())
+        assertEquals(mapOf("t3" to "First.\n\nWorking on it"), turnCopies(listOf(a, b, queued, f), working = false))
     }
 
     @Test
     fun `an opened tool card copies its output`() {
         show(sampleChat(), ChatActions())
-        compose.onAllNodesWithText("npm test")[0].performClick()
+        // The list is newest first: the oldest "npm test" card, the one with output, is the last node.
+        compose.onAllNodesWithText("npm test").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
         compose.onNodeWithContentDescription("Copy").performClick()
         val clipboard = ApplicationProvider.getApplicationContext<android.content.Context>().getSystemService(ClipboardManager::class.java)
         assertTrue(clipboard.primaryClip!!.getItemAt(0).text.toString().contains("Tests: 1 failed, 1 total"))
@@ -287,6 +303,89 @@ class ChatPaneTest {
         compose.onNodeWithContentDescription("Scroll to the end").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("message 29").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Scroll to the end").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a finished reply is parsed once`() {
+        val text = "Some **bold** text for the cache test ${System.nanoTime()}"
+        assertSame(ReplyCache.parsed(text), ReplyCache.parsed(text))
+    }
+
+    @Test
+    fun `a streaming reply comes in steadily, not in bursts`() {
+        val text = "word ".repeat(100).trim()
+        var shown = ""
+        compose.mainClock.autoAdvance = false
+        compose.setContent { shown = rememberRevealedText(text, streaming = true).value }
+        compose.mainClock.advanceTimeBy(100)
+        assertTrue("after 100 ms: ${shown.length}", shown.isNotEmpty() && shown.length < text.length)
+        // Words come whole.
+        assertTrue(shown, shown.endsWith("word"))
+        val early = shown.length
+        compose.mainClock.advanceTimeBy(100)
+        assertTrue(shown.length > early)
+        compose.mainClock.advanceTimeBy(2_000)
+        assertEquals(text, shown)
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun `a reply that is not streaming shows at once`() {
+        var shown = ""
+        compose.setContent { shown = rememberRevealedText("All of it", streaming = false).value }
+        compose.waitForIdle()
+        assertEquals("All of it", shown)
+    }
+
+    @Test
+    fun `the reveal keeps pace with what is behind`() {
+        val text = "a".repeat(10_000)
+        // Far behind: fast enough to catch up in well under a second.
+        assertTrue(nextRevealEnd(text, 0, 0.1) >= 1_500)
+        // Little behind: at least the minimum speed, one character at a time at worst.
+        assertEquals(1, nextRevealEnd("ab", 0, 0.0001))
+        assertEquals(2, nextRevealEnd("ab", 1, 10.0))
+        // Stops at the end of a word that is near.
+        assertEquals(5, nextRevealEnd("hello world", 0, 0.03))
+    }
+
+    @Test
+    fun `a streaming reply is followed while at the end`() {
+        var state by mutableStateOf(ChatState())
+        repeat(20) { state = state.userSent("message $it") }
+        state = state.reduce(AgentEvent.BlockStarted("m", 0, Block.Text(""), null))
+        compose.setContent { PagurusTheme { Surface { ChatPane(state, ChatActions()) } } }
+        for (n in 1..12) {
+            state = state.reduce(AgentEvent.Delta("m", 0, Block.Kind.TEXT, "line $n\n\n", null))
+            compose.waitForIdle()
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        // The last line is inside the list's visible area, i.e. the list kept up with the growing reply.
+        val list = compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("message 19"))).fetchSemanticsNode().boundsInRoot
+        val last = compose.onAllNodesWithText("line 12", substring = true).fetchSemanticsNodes().single().boundsInRoot
+        assertTrue("$last not within $list", last.top >= list.top && last.bottom <= list.bottom)
+        compose.onNodeWithContentDescription("Scroll to the end").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the end stays in view when the chat gets shorter, as when the keyboard opens`() {
+        var state = ChatState()
+        repeat(30) { state = state.userSent("message $it") }
+        var height by mutableStateOf(800.dp)
+        compose.setContent { PagurusTheme { Surface { ChatPane(state, ChatActions(), Modifier.height(height)) } } }
+        fun lastInView(): Boolean {
+            val list = compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("message 29"))).fetchSemanticsNode().boundsInRoot
+            val last = compose.onAllNodesWithText("message 29").fetchSemanticsNodes().single().boundsInRoot
+            return last.top >= list.top && last.bottom <= list.bottom
+        }
+        assertTrue(lastInView())
+        for (h in listOf(700, 600, 500, 400)) {
+            height = h.dp
+            compose.waitForIdle()
+            assertTrue("at $h dp", lastInView())
+        }
         compose.onNodeWithContentDescription("Scroll to the end").assertDoesNotExist()
     }
 

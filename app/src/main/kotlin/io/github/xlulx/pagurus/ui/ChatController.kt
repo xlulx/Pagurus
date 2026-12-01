@@ -46,6 +46,10 @@ data class ChatActions(
     val refreshConversations: () -> Unit = {},
     /** New model, effort or permission mode for the conversation on screen. */
     val setOptions: (ChatOptions) -> Unit = {},
+    /** Gives the conversation with this session id a new title. */
+    val renameConversation: (String, String) -> Unit = { _, _ -> },
+    /** Deletes the conversation with this session id for good. */
+    val deleteConversation: (String) -> Unit = {},
 )
 
 /** The conversations for the side menu: Claude Code's transcripts, and the status of those that have one. */
@@ -125,6 +129,8 @@ class ChatController private constructor(private val context: Context) {
         openConversation = ::open,
         refreshConversations = ::refreshList,
         setOptions = ::changeOptions,
+        renameConversation = ::rename,
+        deleteConversation = ::delete,
     )
 
     init {
@@ -153,6 +159,25 @@ class ChatController private constructor(private val context: Context) {
         io.execute {
             val items = Transcripts.list(transcripts())
             main.post { conversationList = ConversationList(items, conversations.statuses()) }
+        }
+    }
+
+    private fun rename(id: String, title: String) {
+        if (conversations.isWorking(id)) return
+        io.execute {
+            Transcripts.rename(transcripts(), id, title)
+            refreshList()
+        }
+    }
+
+    /** Deletes conversation [id] (not while the agent works in it); one on screen is replaced by a new chat. */
+    private fun delete(id: String) {
+        if (!conversations.forget(id)) return
+        drafts.remove(id)
+        if (prefs.getString(KEY_LAST, null) == id) prefs.edit { remove(KEY_LAST) }
+        io.execute {
+            Transcripts.delete(transcripts(), id)
+            refreshList()
         }
     }
 

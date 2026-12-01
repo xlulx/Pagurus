@@ -5,7 +5,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.widget.Toast
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +27,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -36,6 +42,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.mikepenz.markdown.compose.components.MarkdownComponents
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.compose.elements.MarkdownCodeBlock
 import com.mikepenz.markdown.compose.elements.MarkdownCodeFence
@@ -44,29 +51,67 @@ import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.elements.MarkdownCheckBox
 import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
-import com.mikepenz.markdown.model.rememberMarkdownState
+import com.mikepenz.markdown.model.MarkdownColors
+import com.mikepenz.markdown.model.MarkdownTypography
+import com.mikepenz.markdown.model.State
+import com.mikepenz.markdown.model.parseMarkdown
+import com.mikepenz.markdown.model.rememberStreamingMarkdownState
 import io.github.xlulx.pagurus.R
 import kotlinx.coroutines.delay
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.getTextInNode
+import kotlin.math.roundToInt
 
 /**
  * An assistant reply as Markdown: text styles sized for a chat, code blocks
  * with their language, a copy button and syntax highlighting, tables that
  * scroll sideways. Images are not loaded: their Markdown shows as text.
- * Links open in the device's browser. While [streaming], the text is
- * redrawn at most a few times a second.
+ * Links open in the device's browser.
+ *
+ * While [streaming], the text comes in at a steady pace instead of in bursts
+ * ([rememberRevealedText]) and only what was added is parsed again (the
+ * library's streaming state); the reply grows smoothly. A finished reply is
+ * parsed once and kept ([ReplyCache]), so scrolling does not parse it again.
  */
 @Composable
 fun MarkdownReply(text: String, streaming: Boolean, modifier: Modifier = Modifier) {
-    val shown = throttled(text, streaming)
+    val revealed by rememberRevealedText(text, streaming)
+    // The reveal goes on after the stream ends, until it has caught up.
+    val finished = !streaming && revealed.length >= text.length
+    Box(modifier.animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))) {
+        val style = replyStyle()
+        if (finished) {
+            val parsed = remember(text) { ReplyCache.parsed(text) }
+            Markdown(state = parsed, colors = style.colors, typography = style.typography, components = style.components)
+        } else {
+            val streamingState = rememberStreamingMarkdownState()
+            val latest by rememberUpdatedState(revealed)
+            LaunchedEffect(streamingState) {
+                // One collector, so chunks are appended in order; only what is new is parsed.
+                snapshotFlow { latest }.collect { shown ->
+                    val have = streamingState.content.length
+                    if (shown.length > have) streamingState.append(shown.substring(have))
+                }
+            }
+            Markdown(
+                streamingMarkdownState = streamingState,
+                colors = style.colors,
+                typography = style.typography,
+                components = style.components,
+            )
+        }
+    }
+}
+
+/** Colours, text styles and components of a reply. */
+private class ReplyStyle(val colors: MarkdownColors, val typography: MarkdownTypography, val components: MarkdownComponents)
+
+@Composable
+private fun replyStyle(): ReplyStyle {
     val type = MaterialTheme.typography
     val body = type.bodyMedium
     val colors = MaterialTheme.colorScheme
-    Markdown(
-        // Parsed in composition: chat replies are small, and an empty frame while parsing would make the list jump.
-        markdownState = rememberMarkdownState(shown, immediate = true),
-        modifier = modifier,
+    return ReplyStyle(
         colors = markdownColor(
             text = colors.onSurface,
             // Code fences draw their own box with a header; the library's own stays transparent.
@@ -103,6 +148,60 @@ fun MarkdownReply(text: String, streaming: Boolean, modifier: Modifier = Modifie
         ),
     )
 }
+
+/** Finished replies, parsed once each; the most recent [MAX_CACHED] are kept. */
+internal object ReplyCache {
+    private const val MAX_CACHED = 128
+
+    private val parsed = object : LinkedHashMap<String, State>(MAX_CACHED, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, State>?) = size > MAX_CACHED
+    }
+
+    @Synchronized
+    fun parsed(text: String): State = parsed.getOrPut(text) { parseMarkdown(text) }
+}
+
+/**
+ * The part of [text] to show. A reply that is [streaming] when it first
+ * shows starts empty and catches up at a steady pace: at least
+ * [MIN_CHARS_PER_SECOND], faster when it falls behind, so that it is never
+ * more than about [CATCH_UP_SECONDS] behind. Words come whole when a word
+ * boundary is near. A reply that is not streaming shows at once.
+ */
+@Composable
+internal fun rememberRevealedText(text: String, streaming: Boolean): androidx.compose.runtime.State<String> {
+    val shown = remember { mutableStateOf(if (streaming) "" else text) }
+    LaunchedEffect(text) {
+        // Not a continuation (e.g. the whole message replaced it): show it as it is.
+        if (!text.startsWith(shown.value)) {
+            shown.value = text
+            return@LaunchedEffect
+        }
+        var last = withFrameNanos { it }
+        while (shown.value.length < text.length) {
+            val now = withFrameNanos { it }
+            shown.value = text.substring(0, nextRevealEnd(text, shown.value.length, (now - last) / 1e9))
+            last = now
+        }
+    }
+    return shown
+}
+
+/** Where the revealed part of [text] ends after [seconds], from [from]. */
+internal fun nextRevealEnd(text: String, from: Int, seconds: Double): Int {
+    val backlog = text.length - from
+    val perSecond = maxOf(MIN_CHARS_PER_SECOND, backlog / CATCH_UP_SECONDS)
+    var end = from + maxOf(1, (perSecond * seconds).roundToInt())
+    if (end >= text.length) return text.length
+    // Finish the word if its end is near.
+    val space = (end until minOf(text.length, end + WORD_LOOKAHEAD)).firstOrNull { text[it].isWhitespace() }
+    if (space != null) end = space
+    return end
+}
+
+private const val MIN_CHARS_PER_SECOND = 90.0
+private const val CATCH_UP_SECONDS = 0.6
+private const val WORD_LOOKAHEAD = 12
 
 @Composable
 private fun CodeFence(content: String, node: ASTNode, style: TextStyle) {
@@ -171,20 +270,4 @@ private fun copyToClipboard(context: Context, text: String) {
     }
 }
 
-/** [text], but while [streaming] only updated every [STREAM_REDRAW_MS]; the final text shows at once. */
-@Composable
-private fun throttled(text: String, streaming: Boolean): String {
-    if (!streaming) return text
-    val latest by rememberUpdatedState(text)
-    var shown by remember { mutableStateOf(text) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(STREAM_REDRAW_MS)
-            shown = latest
-        }
-    }
-    return shown
-}
-
 private const val COPIED_MS = 2_000L
-private const val STREAM_REDRAW_MS = 200L

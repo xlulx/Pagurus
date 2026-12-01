@@ -2,10 +2,12 @@ package io.github.xlulx.pagurus.ui
 
 import android.view.InputDevice
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,13 +52,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -130,6 +132,8 @@ fun ChatPane(
                 openId = state.sessionId,
                 onNewChat = { actions.newChat(); scope.launch { drawer.close() } },
                 onOpen = { actions.openConversation(it); scope.launch { drawer.close() } },
+                onRename = actions.renameConversation,
+                onDelete = actions.deleteConversation,
             )
         },
     ) {
@@ -152,32 +156,27 @@ private fun ChatContent(
     val items = state.topLevel
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    // Follow the conversation as it grows only while it is at the end: dragging the list stops
-    // following, reaching the end by any means follows again.
-    var follow by remember { mutableStateOf(true) }
+    // The list is laid out from the bottom (reverseLayout, newest entry first), so it keeps to the end by
+    // itself while the keyboard opens or a reply grows. The end is the first item at offset 0.
+    val atEnd by remember { derivedStateOf { !list.canScrollBackward } }
     var unseen by remember { mutableStateOf(false) }
-    suspend fun toEnd() {
-        if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1, scrollOffset = Int.MAX_VALUE / 2)
-    }
-    LaunchedEffect(list) {
-        launch { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) follow = false } }
-        snapshotFlow { list.canScrollForward }.collect { canScroll ->
-            if (!canScroll) {
-                follow = true
-                unseen = false
-            }
-        }
-    }
-    // Opening a conversation or sending a message starts at the end.
+    // A new entry: stay at the end if it was shown, and always after sending a message or opening a
+    // conversation. Requested during composition, so the new entry is laid out at the end right away.
+    val newest = items.lastOrNull()?.key
     val lastSent = items.lastOrNull { it is ChatItem.UserMessage }?.key
-    LaunchedEffect(state.sessionId, lastSent) {
-        follow = true
-        unseen = false
-        toEnd()
+    val seen = remember { SeenEntries() }
+    if (newest != seen.newest || lastSent != seen.lastSent || state.sessionId != seen.session) {
+        if (atEnd || lastSent != seen.lastSent || state.sessionId != seen.session) list.requestScrollToItem(0)
+        seen.newest = newest
+        seen.lastSent = lastSent
+        seen.session = state.sessionId
     }
     val lastSize = (items.lastOrNull() as? ChatItem.AssistantText)?.text?.length ?: 0
     LaunchedEffect(items.size, lastSize, state.permissions.size) {
-        if (follow) toEnd() else unseen = true
+        if (!atEnd) unseen = true
+    }
+    LaunchedEffect(atEnd) {
+        if (atEnd) unseen = false
     }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).imePadding()) {
         Row(
@@ -199,22 +198,25 @@ private fun ChatContent(
             } else LazyColumn(
                 state = list,
                 modifier = Modifier.fillMaxSize(),
+                reverseLayout = true,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val lastQueued = state.queued.lastOrNull()?.key
                 val copies = turnCopies(items, state.working)
-                items(items, key = { it.key }) { item ->
-                    ChatEntry(item, sendNow = if (item.key == lastQueued) actions.sendNow else null, copy = copies[item.key])
+                items(items.asReversed(), key = { it.key }, contentType = { it::class }) { item ->
+                    // New entries fade in and slide into place.
+                    Box(Modifier.animateItem(fadeInSpec = tween(ENTRY_FADE_MS), placementSpec = spring(stiffness = Spring.StiffnessMediumLow))) {
+                        ChatEntry(item, sendNow = if (item.key == lastQueued) actions.sendNow else null, copy = copies[item.key])
+                    }
                 }
             }
-            if (!follow && list.canScrollForward) {
+            if (!atEnd) {
                 ScrollToEndButton(
                     unseen = unseen,
                     onClick = {
-                        follow = true
                         unseen = false
-                        scope.launch { toEnd() }
+                        scope.launch { list.animateScrollToItem(0) }
                     },
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
                 )
@@ -247,6 +249,15 @@ private fun ChatContent(
         }
     }
 }
+
+/** What the chat list last saw at its end, to tell a new entry from a list that was scrolled. */
+private class SeenEntries {
+    var newest: String? = null
+    var lastSent: String? = null
+    var session: String? = null
+}
+
+private const val ENTRY_FADE_MS = 220
 
 /** ↓ over the end of the chat; a dot when new output came while scrolled up. */
 @Composable
@@ -305,7 +316,8 @@ internal fun turnCopies(items: List<ChatItem>, working: Boolean): Map<String, St
     val turns = mutableListOf<MutableList<ChatItem.AssistantText>>(mutableListOf())
     for (item in items) {
         when (item) {
-            is ChatItem.UserMessage -> turns += mutableListOf<ChatItem.AssistantText>()
+            // A message sent while the agent worked joins the turn in progress; it does not start one.
+            is ChatItem.UserMessage -> if (!item.sentWhileWorking) turns += mutableListOf<ChatItem.AssistantText>()
             is ChatItem.AssistantText -> turns.last() += item
             else -> {}
         }

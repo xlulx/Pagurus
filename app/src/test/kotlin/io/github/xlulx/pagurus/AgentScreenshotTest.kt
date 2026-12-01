@@ -5,10 +5,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import io.github.xlulx.pagurus.agent.AgentEvent
 import io.github.xlulx.pagurus.agent.AgentStatus
 import io.github.xlulx.pagurus.agent.AgentTask
@@ -190,5 +192,27 @@ class AgentScreenshotTest {
         compose.onNodeWithContentDescription("Show tasks").performClick()
         compose.waitForIdle()
         save("agent-15-tasks-open")
+    }
+
+    /** A long press on a conversation in the side menu, then deleting it. */
+    @Test fun conversationMenu() {
+        assumeTrue(dir != null)
+        val now = System.currentTimeMillis()
+        val list = ConversationList(
+            listOf(
+                SessionSummary("s1", "The tests fail, can you fix them?", now),
+                SessionSummary("s2", "Set up a Python project with a virtual environment", now - 3_600_000L),
+                SessionSummary("s3", "Write a web server in Go", now - 3 * 86_400_000L),
+            ),
+            mapOf("s2" to ConversationStatus.WORKING),
+        )
+        compose.setContent { PagurusTheme { Surface { ChatPane(ChatState(), ChatActions(), conversations = list) } } }
+        compose.onNodeWithContentDescription("Conversations").performClick()
+        compose.onNodeWithText("Write a web server in Go").performTouchInput { longClick() }
+        compose.waitForIdle()
+        save("agent-16-conversation-menu")
+        compose.onNodeWithText("Delete").performClick()
+        compose.waitForIdle()
+        save("agent-17-delete")
     }
 }

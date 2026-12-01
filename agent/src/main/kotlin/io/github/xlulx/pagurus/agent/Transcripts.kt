@@ -78,6 +78,34 @@ object Transcripts {
         }
     }
 
+    /**
+     * Deletes conversation [id] for good: its transcript, and the folder
+     * Claude Code may keep beside it (subagents, large tool results). True
+     * when its transcript was there.
+     */
+    fun delete(directory: File, id: String): Boolean {
+        if (!SESSION_FILE.matches("$id.jsonl")) return false
+        File(directory, id).takeIf { it.isDirectory }?.deleteRecursively()
+        return File(directory, "$id.jsonl").delete()
+    }
+
+    /**
+     * Gives conversation [id] the title [title] the way Claude Code keeps one
+     * set by the user: a custom-title line at the end of its transcript, which
+     * [summary] reads. False when there is no such conversation or no title.
+     */
+    fun rename(directory: File, id: String, title: String): Boolean {
+        if (!SESSION_FILE.matches("$id.jsonl")) return false
+        val file = File(directory, "$id.jsonl")
+        val clean = title.trim().replace(WHITESPACE, " ").take(MAX_TITLE)
+        if (!file.isFile || clean.isEmpty()) return false
+        val line = JSONObject().put("type", "custom-title").put("customTitle", clean).put("sessionId", id).toString()
+        // The new line must start on a line of its own.
+        val endsWithNewline = file.length() == 0L || java.io.RandomAccessFile(file, "r").use { it.seek(it.length() - 1); it.read() == '\n'.code }
+        file.appendText((if (endsWithNewline) "" else "\n") + line + "\n")
+        return true
+    }
+
     /** Builds the chat of session [id] from the lines of its transcript. */
     fun read(lines: Sequence<String>, id: String): ChatState {
         var state = ChatState()
@@ -145,5 +173,6 @@ object Transcripts {
     private const val COMMAND_TAG = "<command-"
     private const val LOCAL_COMMAND_TAG = "<local-command-"
     private val NOT_ALPHANUMERIC = Regex("[^A-Za-z0-9]")
+    private val WHITESPACE = Regex("\\s+")
     private val SESSION_FILE = Regex("[0-9a-fA-F-]{36}\\.jsonl")
 }
