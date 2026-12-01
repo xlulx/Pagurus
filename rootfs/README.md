@@ -21,6 +21,11 @@ the package list as the release `rootfs-VERSION` of the public
   `/root`. `sudo` is a small script that just runs the command.
 - **apt** fetches as root (`APT::Sandbox::User "root"`): proot cannot really
   switch to the `_apt` user. Recommended packages are not installed by default.
+- **Developer tools** come installed: Python 3 with pip and venv,
+  `build-essential` (gcc, make), Node.js with npm, and wget.
+- **pip** may install system-wide (`/etc/pip.conf`): the environment is a
+  personal sandbox, so Debian's "externally managed environment" guard is
+  off. A venv per project is still recommended.
 - **Locale** is `C.UTF-8`, which needs no generated locale data.
 - **DNS and host name**: `/etc/resolv.conf`, `/etc/hostname` and `/etc/hosts`
   are placeholders; the app writes them when it starts the environment.

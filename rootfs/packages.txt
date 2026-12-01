@@ -1,5 +1,6 @@
 # Packages in the base rootfs, on top of Debian's "apt" variant (essential
-# packages + apt). Keep this small: users and the agent install the rest.
+# packages + apt). Everyday developer tools are included; users and the agent
+# install the rest with apt.
 
 # HTTPS for apt and the tools below
 ca-certificates
@@ -18,5 +19,15 @@ unzip
 # Version control, which the agent uses on every task
 git
 openssh-client
+
+# Developer tools that most tasks need first: Python with pip and venv, a C
+# toolchain (gcc, make) for native builds, Node.js with npm, and wget
+python3
+python3-pip
+python3-venv
+build-essential
+nodejs
+npm
+wget
 
 # Locales beyond C.UTF-8 can be added with the "locales" package
