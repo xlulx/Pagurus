@@ -102,11 +102,21 @@
         <item quantity="one">%1$d conversation is working. Wait for it to finish.</item>
         <item quantity="other">%1$d conversations are working. Wait for one to finish.</item>
     </plurals>
-    <string name="chat_empty">Ask the agent to do something in the Linux environment: write code, run commands, set up tools. It asks before it changes files or runs commands.</string>
     <string name="chat_hint">Message the agent</string>
     <string name="chat_send">Send</string>
     <string name="chat_stop">Stop</string>
     <string name="chat_queued">Queued</string>
+    <string name="chat_greeting">What should we work on?</string>
+    <string name="chat_suggestion_python">Set up a Python project</string>
+    <string name="chat_suggestion_server">Create a small web server</string>
+    <string name="chat_suggestion_clone">Clone a repo and explain it</string>
+    <string name="chat_suggestion_installed">What\'s installed here?</string>
+    <string name="chat_tasks">Tasks</string>
+    <string name="chat_tasks_show">Show tasks</string>
+    <string name="chat_tasks_hide">Hide tasks</string>
+    <string name="chat_task_done">Done</string>
+    <string name="chat_task_in_progress">In progress</string>
+    <string name="chat_task_pending">To do</string>
     <string name="copy">Copy</string>
     <string name="copied">Copied</string>
     <string name="chat_scroll_to_end">Scroll to the end</string>

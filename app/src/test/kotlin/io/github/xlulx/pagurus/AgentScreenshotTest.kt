@@ -11,11 +11,13 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import io.github.xlulx.pagurus.agent.AgentEvent
 import io.github.xlulx.pagurus.agent.AgentStatus
+import io.github.xlulx.pagurus.agent.AgentTask
 import io.github.xlulx.pagurus.agent.Block
 import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.ChatState
 import io.github.xlulx.pagurus.agent.ConversationStatus
 import io.github.xlulx.pagurus.agent.SessionSummary
+import io.github.xlulx.pagurus.agent.TaskStatus
 import io.github.xlulx.pagurus.agent.UsageWindow
 import io.github.xlulx.pagurus.ui.AccountUsage
 import io.github.xlulx.pagurus.ui.AgentActions
@@ -161,5 +163,32 @@ class AgentScreenshotTest {
         compose.setContent { PagurusTheme { Surface { ChatPane(markdownChat(), ChatActions(), options = ChatOptions(model = "sonnet")) } } }
         compose.waitForIdle()
         save("agent-12-markdown")
+    }
+
+    /** The empty chat on a tablet: suggestions in two columns. */
+    @Test
+    @Config(qualifiers = "w960dp-h600dp-xhdpi")
+    fun emptyChatTablet() {
+        assumeTrue(dir != null)
+        compose.setContent { PagurusTheme { Surface { ChatPane(ChatState(), ChatActions()) } } }
+        save("agent-13-empty-tablet")
+    }
+
+    /** A turn in progress with its task list, closed and open. */
+    @Test fun tasks() {
+        assumeTrue(dir != null)
+        val tasks = listOf(
+            AgentTask("1", "Read the project", null, TaskStatus.COMPLETED),
+            AgentTask("2", "Fix sum()", null, TaskStatus.COMPLETED),
+            AgentTask("3", "Run the tests", "Running the tests", TaskStatus.IN_PROGRESS),
+            AgentTask("4", "Update the README", null, TaskStatus.PENDING),
+            AgentTask("5", "Commit", null, TaskStatus.PENDING),
+        )
+        val state = markdownChat().userSent("Also update the README and commit.").copy(tasks = tasks)
+        compose.setContent { PagurusTheme { Surface { ChatPane(state, ChatActions(), options = ChatOptions(model = "sonnet")) } } }
+        save("agent-14-tasks")
+        compose.onNodeWithContentDescription("Show tasks").performClick()
+        compose.waitForIdle()
+        save("agent-15-tasks-open")
     }
 }
