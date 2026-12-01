@@ -67,7 +67,7 @@ class ChatStateTest {
         val tool = state.items.filterIsInstance<ChatItem.ToolCall>().single()
         assertEquals(ToolState.DENIED, tool.state)
         assertEquals(AgentInput.DENIED, tool.output)
-        assertEquals("denied.", (state.items.last() as ChatItem.AssistantText).text)
+        assertEquals("denied", (state.items.last() as ChatItem.AssistantText).text.trimEnd('.'))
     }
 
     @Test

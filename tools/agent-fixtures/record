@@ -2,8 +2,9 @@
 """Records Claude Code stream-json sessions as test fixtures for :agent.
 
 Runs a few short tasks with the signed-in `claude` on PATH, in temporary
-directories, and writes NAME.in.jsonl (what was sent) and NAME.out.jsonl
-(what Claude Code printed) to the output directory, default
+directories, and writes NAME.in.jsonl (what was sent), NAME.out.jsonl
+(what Claude Code printed) and NAME.transcript.jsonl (the conversation as
+Claude Code saved it under its config directory) to the output directory, default
 agent/src/test/resources/stream-json. Paths are rewritten to /root/project
 and lists that depend on the machine (tools, skills, plugins) are trimmed.
 
@@ -99,16 +100,36 @@ def record(name, model, out_dir):
         f.write("\n".join(sent) + "\n")
     with open(os.path.join(out_dir, name + ".out.jsonl"), "w") as f:
         f.write("\n".join(scrub(got, work)) + "\n")
-    print(f"{name}: {len(got)} lines, exit {process.returncode}")
+    saved = transcript(got)
+    with open(os.path.join(out_dir, name + ".transcript.jsonl"), "w") as f:
+        f.write("\n".join(scrub_transcript(saved, work)) + "\n")
+    print(f"{name}: {len(got)} lines, {len(saved)} transcript lines, exit {process.returncode}")
 
 
-def scrub(lines, work):
+def transcript(lines):
+    """The lines of the session's transcript, which Claude Code keeps in projects/<cwd>/<session id>.jsonl."""
+    session_id = next(o["session_id"] for o in map(json.loads, lines) if kind(o) == "system" and o.get("subtype") == "init")
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    projects = os.path.join(config, "projects")
+    for project in os.listdir(projects):
+        path = os.path.join(projects, project, session_id + ".jsonl")
+        if os.path.exists(path):
+            with open(path) as f:
+                return [line.rstrip("\n") for line in f if line.strip()]
+    sys.exit(f"no transcript for session {session_id} in {projects}")
+
+
+def scrub_paths(lines, work):
     home = os.path.expanduser("~")
     project_key = re.sub(r"[^A-Za-z0-9]", "-", work)
     text = "\n".join(lines).replace(project_key, "-root-project").replace(work, "/root/project").replace(home, "/root")
+    return text.split("\n")
+
+
+def scrub(lines, work):
     # Streamed tool input can split the path across deltas; check by hand when the result differs.
     out = []
-    for line in text.split("\n"):
+    for line in scrub_paths(lines, work):
         o = json.loads(line)
         if kind(o) == "system" and o.get("subtype") == "init":
             o.pop("messaging_socket_path", None)
@@ -118,6 +139,24 @@ def scrub(lines, work):
             o["skills"] = []
             o["plugins"] = []
             o["mcp_servers"] = []
+        out.append(json.dumps(o, ensure_ascii=False, separators=(",", ":")))
+    return out
+
+
+# Transcript lines and fields kept in fixtures. Everything else (attachments
+# with the system prompt, account and machine details, bookkeeping) is dropped.
+TRANSCRIPT_TYPES = {"user", "assistant", "ai-title", "custom-title", "summary"}
+TRANSCRIPT_FIELDS = {"type", "uuid", "parentUuid", "isSidechain", "isMeta", "timestamp", "sessionId", "cwd", "version",
+                     "message", "toolUseResult", "aiTitle", "customTitle", "summary", "leafUuid"}
+
+
+def scrub_transcript(lines, work):
+    out = []
+    for line in scrub_paths(lines, work):
+        o = json.loads(line)
+        if kind(o) not in TRANSCRIPT_TYPES:
+            continue
+        o = {k: v for k, v in o.items() if k in TRANSCRIPT_FIELDS}
         out.append(json.dumps(o, ensure_ascii=False, separators=(",", ":")))
     return out
 

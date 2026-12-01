@@ -1,2 +1,2 @@
-{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Write a 400 word story about a hermit crab."}]}}
-{"type":"control_request","request_id":"pagurus-1","request":{"subtype":"interrupt"}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "Write a 400 word story about a hermit crab."}]}}
+{"type": "control_request", "request_id": "pagurus-1", "request": {"subtype": "interrupt"}}
