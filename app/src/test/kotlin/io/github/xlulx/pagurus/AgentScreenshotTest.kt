@@ -25,6 +25,7 @@ import io.github.xlulx.pagurus.ui.AgentUiState
 import io.github.xlulx.pagurus.ui.ChatActions
 import io.github.xlulx.pagurus.ui.ChatPane
 import io.github.xlulx.pagurus.ui.ConversationList
+import io.github.xlulx.pagurus.ui.markdownChat
 import io.github.xlulx.pagurus.ui.sampleChat
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
 import org.json.JSONObject
@@ -152,5 +153,13 @@ class AgentScreenshotTest {
         compose.onNodeWithContentDescription("Usage").performClick()
         compose.waitForIdle()
         save("agent-11-usage")
+    }
+
+    /** A reply in Markdown: headings, lists, inline code, a code block and a table. */
+    @Test fun markdown() {
+        assumeTrue(dir != null)
+        compose.setContent { PagurusTheme { Surface { ChatPane(markdownChat(), ChatActions(), options = ChatOptions(model = "sonnet")) } } }
+        compose.waitForIdle()
+        save("agent-12-markdown")
     }
 }

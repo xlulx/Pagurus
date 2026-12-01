@@ -5,6 +5,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -41,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -147,10 +151,33 @@ private fun ChatContent(
     if (sheet) ChatOptionsSheet(options, actions.setOptions, onDismiss = { sheet = false })
     val items = state.topLevel
     val list = rememberLazyListState()
-    // Follow the conversation as it grows, including streamed text.
+    val scope = rememberCoroutineScope()
+    // Follow the conversation as it grows only while it is at the end: dragging the list stops
+    // following, reaching the end by any means follows again.
+    var follow by remember { mutableStateOf(true) }
+    var unseen by remember { mutableStateOf(false) }
+    suspend fun toEnd() {
+        if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1, scrollOffset = Int.MAX_VALUE / 2)
+    }
+    LaunchedEffect(list) {
+        launch { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) follow = false } }
+        snapshotFlow { list.canScrollForward }.collect { canScroll ->
+            if (!canScroll) {
+                follow = true
+                unseen = false
+            }
+        }
+    }
+    // Opening a conversation or sending a message starts at the end.
+    val lastSent = items.lastOrNull { it is ChatItem.UserMessage }?.key
+    LaunchedEffect(state.sessionId, lastSent) {
+        follow = true
+        unseen = false
+        toEnd()
+    }
     val lastSize = (items.lastOrNull() as? ChatItem.AssistantText)?.text?.length ?: 0
     LaunchedEffect(items.size, lastSize, state.permissions.size) {
-        if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1, scrollOffset = Int.MAX_VALUE / 2)
+        if (follow) toEnd() else unseen = true
     }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).imePadding()) {
         Row(
@@ -182,7 +209,21 @@ private fun ChatContent(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val lastQueued = state.queued.lastOrNull()?.key
-                items(items, key = { it.key }) { item -> ChatEntry(item, sendNow = if (item.key == lastQueued) actions.sendNow else null) }
+                val copies = turnCopies(items, state.working)
+                items(items, key = { it.key }) { item ->
+                    ChatEntry(item, sendNow = if (item.key == lastQueued) actions.sendNow else null, copy = copies[item.key])
+                }
+            }
+            if (!follow && list.canScrollForward) {
+                ScrollToEndButton(
+                    unseen = unseen,
+                    onClick = {
+                        follow = true
+                        unseen = false
+                        scope.launch { toEnd() }
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                )
             }
         }
         if (state.working) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -208,6 +249,24 @@ private fun ChatContent(
             PermissionCard(request, waiting = state.permissions.size - 1, actions = actions)
         } else {
             MessageBox(draft, working = state.working, canStart = !atLimit, actions = actions)
+        }
+    }
+}
+
+/** ↓ over the end of the chat; a dot when new output came while scrolled up. */
+@Composable
+private fun ScrollToEndButton(unseen: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier) {
+        SmallFloatingActionButton(
+            onClick = onClick,
+            shape = CircleShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
+            Icon(painterResource(R.drawable.ic_arrow_downward), contentDescription = stringResource(R.string.chat_scroll_to_end))
+        }
+        if (unseen) {
+            Box(Modifier.align(Alignment.TopEnd).size(10.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
         }
     }
 }
@@ -241,9 +300,31 @@ private fun ChatHeading(state: ChatState, options: ChatOptions, modifier: Modifi
     }
 }
 
-/** One entry; [sendNow] is set on the last queued message. */
+/**
+ * What the copy button under a finished turn copies, by the key of the
+ * turn's last reply: everything the agent wrote in that turn, as Markdown,
+ * without tool calls. The turn in progress has none.
+ */
+internal fun turnCopies(items: List<ChatItem>, working: Boolean): Map<String, String> {
+    val copies = mutableMapOf<String, String>()
+    val turns = mutableListOf<MutableList<ChatItem.AssistantText>>(mutableListOf())
+    for (item in items) {
+        when (item) {
+            is ChatItem.UserMessage -> turns += mutableListOf<ChatItem.AssistantText>()
+            is ChatItem.AssistantText -> turns.last() += item
+            else -> {}
+        }
+    }
+    for ((index, texts) in turns.withIndex()) {
+        if (texts.isEmpty() || (working && index == turns.lastIndex)) continue
+        copies[texts.last().key] = texts.joinToString("\n\n") { it.text.trim() }
+    }
+    return copies
+}
+
+/** One entry; [sendNow] is set on the last queued message, [copy] on the last reply of a finished turn. */
 @Composable
-private fun ChatEntry(item: ChatItem, sendNow: (() -> Unit)? = null) {
+private fun ChatEntry(item: ChatItem, sendNow: (() -> Unit)? = null, copy: String? = null) {
     when (item) {
         is ChatItem.UserMessage -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             Surface(
@@ -258,8 +339,11 @@ private fun ChatEntry(item: ChatItem, sendNow: (() -> Unit)? = null) {
             }
             if (item.queued) QueuedLine(sendNow)
         }
-        is ChatItem.AssistantText -> SelectionContainer {
-            Text(item.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 4.dp))
+        is ChatItem.AssistantText -> Column(Modifier.fillMaxWidth()) {
+            SelectionContainer {
+                MarkdownReply(item.text, item.streaming, Modifier.fillMaxWidth().padding(horizontal = 4.dp))
+            }
+            if (copy != null) CopyButton(copy)
         }
         is ChatItem.Thinking -> ThinkingEntry(item)
         is ChatItem.ToolCall -> ToolCard(item)
@@ -319,7 +403,10 @@ private fun ToolCard(item: ChatItem.ToolCall) {
         }
         if (open) {
             HorizontalDivider()
-            DetailLines(details, Modifier.heightIn(max = 360.dp).padding(10.dp))
+            Box {
+                DetailLines(details, Modifier.heightIn(max = 360.dp).padding(start = 10.dp, end = 40.dp, top = 10.dp, bottom = 10.dp))
+                CopyButton(details.joinToString("\n") { it.text }, Modifier.align(Alignment.TopEnd))
+            }
         }
     }
 }
@@ -531,6 +618,44 @@ internal fun sampleChat(): ChatState {
         AgentEvent.ToolResult("t2", "The file /root/sum/src/sum.js has been updated.", false, null),
         AgentEvent.AssistantMessage("m3", listOf(Block.ToolUse("t3", "Bash", bash)), null),
         AgentEvent.PermissionRequest("r1", "Bash", "t3", bash, "Run the tests", null),
+    )) {
+        state = state.reduce(event)
+    }
+    return state
+}
+
+/** A finished turn whose reply uses Markdown, for previews and screenshots. */
+internal fun markdownChat(): ChatState {
+    val reply = """
+        |Found it: `sum` subtracts instead of adding.
+        |
+        |### What I changed
+        |
+        |1. Fixed **sum()** in `src/sum.js`
+        |2. Ran the tests again: *all pass*
+        |
+        |```js
+        |function sum(a, b) {
+        |  return a + b
+        |}
+        |```
+        |
+        || Test | Result |
+        ||---|---|
+        || adds 1 + 2 | passed |
+        || adds -1 + 1 | passed |
+        |
+        |See [the docs](https://example.com) for more.
+    """.trimMargin()
+    var state = ChatState().userSent("The tests fail, can you fix them?")
+    for (event in listOf(
+        AgentEvent.SessionStarted("s1", "claude-sonnet-5-5", null, "/root", "2.1.333"),
+        AgentEvent.UserReplayed("The tests fail, can you fix them?"),
+        AgentEvent.AssistantMessage("m1", listOf(Block.Text("Running the tests.")), null),
+        AgentEvent.AssistantMessage("m1", listOf(Block.ToolUse("t1", "Bash", JSONObject().put("command", "npm test"))), null),
+        AgentEvent.ToolResult("t1", "Tests: 2 passed, 2 total", false, null),
+        AgentEvent.AssistantMessage("m2", listOf(Block.Text(reply)), null),
+        AgentEvent.TurnEnded("success", false, null, "s1", 1),
     )) {
         state = state.reduce(event)
     }
