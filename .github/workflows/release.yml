@@ -1,18 +1,32 @@
-# Runs ONLY when started manually or when a tag starting with "v" (e.g. v0.1.0)
-# is pushed.
+# Builds the signed APK and publishes it as a GitHub release.
 #
 # Ways to cut a release:
-#   - GitHub > Actions > Release > Run workflow (version: 0.1.0)
-#   - git tag v0.1.0 && git push origin v0.1.0
-#   - GitHub > Releases > Draft a new release (with a new v* tag)
-# The workflow creates the tag/release if needed and attaches the signed APK.
+#   - The usual way: a pull request that sets `pagurus.version` in
+#     gradle.properties (e.g. 0.2.0), adds a "## 0.2.0" section to
+#     CHANGELOG.md and has the "release" label. Merging it to main runs this
+#     workflow, which releases the version with that section as its notes.
+#     Only people with write access can add the label, so a pull request from
+#     anyone else cannot release anything, even if it changes the version.
+#     Pushes to main that leave both files alone do not run it; a labelled
+#     merge for a version that is already released only updates its notes.
+#   - By hand: GitHub > Actions > Release > Run workflow (version: 0.2.0, or
+#     empty for the version in gradle.properties). Rebuilds the APK even if
+#     the release exists.
+#   - A tag: git tag v0.2.0 && git push origin v0.2.0
 #
-# The version code is derived from the version: 1.2.3 -> 10203, so it always
-# grows with the version, as Android requires.
+# The version code comes from the version: 1.2.3 -> 10203, so it always grows
+# with the version, as Android requires. 0.x versions are marked as
+# pre-releases.
 #
-# Repository secrets (Settings > Secrets and variables > Actions):
+# The release key is only available to the "publish" job, through the
+# "release" environment (Settings > Environments > release), which only
+# main and v* tags may use. Its secrets:
 #   RELEASE_KEYSTORE_BASE64    - the release keystore, base64 encoded
 #   RELEASE_KEYSTORE_PASSWORD  - its password (store and key)
+# The "prepare" job decides whether there is anything to release; it has no
+# access to the key, so merges that release nothing never touch it.
+#
+# Each release has the APK and SHA256SUMS.txt, to check the download.
 #
 # Third-party actions are pinned to commits so a moved tag cannot change
 # what runs here.
@@ -20,65 +34,143 @@ name: Release
 
 on:
   push:
+    branches: [main]
+    paths:
+      - gradle.properties
+      - CHANGELOG.md
     tags: ['v*']
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version (e.g. 0.1.0)'
-        required: true
+        description: 'Version (e.g. 0.2.0); empty for the one in gradle.properties'
+        required: false
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-${{ inputs.version || github.ref }}
-  cancel-in-progress: true
+  group: release-${{ github.ref }}-${{ inputs.version }}
+  cancel-in-progress: false
 
 jobs:
-  release:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # To read the labels of the merged pull request.
+      pull-requests: read
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+      build: ${{ steps.version.outputs.build }}
+      name: ${{ steps.version.outputs.name }}
+      tag: ${{ steps.version.outputs.tag }}
+      code: ${{ steps.version.outputs.code }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Work out the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          # A push to main releases only what a pull request labelled
+          # "release" merged.
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "branch" ]; then
+            labels=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[].labels[].name')
+            if ! grep -qx release <<<"$labels"; then
+              echo "::notice::No pull request labelled 'release' merged this commit; nothing to release."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            version=${GITHUB_REF_NAME#v}
+          elif [ -n "$INPUT_VERSION" ]; then
+            version=${INPUT_VERSION#v}
+          else
+            version=$(sed -n 's/^pagurus\.version=//p' gradle.properties | tr -d '[:space:]')
+          fi
+          if ! [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::Version must look like 1.2.3 (got: '$version')."
+            exit 1
+          fi
+          major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
+          if [ "$minor" -gt 99 ] || [ "$patch" -gt 99 ]; then
+            echo "::error::Minor and patch must be at most 99 (got: $version)."
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "branch" ] &&
+            ! tools/release/changelog-section "$version" | grep -q '[^[:space:]]'; then
+            echo "::error::CHANGELOG.md has no '## $version' section."
+            exit 1
+          fi
+
+          tag="v$version"
+          build=true
+          if [ "$GITHUB_EVENT_NAME" = "push" ] &&
+            gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null | grep -q '\.apk$'; then
+            echo "$tag is already released; only its notes are updated."
+            build=false
+          fi
+          {
+            echo "publish=true"
+            echo "build=$build"
+            echo "name=$version"
+            echo "tag=$tag"
+            echo "code=$((major * 10000 + minor * 100 + patch))"
+            echo "prerelease=$([ "$major" = 0 ] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    environment: release
+    permissions:
+      contents: write
     env:
-      TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
+      BUILD: ${{ needs.prepare.outputs.build }}
+      NAME: ${{ needs.prepare.outputs.name }}
+      TAG: ${{ needs.prepare.outputs.tag }}
     steps:
-      # Fail fast, before downloading anything, if something is missing.
-      - name: Check secrets and version
-        id: check
+      # Fail before the long build if a secret is missing.
+      - name: Check secrets
+        if: env.BUILD == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
-            echo "::error::RELEASE_KEYSTORE_BASE64 / RELEASE_KEYSTORE_PASSWORD secrets are missing."
+            echo "::error::RELEASE_KEYSTORE_BASE64 / RELEASE_KEYSTORE_PASSWORD are missing from the release environment."
             exit 1
           fi
-          if ! [[ "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            echo "::error::Version must look like 1.2.3 (got: $TAG)."
-            exit 1
-          fi
-          major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
-          if [ "$minor" -gt 99 ] || [ "$patch" -gt 99 ]; then
-            echo "::error::Minor and patch must be at most 99 (got: $TAG)."
-            exit 1
-          fi
-          echo "name=${TAG#v}" >> "$GITHUB_OUTPUT"
-          echo "code=$((major * 10000 + minor * 100 + patch))" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: env.BUILD == 'true'
         with:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        if: env.BUILD == 'true'
 
       - name: Install gawk
+        if: env.BUILD == 'true'
         run: command -v gawk >/dev/null || sudo apt-get install -y -q gawk
 
       # Unit tests exist for debug builds only.
-      - run: ./gradlew testProdDebugUnitTest testDebugUnitTest
+      - name: Test
+        if: env.BUILD == 'true'
+        run: ./gradlew testProdDebugUnitTest testDebugUnitTest
 
       - name: Prepare signing key
+        if: env.BUILD == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
@@ -86,24 +178,35 @@ jobs:
           echo "RELEASE_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
       - name: Build APK
+        if: env.BUILD == 'true'
         env:
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-          NAME: ${{ steps.check.outputs.name }}
-          CODE: ${{ steps.check.outputs.code }}
+          CODE: ${{ needs.prepare.outputs.code }}
         run: |
           ./gradlew assembleProdRelease -PversionName="$NAME" -PversionCode="$CODE"
-          cp app/build/outputs/apk/prod/release/app-prod-release.apk "Pagurus-$NAME.apk"
+          mkdir out
+          cp app/build/outputs/apk/prod/release/app-prod-release.apk "out/Pagurus-$NAME.apk"
+          (cd out && sha256sum Pagurus-*.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
       - name: Remove signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
 
-      - name: Create release and attach APK
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
         run: |
+          tools/release/changelog-section "$NAME" > "$RUNNER_TEMP/notes.md"
+          notes=(--generate-notes)
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md" && notes=(--notes-file "$RUNNER_TEMP/notes.md")
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --target "$GITHUB_SHA" \
-              --title "Pagurus $TAG" --generate-notes --prerelease
+            flags=()
+            [ "$PRERELEASE" = true ] && flags+=(--prerelease)
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "Pagurus $TAG" "${notes[@]}" "${flags[@]}"
+          elif [ "${notes[0]}" = --notes-file ]; then
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
           fi
-          gh release upload "$TAG" Pagurus-*.apk --clobber
+          if [ "$BUILD" = true ]; then
+            gh release upload "$TAG" out/* --clobber
+          fi

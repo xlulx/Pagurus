@@ -44,6 +44,11 @@ Download the APK from [GitHub Releases](https://github.com/xlulx/Pagurus/release
 and open it on the device (Android 8 or later, 64-bit ARM only). Updates are
 installed the same way, over the old version.
 
+Each release has a `SHA256SUMS.txt` to check the download. Release APKs are
+signed with a certificate whose SHA-256 fingerprint is
+`69:04:6A:A9:B5:9E:EC:FF:4D:10:89:79:E7:A8:06:55:32:1C:D1:A6:65:83:B2:68:B3:EC:A2:3F:94:AE:90:83`
+(`apksigner verify --print-certs Pagurus-x.y.z.apk` prints it).
+
 On Android 12 and later, Android may stop long-running Linux processes in the
 background ("phantom processes"); Settings in the app explains how to turn
 that limit off.
@@ -107,15 +112,21 @@ workflow artifact for 14 days.
 
 ### Releases
 
-`.github/workflows/release.yml` runs only when started by hand
-(**Actions → Release → Run workflow**, with a version such as `0.1.0`) or when
-a `v*` tag is pushed. It runs the tests, creates the release if needed and
-attaches a signed `Pagurus-x.y.z.apk`. The version code comes from the version
-(`1.2.3` → `10203`), so it always grows.
+A release is a pull request with the `release` label: it sets
+`pagurus.version` in `gradle.properties` and adds the version's section to
+[CHANGELOG.md](CHANGELOG.md). Only maintainers can add the label, so other
+pull requests never release anything. Merging it runs `.github/workflows/release.yml`, which runs the tests, builds the signed
+`Pagurus-x.y.z.apk` and publishes it as a GitHub release with that section as
+its notes. The workflow can also be started by hand (**Actions → Release → Run
+workflow**) or by pushing a `v*` tag. The version code comes from the version
+(`1.2.3` → `10203`), so it always grows; local builds are named
+`<version>-dev`.
 
-Secrets (the release key is **not** stored in the repository):
-
-- `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD` — the release key.
+The release key is **not** stored in the repository. It lives in the
+`release` environment (secrets `RELEASE_KEYSTORE_BASE64` and
+`RELEASE_KEYSTORE_PASSWORD`), which only `main` and `v*` tags may use, and
+only the job that builds and signs the APK reads it. Each release also has a
+`SHA256SUMS.txt`.
 
 ## Architecture
 
