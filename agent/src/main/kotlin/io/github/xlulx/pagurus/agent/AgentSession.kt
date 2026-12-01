@@ -10,6 +10,8 @@ data class ChatOptions(
     val permissionMode: PermissionMode = PermissionMode.MANUAL,
     /** A session to continue, from [AgentEvent.SessionStarted.sessionId]. */
     val resume: String? = null,
+    /** Added to the end of Claude Code's own system prompt, e.g. [EnvironmentPrompt.text]. */
+    val appendSystemPrompt: String? = null,
 )
 
 /**

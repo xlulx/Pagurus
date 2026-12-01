@@ -139,6 +139,15 @@ class AgentEventTest {
         assertTrue(args.contains("--input-format stream-json --output-format stream-json --verbose --include-partial-messages"))
         assertTrue(args.contains("--permission-mode plan --permission-prompt-tool stdio --model sonnet --resume abc"))
         assertFalse(ClaudeCode.chatCommand(ChatOptions()).contains("--model"))
+        assertFalse(ClaudeCode.chatCommand(ChatOptions()).contains("--append-system-prompt"))
+    }
+
+    @Test
+    fun `chat command appends to the system prompt as one argument`() {
+        val prompt = "line one\nline \"two\" with spaces"
+        val command = ClaudeCode.chatCommand(ChatOptions(appendSystemPrompt = prompt))
+        val index = command.indexOf("--append-system-prompt")
+        assertEquals(prompt, command[index + 1])
     }
 
     private fun assertJsonEquals(expected: JSONObject, actual: JSONObject) = assertEquals(canonical(expected), canonical(actual))

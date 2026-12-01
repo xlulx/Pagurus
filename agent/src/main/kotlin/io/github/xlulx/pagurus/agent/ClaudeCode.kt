@@ -61,6 +61,7 @@ object ClaudeCode {
         add("--permission-prompt-tool"); add("stdio")
         options.model?.let { add("--model"); add(it) }
         options.resume?.let { add("--resume"); add(it) }
+        options.appendSystemPrompt?.let { add("--append-system-prompt"); add(it) }
     }
 }
 
