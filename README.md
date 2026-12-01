@@ -44,6 +44,11 @@ Download the APK from [GitHub Releases](https://github.com/xlulx/Pagurus/release
 and open it on the device (Android 8 or later, 64-bit ARM only). Updates are
 installed the same way, over the old version.
 
+Each release has a `SHA256SUMS.txt` to check the download. Release APKs are
+signed with a certificate whose SHA-256 fingerprint is
+`69:04:6A:A9:B5:9E:EC:FF:4D:10:89:79:E7:A8:06:55:32:1C:D1:A6:65:83:B2:68:B3:EC:A2:3F:94:AE:90:83`
+(`apksigner verify --print-certs Pagurus-x.y.z.apk` prints it).
+
 On Android 12 and later, Android may stop long-running Linux processes in the
 background ("phantom processes"); Settings in the app explains how to turn
 that limit off.
@@ -117,9 +122,11 @@ workflow**) or by pushing a `v*` tag. The version code comes from the version
 (`1.2.3` → `10203`), so it always grows; local builds are named
 `<version>-dev`.
 
-Secrets (the release key is **not** stored in the repository):
-
-- `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD` — the release key.
+The release key is **not** stored in the repository. It lives in the
+`release` environment (secrets `RELEASE_KEYSTORE_BASE64` and
+`RELEASE_KEYSTORE_PASSWORD`), which only `main` and `v*` tags may use, and
+only the job that builds and signs the APK reads it. Each release also has a
+`SHA256SUMS.txt`.
 
 ## Architecture
 

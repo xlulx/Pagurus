@@ -1,0 +1,13 @@
+#!/bin/sh
+# Prints the section of CHANGELOG.md for version $1, without its heading:
+# the lines after "## $1 ..." up to the next "## " heading. Prints nothing
+# when there is no such section.
+#
+#   tools/release/changelog-section 0.2.0 [CHANGELOG.md]
+set -eu
+version=${1:?usage: changelog-section VERSION [FILE]}
+file=${2:-CHANGELOG.md}
+awk -v v="$version" '
+  /^## / { if (found) exit; found = ($2 == v); next }
+  found { print }
+' "$file"
