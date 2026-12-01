@@ -1,0 +1,151 @@
+package io.github.xlulx.pagurus.agent
+
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+
+class ConversationsTest {
+    private val dir: File = Files.createTempDirectory("conversations").toFile()
+
+    @After
+    fun cleanUp() {
+        dir.deleteRecursively()
+    }
+
+    /**
+     * A Claude Code that reads the first message, prints [fixture] up to the
+     * line where [pause] is true, then waits for its flag file before
+     * printing the rest. Each start takes the next fixture.
+     */
+    private inner class PausingClaude(vararg runs: Pair<String, (String) -> Boolean>) : GuestShell {
+        private val runs = ArrayDeque(runs.toList())
+        val flags = CopyOnWriteArrayList<File>()
+        val processes = CopyOnWriteArrayList<Process>()
+
+        override fun start(command: List<String>): Process {
+            val (fixture, pause) = synchronized(runs) { runs.removeFirst() }
+            val lines = Fixtures.output(fixture)
+            val cut = lines.indexOfFirst(pause).let { if (it < 0) lines.size else it + 1 }
+            val head = File(dir, "${flags.size}.head").apply { writeText(lines.take(cut).joinToString("\n", postfix = "\n")) }
+            val tail = File(dir, "${flags.size}.tail").apply { writeText(lines.drop(cut).joinToString("\n", postfix = "\n")) }
+            val flag = File(dir, "${flags.size}.go").also { flags += it }
+            val script = "IFS= read -r line; cat '${head.path}'; while [ ! -e '${flag.path}' ]; do sleep 0.05; done; cat '${tail.path}'"
+            return ProcessBuilder("sh", "-c", script).start().also { processes += it }
+        }
+
+        fun finish(run: Int) = flags[run].createNewFile()
+    }
+
+    private fun await(what: String, done: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (!done()) {
+            check(System.nanoTime() < deadline) { "timed out waiting until $what" }
+            Thread.sleep(20)
+        }
+    }
+
+    private fun untilResult(): (String) -> Boolean = { it.contains("\"type\":\"result\"") }
+    private val untilPermission: (String) -> Boolean = { it.contains("\"can_use_tool\"") }
+
+    /** Pauses just before the result: the turn is still running. */
+    private fun pausedBeforeResult(fixture: String): Pair<String, (String) -> Boolean> {
+        val lines = Fixtures.output(fixture)
+        val beforeLast = lines[lines.indexOfLast { it.contains("\"type\":\"result\"") } - 1]
+        return fixture to { line: String -> line == beforeLast }
+    }
+
+    @Test
+    fun `a working conversation keeps working in the background and is unseen when it ends`() {
+        val shell = PausingClaude(pausedBeforeResult("hello"))
+        val conversations = Conversations(shell)
+        conversations.send("Reply with exactly the word: hello")
+        await("the session starts") { conversations.state.sessionId != null && conversations.state.working }
+        val first = conversations.current
+        val id = conversations.state.sessionId!!
+
+        conversations.newChat()
+        assertTrue(conversations.state.items.isEmpty())
+        assertEquals(mapOf(id to ConversationStatus.WORKING), conversations.statuses())
+        assertTrue(conversations.anyWorking)
+
+        shell.finish(0)
+        await("the background turn ends") { conversations.statuses()[id] == ConversationStatus.UNSEEN }
+        await("its process is closed") { !shell.processes[0].isAlive }
+        assertFalse(conversations.anyWorking)
+
+        assertTrue(conversations.switchTo(id))
+        assertSame(first, conversations.current)
+        assertEquals("hello", (conversations.state.items.last() as ChatItem.AssistantText).text)
+        assertTrue(conversations.statuses().isEmpty())
+    }
+
+    @Test
+    fun `a conversation waiting for permission shows as waiting`() {
+        val shell = PausingClaude("bash-allowed" to untilPermission)
+        val conversations = Conversations(shell)
+        conversations.send("run it")
+        await("the permission request") { conversations.state.permissions.isNotEmpty() }
+        val id = conversations.state.sessionId!!
+        conversations.newChat()
+        assertEquals(mapOf(id to ConversationStatus.WAITING), conversations.statuses())
+        assertTrue(conversations.anyWaiting)
+        shell.finish(0)
+    }
+
+    @Test
+    fun `an idle conversation that is left is closed and dropped`() {
+        val shell = PausingClaude("hello" to untilResult())
+        val conversations = Conversations(shell)
+        conversations.send("Reply with exactly the word: hello")
+        await("the turn ends") { conversations.state.sessionId != null && !conversations.state.working }
+        val id = conversations.state.sessionId!!
+        conversations.newChat()
+        await("its process is closed") { !shell.processes[0].isAlive }
+        assertTrue(conversations.statuses().isEmpty())
+        assertFalse(conversations.switchTo(id))
+        shell.finish(0)
+    }
+
+    @Test
+    fun `no new turn starts past the limit, but a queued message can be sent`() {
+        val shell = PausingClaude(pausedBeforeResult("hello"), pausedBeforeResult("two-turns"))
+        val conversations = Conversations(shell, maxWorking = 1)
+        assertTrue(conversations.send("Reply with exactly the word: hello"))
+        await("the first turn runs") { conversations.state.sessionId != null }
+        // Its own working conversation can still take a queued message.
+        assertFalse(conversations.atLimit)
+        conversations.newChat()
+        assertTrue(conversations.atLimit)
+        assertFalse(conversations.send("a second turn"))
+        assertTrue(conversations.state.items.isEmpty())
+
+        shell.finish(0)
+        await("the first turn ends") { !conversations.atLimit }
+        assertTrue(conversations.send("Remember the number 7. Reply with: ok"))
+        await("the second Claude Code starts") { shell.processes.size == 2 }
+        shell.finish(1)
+    }
+
+    @Test
+    fun `opening a conversation shows it, and the next message resumes it`() {
+        val shell = PausingClaude("hello" to untilResult())
+        val conversations = Conversations(shell)
+        val history = Transcripts.read(sequenceOf("""{"type":"user","message":{"role":"user","content":"earlier"}}"""), "earlier-session")
+        conversations.open(history)
+        assertEquals("earlier-session", conversations.state.sessionId)
+        assertFalse(conversations.state.running)
+        conversations.send("again")
+        await("Claude Code starts") { shell.processes.isNotEmpty() }
+        shell.finish(0)
+        conversations.closeAll()
+        assertNull(conversations.statuses()["earlier-session"])
+    }
+}
