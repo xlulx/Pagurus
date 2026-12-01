@@ -39,7 +39,7 @@ class TranscriptsTest {
 
     @Test
     fun `a transcript reads back as the chat that was shown live`() {
-        for (name in listOf("hello", "read-file", "bash-allowed", "bash-denied", "two-turns", "interrupt")) {
+        for (name in listOf("hello", "read-file", "bash-allowed", "bash-denied", "two-turns", "interrupt", "tasks")) {
             val id = install(name)
             val live = Fixtures.replay(name, allow = name != "bash-denied")
             val loaded = Transcripts.load(dir, id)!!
@@ -51,6 +51,13 @@ class TranscriptsTest {
             assertEquals("medium", loaded.effort)
             assertEquals(PermissionMode.MANUAL, loaded.permissionMode)
         }
+    }
+
+    @Test
+    fun `the task list reads back from the transcript`() {
+        val loaded = Transcripts.load(dir, install("tasks"))!!
+        assertEquals(listOf("Read", "Fix", "Test"), loaded.tasks.map { it.subject })
+        assertTrue(loaded.tasks.all { it.status == TaskStatus.COMPLETED })
     }
 
     @Test

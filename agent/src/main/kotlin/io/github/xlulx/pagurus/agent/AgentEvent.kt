@@ -50,12 +50,17 @@ sealed interface AgentEvent {
         val parentToolUseId: String?,
     ) : AgentEvent
 
-    /** A tool finished. [output] is its text output; images are left out. */
+    /**
+     * A tool finished. [output] is its text output; images are left out.
+     * [data] is Claude Code's structured result when it gives one, e.g. the
+     * new task of TaskCreate.
+     */
     data class ToolResult(
         val toolUseId: String,
         val output: String,
         val isError: Boolean,
         val parentToolUseId: String?,
+        val data: JSONObject? = null,
     ) : AgentEvent
 
     /**
@@ -170,7 +175,9 @@ sealed interface AgentEvent {
                 "user" -> if (json.optBoolean("isReplay")) {
                     UserReplayed(replayedText(json.getJSONObject("message")))
                 } else {
-                    userMessage(json.getJSONObject("message"), parent)
+                    // stream-json calls it tool_use_result, transcripts toolUseResult.
+                    val data = json.optJSONObject("tool_use_result") ?: json.optJSONObject("toolUseResult")
+                    userMessage(json.getJSONObject("message"), parent, data)
                 }
                 "control_request" -> {
                     val request = json.getJSONObject("request")
@@ -234,7 +241,7 @@ sealed interface AgentEvent {
             }
         }
 
-        private fun userMessage(message: JSONObject, parent: String?): AgentEvent {
+        private fun userMessage(message: JSONObject, parent: String?, data: JSONObject?): AgentEvent {
             val content = message.opt("content")
             if (content is String) return UserText(content, parent)
             if (content !is JSONArray) return Ignored("user")
@@ -247,6 +254,7 @@ sealed interface AgentEvent {
                         output = toolOutput(block.opt("content")),
                         isError = block.optBoolean("is_error"),
                         parentToolUseId = parent,
+                        data = data,
                     )
                     "text" -> return UserText(block.getString("text"), parent)
                 }

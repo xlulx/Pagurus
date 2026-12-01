@@ -229,4 +229,66 @@ class ChatStateTest {
         assertEquals(1_000_000L, context.window)
         assertTrue(context.tokens > 1000)
     }
+
+    @Test
+    fun `task tools build the task list and their cards are not shown`() {
+        val states = mutableListOf<ChatState>()
+        var state = ChatState().userSent("make tasks")
+        for (event in Fixtures.events("tasks")) {
+            state = state.reduce(event)
+            states += state
+        }
+        assertEquals(listOf("Read", "Fix", "Test"), state.tasks.map { it.subject })
+        assertTrue(state.tasks.all { it.status == TaskStatus.COMPLETED })
+        // On the way: Read done, Fix in progress, Test waiting.
+        assertTrue(
+            states.any { s ->
+                s.tasks.map { it.status } == listOf(TaskStatus.COMPLETED, TaskStatus.IN_PROGRESS, TaskStatus.PENDING)
+            },
+        )
+        val shownTools = state.topLevel.filterIsInstance<ChatItem.ToolCall>().map { it.name }.toSet()
+        assertTrue(shownTools.none { it in ChatState.TASK_TOOLS })
+        assertTrue(state.items.filterIsInstance<ChatItem.ToolCall>().any { it.name == "TaskCreate" })
+
+        // A list whose tasks are all done goes away with the next message.
+        assertTrue(state.userSent("next").tasks.isEmpty())
+    }
+
+    @Test
+    fun `an unfinished task list stays, and deleted tasks go away`() {
+        fun call(id: String, name: String, input: org.json.JSONObject) =
+            AgentEvent.AssistantMessage("m-$id", listOf(Block.ToolUse(id, name, input)), null)
+        var state = ChatState().userSent("go")
+        for (event in listOf(
+            call("a", "TaskCreate", org.json.JSONObject().put("subject", "One").put("activeForm", "Doing one")),
+            AgentEvent.ToolResult("a", "Task #1 created successfully: One", false, null),
+            call("b", "TaskCreate", org.json.JSONObject().put("subject", "Two")),
+            AgentEvent.ToolResult("b", "Task #2 created successfully: Two", false, null),
+            call("c", "TaskUpdate", org.json.JSONObject().put("taskId", "1").put("status", "in_progress")),
+            AgentEvent.ToolResult("c", "Updated task #1 status", false, null),
+            call("d", "TaskUpdate", org.json.JSONObject().put("taskId", "2").put("status", "deleted")),
+            AgentEvent.ToolResult("d", "Updated task #2 status", false, null),
+            call("e", "TaskUpdate", org.json.JSONObject().put("taskId", "9").put("status", "completed")),
+            AgentEvent.ToolResult("e", "Task not found", true, null),
+        )) {
+            state = state.reduce(event)
+        }
+        assertEquals(listOf(AgentTask("1", "One", "Doing one", TaskStatus.IN_PROGRESS)), state.tasks)
+        assertEquals(state.tasks, state.userSent("more").tasks)
+    }
+
+    @Test
+    fun `the older TodoWrite replaces the whole list`() {
+        val todos = org.json.JSONArray()
+            .put(org.json.JSONObject().put("content", "Read").put("status", "completed").put("activeForm", "Reading"))
+            .put(org.json.JSONObject().put("content", "Fix").put("status", "in_progress").put("activeForm", "Fixing"))
+        val state = ChatState().userSent("go")
+            .reduce(AgentEvent.AssistantMessage("m", listOf(Block.ToolUse("t", "TodoWrite", org.json.JSONObject().put("todos", todos))), null))
+            .reduce(AgentEvent.ToolResult("t", "Todos have been modified successfully", false, null))
+        assertEquals(
+            listOf(AgentTask("1", "Read", "Reading", TaskStatus.COMPLETED), AgentTask("2", "Fix", "Fixing", TaskStatus.IN_PROGRESS)),
+            state.tasks,
+        )
+        assertTrue(state.topLevel.isNotEmpty() && state.topLevel.none { it is ChatItem.ToolCall })
+    }
 }

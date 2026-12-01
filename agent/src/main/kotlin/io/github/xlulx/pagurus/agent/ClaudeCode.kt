@@ -23,6 +23,8 @@ object ClaudeCode {
     fun downloadedBytes(rootfs: File): Long =
         File(rootfs, DOWNLOADS_DIR.removePrefix("/")).listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0
 
+    const val TODO_TOOLS_VARIABLE = "CLAUDE_CODE_ENABLE_TODO_TOOLS"
+
     /** Effort levels `--effort` takes, lowest first. */
     val EFFORTS = listOf("low", "medium", "high", "xhigh", "max")
 
@@ -54,6 +56,10 @@ object ClaudeCode {
      * which is what the Agent SDKs use; it is not in `claude --help`.
      */
     fun chatCommand(options: ChatOptions): List<String> = buildList {
+        // Turns on the task list tools (TaskCreate, TaskUpdate, ...), which -p mode leaves out; the chat
+        // shows the list. Not documented: without it the agent just keeps no list.
+        add("/usr/bin/env")
+        add("$TODO_TOOLS_VARIABLE=1")
         add(BINARY)
         add("-p")
         add("--input-format"); add("stream-json")

@@ -134,6 +134,12 @@ class AgentEventTest {
     }
 
     @Test
+    fun `a tool result carries Claude Code's structured result`() {
+        val created = Fixtures.events("tasks").filterIsInstance<AgentEvent.ToolResult>().first { it.output.startsWith("Task #1 created") }
+        assertEquals("1", created.data!!.getJSONObject("task").getString("id"))
+    }
+
+    @Test
     fun `a replayed message is not a notice`() {
         val replays = Fixtures.events("hello").filterIsInstance<AgentEvent.UserReplayed>()
         assertEquals(listOf(AgentEvent.UserReplayed("Reply with exactly the word: hello")), replays)
@@ -151,7 +157,7 @@ class AgentEventTest {
     @Test
     fun `chat command`() {
         val command = ClaudeCode.chatCommand(ChatOptions(model = "sonnet", permissionMode = PermissionMode.PLAN, resume = "abc"))
-        assertEquals(ClaudeCode.BINARY, command.first())
+        assertEquals(listOf("/usr/bin/env", "CLAUDE_CODE_ENABLE_TODO_TOOLS=1", ClaudeCode.BINARY), command.take(3))
         val args = command.joinToString(" ")
         assertTrue(args.contains("--input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages"))
         assertTrue(args.contains("--permission-mode plan --permission-prompt-tool stdio --model sonnet --resume abc"))
