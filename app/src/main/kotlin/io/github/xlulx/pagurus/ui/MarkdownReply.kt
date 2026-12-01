@@ -5,9 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.widget.Toast
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +18,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,18 +33,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.mikepenz.markdown.annotator.annotatorSettings
+import com.mikepenz.markdown.annotator.buildMarkdownAnnotatedString
+import com.mikepenz.markdown.compose.components.CurrentComponentsBridge
+import com.mikepenz.markdown.compose.components.MarkdownComponentModel
 import com.mikepenz.markdown.compose.components.MarkdownComponents
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.compose.elements.MarkdownCodeBlock
 import com.mikepenz.markdown.compose.elements.MarkdownCodeFence
 import com.mikepenz.markdown.compose.elements.MarkdownHighlightedCode
+import com.mikepenz.markdown.compose.elements.MarkdownText
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.elements.MarkdownCheckBox
 import com.mikepenz.markdown.m3.markdownColor
@@ -69,23 +74,25 @@ import kotlin.math.roundToInt
  * Links open in the device's browser.
  *
  * While [streaming], the text comes in at a steady pace instead of in bursts
- * ([rememberRevealedText]) and only what was added is parsed again (the
- * library's streaming state); the reply grows smoothly. A finished reply is
+ * and its newest characters fade in ([rememberRevealedText]); only what was
+ * added is parsed again (the library's streaming state). A finished reply is
  * parsed once and kept ([ReplyCache]), so scrolling does not parse it again.
  */
 @Composable
 fun MarkdownReply(text: String, streaming: Boolean, modifier: Modifier = Modifier) {
-    val revealed by rememberRevealedText(text, streaming)
-    // The reveal goes on after the stream ends, until it has caught up.
-    val finished = !streaming && revealed.length >= text.length
-    Box(modifier.animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))) {
-        val style = replyStyle()
+    val revealed = rememberRevealedText(text, streaming)
+    // The reveal goes on after the stream ends, until it has caught up and the last characters have faded in.
+    val finished = !streaming && revealed.text.length >= text.length && revealed.fading == 0
+    Box(modifier) {
         if (finished) {
+            val style = replyStyle()
             val parsed = remember(text) { ReplyCache.parsed(text) }
             Markdown(state = parsed, colors = style.colors, typography = style.typography, components = style.components)
         } else {
+            val fading = rememberUpdatedState(revealed.fading)
+            val style = replyStyle(fading)
             val streamingState = rememberStreamingMarkdownState()
-            val latest by rememberUpdatedState(revealed)
+            val latest by rememberUpdatedState(revealed.text)
             LaunchedEffect(streamingState) {
                 // One collector, so chunks are appended in order; only what is new is parsed.
                 snapshotFlow { latest }.collect { shown ->
@@ -106,8 +113,12 @@ fun MarkdownReply(text: String, streaming: Boolean, modifier: Modifier = Modifie
 /** Colours, text styles and components of a reply. */
 private class ReplyStyle(val colors: MarkdownColors, val typography: MarkdownTypography, val components: MarkdownComponents)
 
+/**
+ * The reply's style. With [fading] (how many of the last characters are
+ * still fading in), the paragraph at the end of the text draws them faded.
+ */
 @Composable
-private fun replyStyle(): ReplyStyle {
+private fun replyStyle(fading: androidx.compose.runtime.State<Int>? = null): ReplyStyle {
     val type = MaterialTheme.typography
     val body = type.bodyMedium
     val colors = MaterialTheme.colorScheme
@@ -145,8 +156,45 @@ private fun replyStyle(): ReplyStyle {
             },
             checkbox = { MarkdownCheckBox(it.content, it.node, it.typography.text) },
             image = { Text(it.node.getTextInNode(it.content).toString(), style = body) },
+            paragraph = if (fading == null) CurrentComponentsBridge.paragraph else { model -> FadingParagraph(model, fading) },
         ),
     )
+}
+
+/**
+ * A paragraph like the library's, but the one at the end of a streaming reply
+ * draws its last [fading] characters faded in, the newest the faintest.
+ */
+@Composable
+private fun FadingParagraph(model: MarkdownComponentModel, fading: androidx.compose.runtime.State<Int>) {
+    val style = model.typography.paragraph
+    val settings = annotatorSettings()
+    val text = remember(model.node, model.content, style) {
+        buildAnnotatedString {
+            pushStyle(style.toSpanStyle())
+            buildMarkdownAnnotatedString(content = model.content, node = model.node, annotatorSettings = settings)
+            pop()
+        }
+    }
+    // Only the paragraph the text ends in is still coming in.
+    val atEnd = model.content.length - model.node.endOffset <= 2
+    val shown = if (atEnd) fadeEnd(text, fading.value, MaterialTheme.colorScheme.onSurface) else text
+    MarkdownText(content = shown, node = model.node, style = style)
+}
+
+/** [text] with its last [count] characters drawn in [color], fading from opaque to nearly transparent. */
+internal fun fadeEnd(text: AnnotatedString, count: Int, color: Color): AnnotatedString {
+    val n = minOf(count, text.length)
+    if (n <= 0) return text
+    return buildAnnotatedString {
+        append(text)
+        for (i in 0 until n) {
+            val index = text.length - n + i
+            // i = 0 is the oldest of the fading characters, n - 1 the newest.
+            val alpha = 1f - (i + 1f) / (n + 1f)
+            addStyle(SpanStyle(color = color.copy(alpha = alpha.coerceIn(0.08f, 1f))), index, index + 1)
+        }
+    }
 }
 
 /** Finished replies, parsed once each; the most recent [MAX_CACHED] are kept. */
@@ -161,27 +209,43 @@ internal object ReplyCache {
     fun parsed(text: String): State = parsed.getOrPut(text) { parseMarkdown(text) }
 }
 
+/** What of a reply shows: [text], whose last [fading] characters are still fading in. */
+@Immutable
+internal data class Revealed(val text: String, val fading: Int)
+
 /**
  * The part of [text] to show. A reply that is [streaming] when it first
  * shows starts empty and catches up at a steady pace: at least
  * [MIN_CHARS_PER_SECOND], faster when it falls behind, so that it is never
  * more than about [CATCH_UP_SECONDS] behind. Words come whole when a word
- * boundary is near. A reply that is not streaming shows at once.
+ * boundary is near. The characters shown in the last [FADE_SECONDS] are
+ * still fading in. A reply that is not streaming shows at once.
  */
 @Composable
-internal fun rememberRevealedText(text: String, streaming: Boolean): androidx.compose.runtime.State<String> {
-    val shown = remember { mutableStateOf(if (streaming) "" else text) }
+internal fun rememberRevealedText(text: String, streaming: Boolean): Revealed {
+    var shown by remember { mutableStateOf(Revealed(if (streaming) "" else text, 0)) }
+    // How long the shown text was at recent frames, to tell which characters are still fading in.
+    // Kept across new text, which restarts the effect below many times a second.
+    val history = remember { ArrayDeque<Pair<Long, Int>>() }
     LaunchedEffect(text) {
         // Not a continuation (e.g. the whole message replaced it): show it as it is.
-        if (!text.startsWith(shown.value)) {
-            shown.value = text
+        if (!text.startsWith(shown.text)) {
+            history.clear()
+            shown = Revealed(text, 0)
             return@LaunchedEffect
         }
         var last = withFrameNanos { it }
-        while (shown.value.length < text.length) {
+        if (history.isEmpty()) history.addLast(last to shown.text.length)
+        while (true) {
             val now = withFrameNanos { it }
-            shown.value = text.substring(0, nextRevealEnd(text, shown.value.length, (now - last) / 1e9))
+            val length = if (shown.text.length < text.length) nextRevealEnd(text, shown.text.length, (now - last) / 1e9) else text.length
             last = now
+            history.addLast(now to length)
+            // Keep the newest entry that is at least FADE_NANOS old: the length then has faded in by now.
+            while (history.size > 1 && now - history[1].first >= FADE_NANOS) history.removeFirst()
+            val fading = length - history.first().second
+            shown = Revealed(text.substring(0, length), fading)
+            if (length == text.length && fading == 0) break
         }
     }
     return shown
@@ -202,6 +266,8 @@ internal fun nextRevealEnd(text: String, from: Int, seconds: Double): Int {
 private const val MIN_CHARS_PER_SECOND = 90.0
 private const val CATCH_UP_SECONDS = 0.6
 private const val WORD_LOOKAHEAD = 12
+private const val FADE_SECONDS = 0.3
+private const val FADE_NANOS = (FADE_SECONDS * 1e9).toLong()
 
 @Composable
 private fun CodeFence(content: String, node: ASTNode, style: TextStyle) {
