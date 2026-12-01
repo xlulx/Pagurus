@@ -44,6 +44,7 @@ import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.elements.MarkdownCheckBox
 import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
+import com.mikepenz.markdown.model.MarkdownState
 import com.mikepenz.markdown.model.rememberMarkdownState
 import io.github.xlulx.pagurus.R
 import kotlinx.coroutines.delay
@@ -64,8 +65,7 @@ fun MarkdownReply(text: String, streaming: Boolean, modifier: Modifier = Modifie
     val body = type.bodyMedium
     val colors = MaterialTheme.colorScheme
     Markdown(
-        // Parsed in composition: chat replies are small, and an empty frame while parsing would make the list jump.
-        markdownState = rememberMarkdownState(shown, immediate = true),
+        markdownState = rememberReplyState(shown),
         modifier = modifier,
         colors = markdownColor(
             text = colors.onSurface,
@@ -103,6 +103,15 @@ fun MarkdownReply(text: String, streaming: Boolean, modifier: Modifier = Modifie
         ),
     )
 }
+
+/**
+ * The parsed reply. The first text is parsed in composition and every later
+ * one keeps the last result on screen until it is parsed (retainState): an
+ * empty frame in between would make the reply's height drop to nothing and
+ * the chat jump on every update while it streams.
+ */
+@Composable
+internal fun rememberReplyState(text: String): MarkdownState = rememberMarkdownState(text, retainState = true, immediate = true)
 
 @Composable
 private fun CodeFence(content: String, node: ASTNode, style: TextStyle) {

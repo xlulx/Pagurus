@@ -57,6 +57,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -92,6 +93,7 @@ import io.github.xlulx.pagurus.agent.DetailLine
 import io.github.xlulx.pagurus.agent.ToolState
 import io.github.xlulx.pagurus.agent.ToolSummary
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.text.DateFormat
@@ -156,28 +158,36 @@ private fun ChatContent(
     // following, reaching the end by any means follows again.
     var follow by remember { mutableStateOf(true) }
     var unseen by remember { mutableStateOf(false) }
-    suspend fun toEnd() {
-        if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1, scrollOffset = Int.MAX_VALUE / 2)
-    }
     LaunchedEffect(list) {
         launch { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) follow = false } }
-        snapshotFlow { list.canScrollForward }.collect { canScroll ->
-            if (!canScroll) {
-                follow = true
-                unseen = false
+        launch {
+            snapshotFlow { list.canScrollForward }.collect { canScroll ->
+                if (!canScroll) {
+                    follow = true
+                    unseen = false
+                }
             }
         }
+        // While following, stay at the end of what is laid out: a new entry or a reply that grew. A jump,
+        // not an animation, so that a reply streaming in does not start one animation per change.
+        snapshotFlow { list.layoutInfo.totalItemsCount to list.layoutInfo.visibleItemsInfo.lastOrNull()?.size }
+            .conflate()
+            .collect { (count, _) ->
+                // Not while the list is being laid out: on the next frame.
+                withFrameNanos { }
+                if (follow && count > 0 && list.canScrollForward) list.scrollToItem(count - 1, scrollOffset = Int.MAX_VALUE / 2)
+            }
     }
     // Opening a conversation or sending a message starts at the end.
     val lastSent = items.lastOrNull { it is ChatItem.UserMessage }?.key
     LaunchedEffect(state.sessionId, lastSent) {
         follow = true
         unseen = false
-        toEnd()
+        if (items.isNotEmpty()) list.scrollToItem(items.size - 1, scrollOffset = Int.MAX_VALUE / 2)
     }
     val lastSize = (items.lastOrNull() as? ChatItem.AssistantText)?.text?.length ?: 0
     LaunchedEffect(items.size, lastSize, state.permissions.size) {
-        if (follow) toEnd() else unseen = true
+        if (!follow) unseen = true
     }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).imePadding()) {
         Row(
@@ -214,7 +224,7 @@ private fun ChatContent(
                     onClick = {
                         follow = true
                         unseen = false
-                        scope.launch { toEnd() }
+                        scope.launch { if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1, scrollOffset = Int.MAX_VALUE / 2) }
                     },
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
                 )

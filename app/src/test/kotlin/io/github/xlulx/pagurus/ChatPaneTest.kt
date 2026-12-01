@@ -2,6 +2,7 @@ package io.github.xlulx.pagurus
 
 import android.content.ClipboardManager
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -20,7 +21,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.test.core.app.ApplicationProvider
+import io.github.xlulx.pagurus.agent.AgentEvent
 import io.github.xlulx.pagurus.agent.AgentTask
+import io.github.xlulx.pagurus.agent.Block
 import io.github.xlulx.pagurus.agent.ChatItem
 import io.github.xlulx.pagurus.agent.ChatState
 import io.github.xlulx.pagurus.agent.ConversationStatus
@@ -34,6 +37,7 @@ import io.github.xlulx.pagurus.ui.DateGroup
 import io.github.xlulx.pagurus.ui.conversationGroups
 import io.github.xlulx.pagurus.ui.markdownChat
 import io.github.xlulx.pagurus.ui.permissionPreview
+import io.github.xlulx.pagurus.ui.rememberReplyState
 import io.github.xlulx.pagurus.ui.sampleChat
 import io.github.xlulx.pagurus.ui.sendsOnEnter
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
@@ -287,6 +291,42 @@ class ChatPaneTest {
         compose.onNodeWithContentDescription("Scroll to the end").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("message 29").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Scroll to the end").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a reply that changes keeps its last rendering until the new one is parsed`() {
+        var text by mutableStateOf("Hello")
+        val seen = mutableListOf<String>()
+        compose.setContent {
+            val state = rememberReplyState(text)
+            val current by state.state.collectAsState()
+            seen += current::class.simpleName.orEmpty()
+        }
+        for (more in listOf("Hello **world**", "Hello **world**\n\n```kotlin\nval a = 1", "Hello **world**\n\n```kotlin\nval a = 1\n```")) {
+            text = more
+            compose.waitForIdle()
+        }
+        assertEquals("Success", seen.first())
+        assertTrue(seen.toString(), seen.none { it == "Loading" })
+    }
+
+    @Test
+    fun `a streaming reply is followed while at the end`() {
+        var state by mutableStateOf(ChatState())
+        repeat(20) { state = state.userSent("message $it") }
+        state = state.reduce(AgentEvent.BlockStarted("m", 0, Block.Text(""), null))
+        compose.setContent { PagurusTheme { Surface { ChatPane(state, ChatActions()) } } }
+        for (n in 1..12) {
+            state = state.reduce(AgentEvent.Delta("m", 0, Block.Kind.TEXT, "line $n\n\n", null))
+            compose.waitForIdle()
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        // The last line is inside the list's visible area, i.e. the list kept up with the growing reply.
+        val list = compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("message 19"))).fetchSemanticsNode().boundsInRoot
+        val last = compose.onAllNodesWithText("line 12", substring = true).fetchSemanticsNodes().single().boundsInRoot
+        assertTrue("$last not within $list", last.top >= list.top && last.bottom <= list.bottom)
         compose.onNodeWithContentDescription("Scroll to the end").assertDoesNotExist()
     }
 
