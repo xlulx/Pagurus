@@ -109,6 +109,38 @@ class TranscriptsTest {
     }
 
     @Test
+    fun `a conversation is deleted with the folder beside it`() {
+        val id = install("hello")
+        val other = install("two-turns")
+        File(dir, "$id/subagents").mkdirs()
+        File(dir, "$id/subagents/agent-1.jsonl").writeText("{}")
+        assertTrue(Transcripts.delete(dir, id))
+        assertFalse(File(dir, "$id.jsonl").exists())
+        assertFalse(File(dir, id).exists())
+        assertEquals(listOf(other), Transcripts.list(dir).map { it.id })
+        assertFalse(Transcripts.delete(dir, id))
+        assertFalse(Transcripts.delete(dir, "../$other"))
+        assertTrue(File(dir, "$other.jsonl").exists())
+    }
+
+    @Test
+    fun `a rename is a custom title at the end of the transcript`() {
+        val id = install("hello")
+        File(dir, "$id.jsonl").writeText(File(dir, "$id.jsonl").readText().trimEnd())
+        assertTrue(Transcripts.rename(dir, id, "  Saying\n hello  "))
+        assertEquals("Saying hello", Transcripts.list(dir).single().title)
+        val last = org.json.JSONObject(File(dir, "$id.jsonl").readLines().last())
+        assertEquals("custom-title", last.getString("type"))
+        assertEquals(id, last.getString("sessionId"))
+        // The conversation still reads back as before.
+        assertEquals("hello", (Transcripts.load(dir, id)!!.items.last() as ChatItem.AssistantText).text)
+        assertTrue(Transcripts.rename(dir, id, "Again"))
+        assertEquals("Again", Transcripts.list(dir).single().title)
+        assertFalse(Transcripts.rename(dir, id, "   "))
+        assertFalse(Transcripts.rename(dir, "33333333-3333-3333-3333-333333333333", "x"))
+    }
+
+    @Test
     fun `only session files in the directory can be loaded`() {
         install("hello")
         assertNull(Transcripts.load(dir, "../hello"))

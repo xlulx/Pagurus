@@ -168,4 +168,25 @@ class ConversationsTest {
         assertEquals(ChatOptions(model = "opus", effort = "max"), conversations.currentOptions)
         shell.flags.forEach { it.createNewFile() }
     }
+
+    @Test
+    fun `a conversation is let go before it is deleted, but not while it works`() {
+        val shell = PausingClaude(pausedBeforeResult("hello"), "two-turns" to untilResult())
+        val conversations = Conversations(shell)
+        conversations.send("Reply with exactly the word: hello")
+        await("the turn runs") { conversations.state.sessionId != null }
+        val working = conversations.state.sessionId!!
+        assertTrue(conversations.isWorking(working))
+        assertFalse(conversations.forget(working))
+
+        // On screen and idle: a new chat takes its place.
+        shell.finish(0)
+        await("the turn ends") { !conversations.anyWorking }
+        assertTrue(conversations.forget(working))
+        assertTrue(conversations.state.items.isEmpty())
+        await("its process is closed") { !shell.processes[0].isAlive }
+        assertFalse(conversations.switchTo(working))
+        // One that is not open at all has nothing to let go.
+        assertTrue(conversations.forget("not-open"))
+    }
 }
