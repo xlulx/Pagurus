@@ -132,6 +132,8 @@ fun ChatPane(
                 openId = state.sessionId,
                 onNewChat = { actions.newChat(); scope.launch { drawer.close() } },
                 onOpen = { actions.openConversation(it); scope.launch { drawer.close() } },
+                onRename = actions.renameConversation,
+                onDelete = actions.deleteConversation,
             )
         },
     ) {
