@@ -33,13 +33,17 @@ links them into `libproot.so` and `libproot-loader.so`:
 ## Libraries
 
 Maven dependencies that ship in the app (Android and Kotlin libraries from
-Google and JetBrains are Apache-2.0 and are not listed one by one):
+Google and JetBrains are Apache-2.0 and are not listed one by one; this
+includes JetBrains' `org.jetbrains:markdown` parser, which the Markdown
+renderer uses):
 
 | Library | Used for | License |
 |---|---|---|
 | AndroidX Annotation (`androidx.annotation:annotation`) | Annotations in the Termux terminal libraries | Apache-2.0 |
 | Apache Commons Compress (`org.apache.commons:commons-compress`) | Reading the rootfs tar archive | Apache-2.0 |
 | XZ for Java (`org.tukaani:xz`) | Decompressing the rootfs `.tar.xz` | 0BSD |
+| Multiplatform Markdown Renderer (`com.mikepenz:multiplatform-markdown-renderer-m3`, `-code`) | Showing the agent's replies as Markdown | Apache-2.0 |
+| Highlights (`dev.snipme:highlights`) | Syntax highlighting in code blocks (through the renderer's `-code` module) | Apache-2.0 |
 
 ## Icons
 

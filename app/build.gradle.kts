@@ -105,6 +105,8 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
+    implementation(libs.markdown.renderer.m3)
+    implementation(libs.markdown.renderer.code)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.junit)

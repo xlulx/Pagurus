@@ -1,29 +1,41 @@
 package io.github.xlulx.pagurus
 
+import android.content.ClipboardManager
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.test.core.app.ApplicationProvider
+import io.github.xlulx.pagurus.agent.ChatItem
 import io.github.xlulx.pagurus.agent.ChatState
 import io.github.xlulx.pagurus.agent.ConversationStatus
 import io.github.xlulx.pagurus.agent.SessionSummary
+import io.github.xlulx.pagurus.agent.ToolState
 import io.github.xlulx.pagurus.ui.ChatActions
 import io.github.xlulx.pagurus.ui.ChatPane
 import io.github.xlulx.pagurus.ui.ConversationList
 import io.github.xlulx.pagurus.ui.DateGroup
 import io.github.xlulx.pagurus.ui.conversationGroups
+import io.github.xlulx.pagurus.ui.markdownChat
 import io.github.xlulx.pagurus.ui.permissionPreview
 import io.github.xlulx.pagurus.ui.sampleChat
 import io.github.xlulx.pagurus.ui.sendsOnEnter
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
+import io.github.xlulx.pagurus.ui.turnCopies
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -200,6 +212,59 @@ class ChatPaneTest {
             conversationGroups(items, now, zone).map { (group, list) -> group to list.map { it.id } },
         )
         assertTrue(conversationGroups(emptyList(), now, zone).isEmpty())
+    }
+
+    @Test
+    fun `a reply shows as Markdown, and a finished turn copies all its text`() {
+        show(markdownChat(), ChatActions())
+        compose.onNodeWithText("What I changed").assertIsDisplayed()
+        compose.onNodeWithText("js").assertIsDisplayed()
+        // Copy buttons: the code block's and the turn's.
+        val copies = compose.onAllNodesWithContentDescription("Copy")
+        copies.assertCountEquals(2)
+        copies[1].performClick()
+        val clipboard = ApplicationProvider.getApplicationContext<android.content.Context>().getSystemService(ClipboardManager::class.java)
+        val copied = clipboard.primaryClip!!.getItemAt(0).text.toString()
+        assertTrue(copied.startsWith("Running the tests.\n\nFound it: `sum`"))
+        assertTrue(copied.contains("```js"))
+        compose.onNodeWithContentDescription("Copied").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a turn's text is copied once it ends`() {
+        val a = ChatItem.UserMessage("u1", "one")
+        val b = ChatItem.AssistantText("t1", "m1", "First.", false, null)
+        val c = ChatItem.ToolCall("c1", "x", "Bash", null, ToolState.DONE, parentToolUseId = null)
+        val d = ChatItem.AssistantText("t2", "m2", "Second.", false, null)
+        val e = ChatItem.UserMessage("u2", "two")
+        val f = ChatItem.AssistantText("t3", "m3", "Working on it", true, null)
+        assertEquals(mapOf("t2" to "First.\n\nSecond."), turnCopies(listOf(a, b, c, d, e, f), working = true))
+        assertEquals(mapOf("t2" to "First.\n\nSecond.", "t3" to "Working on it"), turnCopies(listOf(a, b, c, d, e, f), working = false))
+        assertTrue(turnCopies(listOf(a), working = false).isEmpty())
+    }
+
+    @Test
+    fun `an opened tool card copies its output`() {
+        show(sampleChat(), ChatActions())
+        compose.onAllNodesWithText("npm test")[0].performClick()
+        compose.onNodeWithContentDescription("Copy").performClick()
+        val clipboard = ApplicationProvider.getApplicationContext<android.content.Context>().getSystemService(ClipboardManager::class.java)
+        assertTrue(clipboard.primaryClip!!.getItemAt(0).text.toString().contains("Tests: 1 failed, 1 total"))
+    }
+
+    @Test
+    fun `scrolled up, the chat offers to go back to the end`() {
+        var state = ChatState()
+        repeat(30) { state = state.userSent("message $it") }
+        show(state, ChatActions())
+        compose.onNodeWithText("message 29").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Scroll to the end").assertDoesNotExist()
+        compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("message 29"))).performTouchInput { swipeDown(startY = top + 100f, endY = bottom - 100f, durationMillis = 300) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Scroll to the end").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("message 29").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Scroll to the end").assertDoesNotExist()
     }
 
     private fun androidx.compose.ui.test.SemanticsNodeInteractionCollection.assertCountEquals(count: Int) =
