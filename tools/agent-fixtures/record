@@ -22,7 +22,8 @@ import subprocess
 import sys
 import tempfile
 
-TOOLS = {"Task", "AskUserQuestion", "Bash", "Edit", "Glob", "Grep", "NotebookEdit", "Read", "TodoWrite", "WebFetch", "WebSearch", "Write"}
+TOOLS = {"Task", "AskUserQuestion", "Bash", "Edit", "Glob", "Grep", "NotebookEdit", "Read", "TodoWrite", "TaskCreate", "TaskGet",
+         "TaskList", "TaskUpdate", "WebFetch", "WebSearch", "Write"}
 COMMANDS = {"clear", "compact", "context", "model", "init", "review", "security-review"}
 AGENTS = {"general-purpose", "Explore", "Plan"}
 
@@ -73,6 +74,10 @@ SESSIONS = {
                    (user("What number did I ask you to remember? Reply with the digit only."), is_result)], None),
     "interrupt": ([(user("Write a 400 word story about a hermit crab."), first_delta),
                    ({"type": "control_request", "request_id": "pagurus-1", "request": {"subtype": "interrupt"}}, is_result)], None),
+    # The agent's task list: TaskCreate, then TaskUpdate by the ids it returned.
+    "tasks": ([(user("Use the TaskCreate tool to create three tasks with the subjects Read, Fix and Test. "
+                     "Then use TaskUpdate to mark each one in_progress and then completed, one after another. "
+                     "Then reply with: done."), is_result)], "allow"),
     # A message sent while the agent works: Claude Code hands it over at the next tool step.
     "queued": lambda: ([(user(SLEEPS), tool_result), (user(QUEUED), after_replays(1))], "allow"),
     # The same, then an interrupt: Claude Code starts a new turn with the queued message ("Send now").
@@ -90,7 +95,9 @@ def record(name, model, out_dir):
     command = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                "--include-partial-messages", "--permission-mode", "manual", "--permission-prompt-tool", "stdio",
                "--replay-user-messages", "--model", model]
-    process = subprocess.Popen(command, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    # As the app runs it: the task list tools (TaskCreate, TaskUpdate, ...) are off in -p mode without this.
+    env = dict(os.environ, CLAUDE_CODE_ENABLE_TODO_TOOLS="1")
+    process = subprocess.Popen(command, cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, bufsize=1)
     sent, got = [], []
 

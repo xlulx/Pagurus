@@ -195,14 +195,8 @@ private fun ChatContent(
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (items.isEmpty()) {
-                Text(
-                    stringResource(R.string.chat_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.align(Alignment.Center).widthIn(max = 420.dp).padding(24.dp),
-                )
-            }
-            LazyColumn(
+                EmptyChat(options.permissionMode, onSuggestion = actions.editDraft)
+            } else LazyColumn(
                 state = list,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -236,6 +230,7 @@ private fun ChatContent(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
+        if (state.tasks.isNotEmpty()) TaskStrip(state.tasks)
         if (atLimit) {
             Text(
                 pluralStringResource(R.plurals.chat_at_limit, Conversations.MAX_WORKING, Conversations.MAX_WORKING),

@@ -60,6 +60,11 @@ sealed interface ChatItem {
 
 enum class ToolState { RUNNING, DONE, FAILED, DENIED }
 
+enum class TaskStatus { PENDING, IN_PROGRESS, COMPLETED }
+
+/** A task of the agent's task list; [activeForm] is what it shows while in progress, e.g. "Running tests". */
+data class AgentTask(val id: String, val subject: String, val activeForm: String?, val status: TaskStatus)
+
 /**
  * A chat with Claude Code, built from [AgentEvent]s by [reduce] and from
  * what the user does. Immutable; every change returns a new state.
@@ -77,6 +82,8 @@ data class ChatState(
     val effort: String? = null,
     /** How full the context window was after the last turn. */
     val context: ContextUsage? = null,
+    /** The agent's task list, from its task tools; see [TASK_TOOLS]. */
+    val tasks: List<AgentTask> = emptyList(),
     /** Set when the usage limit was hit, until the next turn starts. */
     val rateLimited: AgentEvent.RateLimit? = null,
     /** False once Claude Code has exited. */
@@ -85,14 +92,26 @@ data class ChatState(
 ) {
     /**
      * What the main list shows: everything not done by a subagent, without
-     * finished thinking blocks that have no text (some models hide it).
+     * finished thinking blocks that have no text (some models hide it), and
+     * without the task tools' calls, which show as the task list instead.
      */
     val topLevel: List<ChatItem>
-        get() = items.filter { it.parentToolUseId == null && !(it is ChatItem.Thinking && !it.streaming && it.text.isBlank()) }
+        get() = items.filter {
+            it.parentToolUseId == null &&
+                !(it is ChatItem.Thinking && !it.streaming && it.text.isBlank()) &&
+                !(it is ChatItem.ToolCall && it.name in TASK_TOOLS)
+        }
 
-    /** The user sent [text]; while the agent works, Claude Code queues it. */
+    /**
+     * The user sent [text]; while the agent works, Claude Code queues it. A
+     * task list whose tasks are all done goes away.
+     */
     fun userSent(text: String): ChatState =
-        add(ChatItem.UserMessage(key(), text, sentWhileWorking = working, delivered = false)).copy(working = true, rateLimited = null)
+        add(ChatItem.UserMessage(key(), text, sentWhileWorking = working, delivered = false)).copy(
+            working = true,
+            rateLimited = null,
+            tasks = if (tasks.isNotEmpty() && tasks.all { it.status == TaskStatus.COMPLETED }) emptyList() else tasks,
+        )
 
     /** Messages waiting in Claude Code's queue, oldest first. */
     val queued: List<ChatItem.UserMessage> get() = items.filterIsInstance<ChatItem.UserMessage>().filter { it.queued }
@@ -140,7 +159,7 @@ data class ChatState(
         }
         is AgentEvent.Delta -> appendDelta(event)
         is AgentEvent.AssistantMessage -> event.blocks.fold(this) { state, block -> state.finish(event, block) }
-        is AgentEvent.ToolResult -> updateTool(event.toolUseId) { tool ->
+        is AgentEvent.ToolResult -> copy(tasks = tasksAfter(event)).updateTool(event.toolUseId) { tool ->
             tool.copy(
                 state = when {
                     tool.state == ToolState.DENIED -> ToolState.DENIED
@@ -187,6 +206,58 @@ data class ChatState(
         is AgentEvent.Output,
         is AgentEvent.Ignored,
         -> this
+    }
+
+    /** The task list after a task tool's [result]: TaskCreate, TaskUpdate, or the older TodoWrite. */
+    private fun tasksAfter(result: AgentEvent.ToolResult): List<AgentTask> {
+        if (result.isError) return tasks
+        val tool = items.firstOrNull { it is ChatItem.ToolCall && it.toolUseId == result.toolUseId } as? ChatItem.ToolCall ?: return tasks
+        val input = tool.input ?: return tasks
+        return when (tool.name) {
+            "TaskCreate" -> {
+                val id = result.data?.optJSONObject("task")?.optStringOrNull("id")
+                    ?: CREATED_TASK.find(result.output)?.groupValues?.get(1)
+                    ?: return tasks
+                tasks.filterNot { it.id == id } +
+                    AgentTask(id, input.optString("subject"), input.optStringOrNull("activeForm"), TaskStatus.PENDING)
+            }
+            "TaskUpdate" -> {
+                val id = input.optStringOrNull("taskId") ?: return tasks
+                val status = input.optStringOrNull("status")
+                if (status == "deleted") return tasks.filterNot { it.id == id }
+                tasks.map { task ->
+                    if (task.id != id) {
+                        task
+                    } else {
+                        task.copy(
+                            subject = input.optStringOrNull("subject") ?: task.subject,
+                            activeForm = input.optStringOrNull("activeForm") ?: task.activeForm,
+                            status = status?.let(::taskStatus) ?: task.status,
+                        )
+                    }
+                }
+            }
+            "TodoWrite" -> {
+                val todos = input.optJSONArray("todos") ?: return tasks
+                (0 until todos.length()).mapNotNull { i ->
+                    val todo = todos.optJSONObject(i) ?: return@mapNotNull null
+                    AgentTask(
+                        id = (i + 1).toString(),
+                        subject = todo.optString("content"),
+                        activeForm = todo.optStringOrNull("activeForm"),
+                        status = taskStatus(todo.optString("status")) ?: TaskStatus.PENDING,
+                    )
+                }
+            }
+            else -> tasks
+        }
+    }
+
+    private fun taskStatus(name: String): TaskStatus? = when (name) {
+        "pending" -> TaskStatus.PENDING
+        "in_progress" -> TaskStatus.IN_PROGRESS
+        "completed" -> TaskStatus.COMPLETED
+        else -> null
     }
 
     /** The context after [turn], against the window of this conversation's model (or the largest one reported). */
@@ -295,7 +366,11 @@ data class ChatState(
         return if (output.isEmpty()) "Claude Code stopped (exit ${event.code})." else "Claude Code stopped (exit ${event.code}): $output"
     }
 
-    private companion object {
-        val LOCAL_COMMAND_TAG = Regex("</?local-command-(?:stdout|stderr)>")
+    companion object {
+        /** Tools that keep the agent's task list; their calls show as [tasks], not as cards. */
+        val TASK_TOOLS = setOf("TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TodoWrite")
+
+        private val CREATED_TASK = Regex("""Task #(\w+) created""")
+        private val LOCAL_COMMAND_TAG = Regex("</?local-command-(?:stdout|stderr)>")
     }
 }

@@ -20,10 +20,12 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.test.core.app.ApplicationProvider
+import io.github.xlulx.pagurus.agent.AgentTask
 import io.github.xlulx.pagurus.agent.ChatItem
 import io.github.xlulx.pagurus.agent.ChatState
 import io.github.xlulx.pagurus.agent.ConversationStatus
 import io.github.xlulx.pagurus.agent.SessionSummary
+import io.github.xlulx.pagurus.agent.TaskStatus
 import io.github.xlulx.pagurus.agent.ToolState
 import io.github.xlulx.pagurus.ui.ChatActions
 import io.github.xlulx.pagurus.ui.ChatPane
@@ -145,10 +147,31 @@ class ChatPaneTest {
     }
 
     @Test
-    fun `an empty chat explains itself`() {
-        show(ChatState(), ChatActions())
-        compose.onNodeWithText("Ask the agent", substring = true).assertIsDisplayed()
+    fun `an empty chat greets, says what the mode allows, and offers suggestions`() {
+        var draft = ""
+        show(ChatState(), ChatActions(editDraft = { draft = it }))
+        compose.onNodeWithText("What should we work on?").assertIsDisplayed()
+        compose.onNodeWithText("Asks before it changes files or runs commands.").assertIsDisplayed()
+        compose.onNodeWithText("What's installed here?").assertIsDisplayed()
+        compose.onNodeWithText("Set up a Python project").performClick()
+        assertEquals("Set up a Python project", draft)
         compose.onNodeWithContentDescription("Send").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the task strip shows progress and opens to the list`() {
+        val tasks = listOf(
+            AgentTask("1", "Read the project", null, TaskStatus.COMPLETED),
+            AgentTask("2", "Run tests", "Running tests", TaskStatus.IN_PROGRESS),
+            AgentTask("3", "Commit", null, TaskStatus.PENDING),
+        )
+        show(ChatState(tasks = tasks).userSent("go"), ChatActions())
+        compose.onNodeWithText("1/3 · Running tests").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Show tasks").performClick()
+        compose.onNodeWithText("Tasks  1/3").assertIsDisplayed()
+        compose.onNodeWithText("Read the project").assertIsDisplayed()
+        compose.onNodeWithText("Commit").assertIsDisplayed()
+        compose.onNodeWithContentDescription("In progress").assertIsDisplayed()
     }
 
     @Test
