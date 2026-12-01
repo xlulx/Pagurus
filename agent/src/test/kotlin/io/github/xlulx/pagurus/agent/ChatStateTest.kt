@@ -173,4 +173,53 @@ class ChatStateTest {
         state = state.reduce(AgentEvent.UserText("<local-command-stdout></local-command-stdout>", null))
         assertEquals(listOf("Set model to `sonnet (claude-sonnet-5-5)`"), state.items.map { (it as ChatItem.Notice).text })
     }
+
+    /** Replays [name] where the second message was sent after the first tool result, as the recorder did. */
+    private fun replayQueued(name: String, check: (ChatState) -> Unit = {}): ChatState {
+        val texts = Fixtures.input(name).map { org.json.JSONObject(it) }.filter { it.getString("type") == "user" }
+            .map { it.getJSONObject("message").getJSONArray("content").getJSONObject(0).getString("text") }
+        var state = ChatState().userSent(texts[0])
+        var sent = false
+        for (event in Fixtures.events(name)) {
+            state = state.reduce(event)
+            if (event is AgentEvent.ToolResult && !sent) {
+                sent = true
+                state = state.userSent(texts[1])
+                check(state)
+            }
+        }
+        return state
+    }
+
+    @Test
+    fun `a message sent while the agent works is queued until Claude Code hands it over`() {
+        val state = replayQueued("queued") {
+            val queued = it.queued.single()
+            assertEquals("Also: end your final reply with the word BANANA.", queued.text)
+            assertTrue(queued.queued)
+        }
+        assertTrue(state.queued.isEmpty())
+        assertFalse(state.working)
+        val messages = state.items.filterIsInstance<ChatItem.UserMessage>()
+        assertEquals(listOf(false, true), messages.map { it.sentWhileWorking })
+        assertTrue(messages.all { it.delivered })
+        // Handed over at the next tool step of the same turn: tool calls come after it.
+        val delivered = state.items.indexOf(messages[1])
+        assertTrue(state.items.drop(delivered + 1).any { it is ChatItem.ToolCall })
+    }
+
+    @Test
+    fun `send now interrupts the turn and the queued message starts the next`() {
+        val state = replayQueued("send-now")
+        assertTrue(state.queued.isEmpty())
+        assertFalse(state.working)
+        assertTrue(state.items.any { it is ChatItem.Notice && it.text == "[Request interrupted by user]" })
+        assertTrue((state.items.last() as ChatItem.AssistantText).text.contains("BANANA"))
+    }
+
+    @Test
+    fun `a message is not left queued once Claude Code has exited`() {
+        val state = ChatState().userSent("one").userSent("two").reduce(AgentEvent.Exited(1, emptyList()))
+        assertTrue(state.queued.isEmpty())
+    }
 }

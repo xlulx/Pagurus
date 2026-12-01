@@ -124,6 +124,13 @@ class AgentEventTest {
     }
 
     @Test
+    fun `a replayed message is not a notice`() {
+        val replays = Fixtures.events("hello").filterIsInstance<AgentEvent.UserReplayed>()
+        assertEquals(listOf(AgentEvent.UserReplayed("Reply with exactly the word: hello")), replays)
+        assertTrue(Fixtures.events("hello").none { it is AgentEvent.UserText })
+    }
+
+    @Test
     fun `permission modes by either name`() {
         assertEquals(PermissionMode.MANUAL, PermissionMode.fromName("default"))
         assertEquals(PermissionMode.MANUAL, PermissionMode.fromName("manual"))
@@ -136,7 +143,7 @@ class AgentEventTest {
         val command = ClaudeCode.chatCommand(ChatOptions(model = "sonnet", permissionMode = PermissionMode.PLAN, resume = "abc"))
         assertEquals(ClaudeCode.BINARY, command.first())
         val args = command.joinToString(" ")
-        assertTrue(args.contains("--input-format stream-json --output-format stream-json --verbose --include-partial-messages"))
+        assertTrue(args.contains("--input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages"))
         assertTrue(args.contains("--permission-mode plan --permission-prompt-tool stdio --model sonnet --resume abc"))
         assertFalse(ClaudeCode.chatCommand(ChatOptions()).contains("--model"))
         assertFalse(ClaudeCode.chatCommand(ChatOptions()).contains("--append-system-prompt"))

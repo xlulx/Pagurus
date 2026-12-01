@@ -1,2 +1,2 @@
 {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "Use the Bash tool to run exactly this command: touch made-by-agent.txt. If you cannot, reply with: denied."}]}}
-{"type": "control_response", "response": {"subtype": "success", "request_id": "5fdae3bf-7b3e-41c0-a99b-69fdd704edf2", "response": {"behavior": "deny", "message": "The user denied this tool call."}}}
+{"type": "control_response", "response": {"subtype": "success", "request_id": "7af0cf66-ca64-4159-bdbb-ca006039866c", "response": {"behavior": "deny", "message": "The user denied this tool call."}}}

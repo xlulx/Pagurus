@@ -5,8 +5,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -15,9 +17,12 @@ import io.github.xlulx.pagurus.ui.ChatActions
 import io.github.xlulx.pagurus.ui.ChatPane
 import io.github.xlulx.pagurus.ui.permissionPreview
 import io.github.xlulx.pagurus.ui.sampleChat
+import io.github.xlulx.pagurus.ui.sendsOnEnter
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,17 +60,50 @@ class ChatPaneTest {
     }
 
     @Test
-    fun `the message box sends, and stops a running turn`() {
+    fun `the message box sends, stops a running turn, and queues while the agent works`() {
         val sent = mutableListOf<String>()
         var state by mutableStateOf(ChatState())
+        var draft by mutableStateOf("")
         compose.setContent {
-            PagurusTheme { Surface { ChatPane(state, ChatActions(send = { sent += it; state = state.userSent(it) }, stop = { sent += "stop" })) } }
+            PagurusTheme {
+                Surface {
+                    ChatPane(
+                        state,
+                        ChatActions(send = { sent += it; state = state.userSent(it) }, stop = { sent += "stop" }, editDraft = { draft = it }),
+                        draft = draft,
+                    )
+                }
+            }
         }
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
         compose.onNodeWithText("Message the agent").performTextInput("list the files")
-        compose.onNodeWithText("Send").performClick()
+        compose.onNodeWithContentDescription("Send").performClick()
         compose.onNodeWithText("list the files").assertIsDisplayed()
-        compose.onNodeWithText("Stop").performClick()
-        assertEquals(listOf("list the files", "stop"), sent)
+        assertEquals("", draft)
+        // Working with an empty box: the button stops the turn.
+        compose.onNodeWithContentDescription("Stop").performClick()
+        // Typing while it works brings back Send; the message is queued.
+        compose.onNodeWithText("Message the agent").performTextInput("and count them")
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.onNodeWithText("Queued").assertIsDisplayed()
+        assertEquals(listOf("list the files", "stop", "and count them"), sent)
+    }
+
+    @Test
+    fun `only the last queued message offers send now`() {
+        var sendNow = 0
+        show(ChatState().userSent("one").userSent("two").userSent("three"), ChatActions(sendNow = { sendNow++ }))
+        compose.onAllNodesWithText("Queued").assertCountEquals(2)
+        compose.onAllNodesWithText("Send now").assertCountEquals(1)
+        compose.onNodeWithText("Send now").performClick()
+        assertEquals(1, sendNow)
+    }
+
+    @Test
+    fun `enter sends only from a physical keyboard without shift`() {
+        assertTrue(sendsOnEnter(shift = false, physicalKeyboard = true))
+        assertFalse(sendsOnEnter(shift = true, physicalKeyboard = true))
+        assertFalse(sendsOnEnter(shift = false, physicalKeyboard = false))
     }
 
     @Test
@@ -91,7 +129,7 @@ class ChatPaneTest {
     fun `an empty chat explains itself`() {
         show(ChatState(), ChatActions())
         compose.onNodeWithText("Ask the agent", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Send").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Send").assertIsDisplayed()
     }
 
     private fun androidx.compose.ui.test.SemanticsNodeInteractionCollection.assertCountEquals(count: Int) =

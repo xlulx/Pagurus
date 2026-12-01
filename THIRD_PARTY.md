@@ -41,6 +41,12 @@ Google and JetBrains are Apache-2.0 and are not listed one by one):
 | Apache Commons Compress (`org.apache.commons:commons-compress`) | Reading the rootfs tar archive | Apache-2.0 |
 | XZ for Java (`org.tukaani:xz`) | Decompressing the rootfs `.tar.xz` | 0BSD |
 
+## Icons
+
+| Project | Taken | Commit | License |
+|---|---|---|---|
+| Material Symbols (Rounded) | Only the icons the app uses, as vector drawables in `app/src/main/res/drawable/ic_*.xml`; each names its source in a comment. Added with `tools/icons/material-symbols`, which removes the theme tint and changes nothing else | `10ecc1479061` of https://github.com/google/material-design-icons | Apache-2.0 |
+
 ## Planned
 
 | Project | Source | License | What |

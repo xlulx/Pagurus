@@ -76,6 +76,8 @@
     <string name="chat_hint">Message the agent</string>
     <string name="chat_send">Send</string>
     <string name="chat_stop">Stop</string>
+    <string name="chat_queued">Queued</string>
+    <string name="chat_send_now">Send now</string>
     <string name="chat_thinking">Thinking</string>
     <string name="chat_rate_limited">Your Claude usage limit is reached. It resets at %1$s.</string>
     <string name="chat_rate_limited_no_time">Your Claude usage limit is reached.</string>

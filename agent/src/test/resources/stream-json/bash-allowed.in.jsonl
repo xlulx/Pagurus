@@ -1,2 +1,2 @@
 {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "Use the Bash tool to run exactly this command: touch made-by-agent.txt. Then reply with: done."}]}}
-{"type": "control_response", "response": {"subtype": "success", "request_id": "15aa3178-be77-41fe-8377-ce300589e50b", "response": {"behavior": "allow", "updatedInput": {"command": "touch made-by-agent.txt", "description": "Create empty file made-by-agent.txt"}}}}
+{"type": "control_response", "response": {"subtype": "success", "request_id": "2d725359-9d27-4596-a2d3-937fc01c9f60", "response": {"behavior": "allow", "updatedInput": {"command": "touch made-by-agent.txt", "description": "Create empty file made-by-agent.txt in working directory"}}}}
