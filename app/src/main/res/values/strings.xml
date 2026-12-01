@@ -19,6 +19,7 @@
     <string name="sessions_channel">Running sessions</string>
     <string name="sessions_exit">Exit</string>
     <string name="sessions_agent_working">The agent is working</string>
+    <string name="sessions_agent_waiting">The agent is waiting for your permission</string>
     <plurals name="sessions_running">
         <item quantity="one">%1$d terminal session running</item>
         <item quantity="other">%1$d terminal sessions running</item>
@@ -72,6 +73,19 @@
     <string name="agent_code_submit">Send</string>
     <string name="chat_title">Agent</string>
     <string name="chat_new">New chat</string>
+    <string name="chat_conversations">Conversations</string>
+    <string name="chat_no_conversations">No conversations yet</string>
+    <string name="chat_today">Today</string>
+    <string name="chat_yesterday">Yesterday</string>
+    <string name="chat_previous_7_days">Previous 7 days</string>
+    <string name="chat_older">Older</string>
+    <string name="chat_status_working">Working</string>
+    <string name="chat_status_waiting">Waiting for permission</string>
+    <string name="chat_status_unseen">Finished</string>
+    <plurals name="chat_at_limit">
+        <item quantity="one">%1$d conversation is working. Wait for it to finish.</item>
+        <item quantity="other">%1$d conversations are working. Wait for one to finish.</item>
+    </plurals>
     <string name="chat_empty">Ask the agent to do something in the Linux environment: write code, run commands, set up tools. It asks before it changes files or runs commands.</string>
     <string name="chat_hint">Message the agent</string>
     <string name="chat_send">Send</string>

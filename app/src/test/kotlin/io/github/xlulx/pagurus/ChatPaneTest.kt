@@ -13,8 +13,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import io.github.xlulx.pagurus.agent.ChatState
+import io.github.xlulx.pagurus.agent.ConversationStatus
+import io.github.xlulx.pagurus.agent.SessionSummary
 import io.github.xlulx.pagurus.ui.ChatActions
 import io.github.xlulx.pagurus.ui.ChatPane
+import io.github.xlulx.pagurus.ui.ConversationList
+import io.github.xlulx.pagurus.ui.DateGroup
+import io.github.xlulx.pagurus.ui.conversationGroups
 import io.github.xlulx.pagurus.ui.permissionPreview
 import io.github.xlulx.pagurus.ui.sampleChat
 import io.github.xlulx.pagurus.ui.sendsOnEnter
@@ -28,14 +33,16 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.LocalDateTime
+import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class ChatPaneTest {
     @get:Rule val compose = createComposeRule()
 
-    private fun show(state: ChatState, actions: ChatActions) {
-        compose.setContent { PagurusTheme { Surface { ChatPane(state, actions) } } }
+    private fun show(state: ChatState, actions: ChatActions, conversations: ConversationList = ConversationList()) {
+        compose.setContent { PagurusTheme { Surface { ChatPane(state, actions, conversations = conversations) } } }
     }
 
     @Test
@@ -130,6 +137,69 @@ class ChatPaneTest {
         show(ChatState(), ChatActions())
         compose.onNodeWithText("Ask the agent", substring = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("Send").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the side menu lists conversations by date and opens one`() {
+        val now = System.currentTimeMillis()
+        val day = 24 * 60 * 60 * 1000L
+        val list = ConversationList(
+            listOf(
+                SessionSummary("a", "Fix the build", now),
+                SessionSummary("b", "Set up Python", now - 40 * day),
+            ),
+            mapOf("a" to ConversationStatus.WORKING),
+        )
+        val opened = mutableListOf<String>()
+        var refreshed = 0
+        var newChats = 0
+        show(
+            ChatState(),
+            ChatActions(openConversation = { opened += it }, refreshConversations = { refreshed++ }, newChat = { newChats++ }),
+            list,
+        )
+        compose.onNodeWithContentDescription("Conversations").performClick()
+        compose.waitForIdle()
+        assertEquals(1, refreshed)
+        compose.onNodeWithText("Today").assertIsDisplayed()
+        compose.onNodeWithText("Older").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Working").assertIsDisplayed()
+        compose.onNodeWithText("Set up Python").performClick()
+        assertEquals(listOf("b"), opened)
+
+        compose.onNodeWithContentDescription("Conversations").performClick()
+        compose.onAllNodesWithText("New chat")[0].performClick()
+        assertEquals(1, newChats)
+    }
+
+    @Test
+    fun `at the limit no new turn starts`() {
+        compose.setContent { PagurusTheme { Surface { ChatPane(ChatState(), ChatActions(), draft = "hello", atLimit = true) } } }
+        compose.onNodeWithText("3 conversations are working. Wait for one to finish.").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `conversations are grouped by the day of their last activity`() {
+        val zone = ZoneId.of("UTC")
+        val now = LocalDateTime.of(2026, 12, 10, 9, 0).atZone(zone).toInstant().toEpochMilli()
+        fun at(day: Int, hour: Int = 12) = LocalDateTime.of(2026, 12, day, hour, 0).atZone(zone).toInstant().toEpochMilli()
+        val items = listOf(
+            SessionSummary("today", "t", at(10, 1)),
+            SessionSummary("yesterday", "y", at(9, 23)),
+            SessionSummary("week", "w", at(3)),
+            SessionSummary("older", "o", at(2)),
+        )
+        assertEquals(
+            listOf(
+                DateGroup.TODAY to listOf("today"),
+                DateGroup.YESTERDAY to listOf("yesterday"),
+                DateGroup.PREVIOUS_7_DAYS to listOf("week"),
+                DateGroup.OLDER to listOf("older"),
+            ),
+            conversationGroups(items, now, zone).map { (group, list) -> group to list.map { it.id } },
+        )
+        assertTrue(conversationGroups(emptyList(), now, zone).isEmpty())
     }
 
     private fun androidx.compose.ui.test.SemanticsNodeInteractionCollection.assertCountEquals(count: Int) =

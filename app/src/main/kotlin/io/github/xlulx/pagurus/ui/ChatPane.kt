@@ -2,6 +2,7 @@ package io.github.xlulx.pagurus.ui
 
 import android.view.InputDevice
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -30,21 +31,26 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,10 +81,12 @@ import io.github.xlulx.pagurus.agent.AgentEvent
 import io.github.xlulx.pagurus.agent.Block
 import io.github.xlulx.pagurus.agent.ChatItem
 import io.github.xlulx.pagurus.agent.ChatState
+import io.github.xlulx.pagurus.agent.Conversations
 import io.github.xlulx.pagurus.agent.DetailLine
 import io.github.xlulx.pagurus.agent.ToolState
 import io.github.xlulx.pagurus.agent.ToolSummary
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
@@ -86,10 +94,41 @@ import java.util.Date
 /**
  * The chat with the agent: messages, tool calls as collapsed cards, and at
  * the bottom the message box with [draft], or the oldest permission request
- * in its place.
+ * in its place. ≡ opens the side menu with the [conversations]; it covers
+ * this pane only. With [atLimit], no new turn can start.
  */
 @Composable
-fun ChatPane(state: ChatState, actions: ChatActions, modifier: Modifier = Modifier, draft: String = "") {
+fun ChatPane(
+    state: ChatState,
+    actions: ChatActions,
+    modifier: Modifier = Modifier,
+    draft: String = "",
+    conversations: ConversationList = ConversationList(),
+    atLimit: Boolean = false,
+) {
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(drawer.targetValue) {
+        if (drawer.targetValue == DrawerValue.Open) actions.refreshConversations()
+    }
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        modifier = modifier,
+        drawerContent = {
+            ConversationDrawer(
+                conversations,
+                openId = state.sessionId,
+                onNewChat = { actions.newChat(); scope.launch { drawer.close() } },
+                onOpen = { actions.openConversation(it); scope.launch { drawer.close() } },
+            )
+        },
+    ) {
+        ChatContent(state, actions, draft, atLimit, openMenu = { scope.launch { drawer.open() } })
+    }
+}
+
+@Composable
+private fun ChatContent(state: ChatState, actions: ChatActions, draft: String, atLimit: Boolean, openMenu: () -> Unit) {
     val items = state.topLevel
     val list = rememberLazyListState()
     // Follow the conversation as it grows, including streamed text.
@@ -97,19 +136,24 @@ fun ChatPane(state: ChatState, actions: ChatActions, modifier: Modifier = Modifi
     LaunchedEffect(items.size, lastSize, state.permissions.size) {
         if (items.isNotEmpty()) list.animateScrollToItem(items.size - 1, scrollOffset = Int.MAX_VALUE / 2)
     }
-    Column(modifier.fillMaxSize().imePadding()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).imePadding()) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp),
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
+            IconButton(onClick = openMenu) {
+                Icon(painterResource(R.drawable.ic_menu), contentDescription = stringResource(R.string.chat_conversations))
+            }
+            Column(Modifier.weight(1f).padding(start = 4.dp)) {
                 Text(stringResource(R.string.chat_title), style = MaterialTheme.typography.titleMedium)
                 val details = listOfNotNull(state.model, state.permissionMode?.let { modeName(it) })
                 if (details.isNotEmpty()) {
                     Text(details.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            TextButton(onClick = actions.newChat, enabled = items.isNotEmpty()) { Text(stringResource(R.string.chat_new)) }
+            IconButton(onClick = actions.newChat, enabled = items.isNotEmpty()) {
+                Icon(painterResource(R.drawable.ic_edit_square), contentDescription = stringResource(R.string.chat_new))
+            }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (items.isEmpty()) {
@@ -140,11 +184,19 @@ fun ChatPane(state: ChatState, actions: ChatActions, modifier: Modifier = Modifi
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
+        if (atLimit) {
+            Text(
+                pluralStringResource(R.plurals.chat_at_limit, Conversations.MAX_WORKING, Conversations.MAX_WORKING),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
         val request = state.permissions.firstOrNull()
         if (request != null) {
             PermissionCard(request, waiting = state.permissions.size - 1, actions = actions)
         } else {
-            MessageBox(draft, working = state.working, actions = actions)
+            MessageBox(draft, working = state.working, canStart = !atLimit, actions = actions)
         }
     }
 }
@@ -355,10 +407,12 @@ private fun QueuedLine(sendNow: (() -> Unit)?) {
  * empty. A message sent while the agent works is queued by Claude Code.
  */
 @Composable
-private fun MessageBox(text: String, working: Boolean, actions: ChatActions) {
+private fun MessageBox(text: String, working: Boolean, canStart: Boolean, actions: ChatActions) {
     val stop = working && text.isBlank()
+    // A working conversation takes queued messages even at the limit.
+    val canSend = text.isNotBlank() && (working || canStart)
     val send = {
-        if (text.isNotBlank()) {
+        if (canSend) {
             actions.send(text)
             actions.editDraft("")
         }
@@ -399,7 +453,7 @@ private fun MessageBox(text: String, working: Boolean, actions: ChatActions) {
             Spacer(Modifier.width(8.dp))
             FilledIconButton(
                 onClick = if (stop) actions.stop else send,
-                enabled = stop || text.isNotBlank(),
+                enabled = stop || canSend,
                 modifier = Modifier.size(40.dp),
             ) {
                 Icon(

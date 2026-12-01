@@ -26,7 +26,8 @@ import kotlinx.coroutines.launch
 /**
  * Keeps the app process, and so every Linux session in it, alive while the
  * app is in the background. Runs while a terminal tab is open or the agent is
- * working, and stops itself when neither is.
+ * working in any conversation, and stops itself when neither is. The
+ * notification says when the agent waits for a permission answer.
  *
  * No wake lock: with the screen off the CPU may sleep and pause work. Holding
  * one is a battery decision, to come as a setting.
@@ -43,7 +44,7 @@ class SessionService : Service() {
         super.onCreate()
         createChannel()
         ServiceCompat.startForeground(
-            this, NOTIFICATION_ID, notification(TerminalTabs.tabs.value.size, agentWorking()),
+            this, NOTIFICATION_ID, notification(TerminalTabs.tabs.value.size, agentWorking(), agentWaiting()),
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             } else {
@@ -51,20 +52,23 @@ class SessionService : Service() {
             },
         )
         scope.launch {
-            val agent = ChatController.existing()?.working ?: MutableStateFlow(false)
-            combine(TerminalTabs.tabs, agent) { tabs, working -> tabs.size to working }.collect { (tabs, working) ->
-                if (tabs == 0 && !working) {
-                    stopSelf()
-                } else {
-                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(tabs, working))
+            val chat = ChatController.existing()
+            val working = chat?.working ?: MutableStateFlow(false)
+            val waiting = chat?.waiting ?: MutableStateFlow(false)
+            combine(TerminalTabs.tabs, working, waiting) { tabs, isWorking, isWaiting -> Triple(tabs.size, isWorking, isWaiting) }
+                .collect { (tabs, isWorking, isWaiting) ->
+                    if (tabs == 0 && !isWorking) {
+                        stopSelf()
+                    } else {
+                        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(tabs, isWorking, isWaiting))
+                    }
                 }
-            }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_EXIT) {
-            ChatController.existing()?.let { it.actions.stop(); it.close() }
+            ChatController.existing()?.close()
             TerminalTabs.closeAll()
         }
         return START_NOT_STICKY
@@ -82,7 +86,9 @@ class SessionService : Service() {
 
     private fun agentWorking() = ChatController.existing()?.working?.value == true
 
-    private fun notification(tabs: Int, agentWorking: Boolean): Notification {
+    private fun agentWaiting() = ChatController.existing()?.waiting?.value == true
+
+    private fun notification(tabs: Int, agentWorking: Boolean, agentWaiting: Boolean): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE,
@@ -96,7 +102,11 @@ class SessionService : Service() {
             .setContentTitle(getString(R.string.app_name))
             .setContentText(
                 listOfNotNull(
-                    getString(R.string.sessions_agent_working).takeIf { agentWorking },
+                    when {
+                        agentWaiting -> getString(R.string.sessions_agent_waiting)
+                        agentWorking -> getString(R.string.sessions_agent_working)
+                        else -> null
+                    },
                     resources.getQuantityString(R.plurals.sessions_running, tabs, tabs).takeIf { tabs > 0 },
                 ).joinToString(" · "),
             )
