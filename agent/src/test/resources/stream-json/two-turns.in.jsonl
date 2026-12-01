@@ -1,2 +1,2 @@
-{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Remember the number 7. Reply with: ok"}]}}
-{"type":"user","message":{"role":"user","content":[{"type":"text","text":"What number did I ask you to remember? Reply with the digit only."}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "Remember the number 7. Reply with: ok"}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "What number did I ask you to remember? Reply with the digit only."}]}}

@@ -93,6 +93,13 @@ data class ChatState(
         return next.updateTool(request.toolUseId) { it.copy(state = ToolState.DENIED) }
     }
 
+    /** Marks a tool call as denied, e.g. when reading it back from a transcript. */
+    internal fun toolDenied(toolUseId: String): ChatState = updateTool(toolUseId) { it.copy(state = ToolState.DENIED) }
+
+    /** A chat read back from session [id]'s transcript: nothing runs until the next message resumes it. */
+    internal fun closed(id: String, model: String?): ChatState =
+        finishStreaming().copy(working = false, permissions = emptyList(), running = false, sessionId = id, model = model ?: this.model)
+
     fun reduce(event: AgentEvent): ChatState = when (event) {
         is AgentEvent.SessionStarted -> copy(
             sessionId = event.sessionId,

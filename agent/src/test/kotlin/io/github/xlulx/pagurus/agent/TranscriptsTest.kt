@@ -1,0 +1,116 @@
+package io.github.xlulx.pagurus.agent
+
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+class TranscriptsTest {
+    private val dir: File = Files.createTempDirectory("transcripts").toFile()
+
+    @After
+    fun cleanUp() {
+        dir.deleteRecursively()
+    }
+
+    /** Copies fixture [name]'s transcript into [dir] under its session id, as Claude Code names it. */
+    private fun install(name: String, extraLines: List<String> = emptyList()): String {
+        val lines = Fixtures.file("$name.transcript.jsonl").readLines().filter { it.isNotBlank() }
+        val id = JSONObject(lines.first()).getString("sessionId")
+        File(dir, "$id.jsonl").writeText((lines + extraLines).joinToString("\n", postfix = "\n"))
+        return id
+    }
+
+    /** What the chat shows, without the keys that differ between two ways of building it. */
+    private fun shown(state: ChatState): List<String> = state.topLevel.map {
+        when (it) {
+            is ChatItem.UserMessage -> "user: ${it.text}"
+            is ChatItem.AssistantText -> "assistant: ${it.text}"
+            is ChatItem.Thinking -> "thinking: ${it.text}"
+            is ChatItem.ToolCall -> "tool: ${it.name} ${it.input} ${it.state} ${it.output}"
+            is ChatItem.Notice -> "notice: ${it.text} ${it.isError}"
+        }
+    }
+
+    @Test
+    fun `a transcript reads back as the chat that was shown live`() {
+        for (name in listOf("hello", "read-file", "bash-allowed", "bash-denied", "two-turns", "interrupt")) {
+            val id = install(name)
+            val live = Fixtures.replay(name, allow = name != "bash-denied")
+            val loaded = Transcripts.load(dir, id)!!
+            assertEquals(name, shown(live), shown(loaded))
+            assertEquals(id, loaded.sessionId)
+            assertFalse(loaded.running)
+            assertFalse(loaded.working)
+            assertEquals("claude-haiku-5-5", loaded.model)
+        }
+    }
+
+    @Test
+    fun `a denied tool reads back as denied`() {
+        val loaded = Transcripts.load(dir, install("bash-denied"))!!
+        assertEquals(ToolState.DENIED, loaded.items.filterIsInstance<ChatItem.ToolCall>().single().state)
+    }
+
+    @Test
+    fun `the list holds each conversation, most recent first, titled by its first message`() {
+        val older = install("two-turns")
+        val newer = install("hello")
+        File(dir, "$older.jsonl").setLastModified(1_000_000)
+        File(dir, "$newer.jsonl").setLastModified(2_000_000)
+        File(dir, "notes.txt").writeText("not a transcript")
+        File(dir, "00000000-0000-0000-0000-000000000000.jsonl").writeText("{\"type\":\"queue-operation\"}\n")
+
+        assertEquals(
+            listOf(
+                SessionSummary(newer, "Reply with exactly the word: hello", 2_000_000),
+                SessionSummary(older, "Remember the number 7. Reply with: ok", 1_000_000),
+            ),
+            Transcripts.list(dir),
+        )
+    }
+
+    @Test
+    fun `a title set by the user wins over one Claude Code made`() {
+        val id = install("hello", listOf("""{"type":"ai-title","aiTitle":"Saying hello","sessionId":"x"}"""))
+        assertEquals("Saying hello", Transcripts.list(dir).single().title)
+        File(dir, "$id.jsonl").appendText("""{"type":"custom-title","customTitle":"My title","sessionId":"x"}""" + "\n")
+        assertEquals("My title", Transcripts.list(dir).single().title)
+    }
+
+    @Test
+    fun `commands, their output and meta lines are not shown as the user's messages`() {
+        val lines = listOf(
+            """{"type":"user","message":{"role":"user","content":"Fix the build\nthen run tests"},"uuid":"1"}""",
+            """{"type":"user","isMeta":true,"message":{"role":"user","content":"<local-command-caveat>Caveat</local-command-caveat>"},"uuid":"2"}""",
+            """{"type":"user","message":{"role":"user","content":"<command-name>/model</command-name>\n<command-args>haiku</command-args>"},"uuid":"3"}""",
+            """{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set model to haiku</local-command-stdout>"},"uuid":"4"}""",
+            """{"type":"user","isSidechain":true,"message":{"role":"user","content":"a subagent's task"},"uuid":"5"}""",
+            "not json",
+        )
+        val state = Transcripts.read(lines.asSequence(), "abc")
+        assertEquals(listOf("user: Fix the build\nthen run tests", "notice: Set model to haiku false"), shown(state))
+        File(dir, "11111111-1111-1111-1111-111111111111.jsonl").writeText(lines.joinToString("\n"))
+        assertEquals("Fix the build", Transcripts.list(dir).single().title)
+    }
+
+    @Test
+    fun `only session files in the directory can be loaded`() {
+        install("hello")
+        assertNull(Transcripts.load(dir, "../hello"))
+        assertNull(Transcripts.load(dir, "22222222-2222-2222-2222-222222222222"))
+        assertTrue(Transcripts.list(File(dir, "missing")).isEmpty())
+    }
+
+    @Test
+    fun `directory of the chat's working directory`() {
+        assertEquals("-root", Transcripts.projectKey("/root"))
+        assertEquals("-root-my-app", Transcripts.projectKey("/root/my_app"))
+        assertEquals(File("/data/rootfs/root/.claude/projects/-root"), Transcripts.directory(File("/data/rootfs")))
+    }
+}

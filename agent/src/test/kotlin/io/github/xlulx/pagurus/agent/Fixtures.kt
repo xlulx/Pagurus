@@ -5,8 +5,10 @@ import java.io.File
 /**
  * Sessions recorded from Claude Code 2.1.333 (Haiku) in
  * src/test/resources/stream-json: NAME.in.jsonl is what was written to its
- * stdin, NAME.out.jsonl what it printed. Paths were rewritten to
- * /root/project and environment-specific lists in the init message trimmed.
+ * stdin, NAME.out.jsonl what it printed, NAME.transcript.jsonl the
+ * conversation as Claude Code saved it (only user, assistant and title lines,
+ * with the fields the app reads). Paths were rewritten to /root/project and
+ * environment-specific lists in the init message trimmed.
  */
 object Fixtures {
     fun file(name: String): File {

@@ -71,12 +71,23 @@ class AgentChat(
     }
 
     /** Ends the session and starts over with an empty chat. */
-    fun newChat() {
+    fun newChat() = replace(ChatState(running = false))
+
+    /**
+     * Ends the session and shows an earlier conversation, e.g. one read by
+     * [Transcripts.load]; the next message continues it with `--resume`.
+     */
+    fun open(history: ChatState) {
+        require(history.sessionId != null) { "a conversation to open needs its session id" }
+        replace(history.copy(working = false, running = false, permissions = emptyList()))
+    }
+
+    private fun replace(next: ChatState) {
         val old = synchronized(lock) {
             generation++
             session.also { session = null }
         }
-        update { ChatState(running = false) }
+        update { next }
         io.execute { old?.close() }
     }
 
