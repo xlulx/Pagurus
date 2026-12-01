@@ -3,7 +3,6 @@ package io.github.xlulx.pagurus.agent
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -145,8 +144,11 @@ class ConversationsTest {
         conversations.send("again")
         await("Claude Code starts") { shell.processes.isNotEmpty() }
         shell.finish(0)
+        // The turn ends on its own; the conversation on screen has no status in the list.
+        await("the turn ends") { !conversations.anyWorking }
+        assertTrue(conversations.statuses().isEmpty())
         conversations.closeAll()
-        assertNull(conversations.statuses()["earlier-session"])
+        await("Claude Code exits") { !shell.processes[0].isAlive }
     }
 
     @Test
