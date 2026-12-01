@@ -15,7 +15,7 @@ class EnvironmentPromptTest {
 
     @Test
     fun `explains the limits the agent would otherwise get wrong`() {
-        for (topic in listOf("proot", "sudo", "systemd", "Docker", "localhost", "Hard links", "apt")) {
+        for (topic in listOf("proot", "sudo", "systemd", "Docker", "localhost", "Hard links", "apt", "venv", "Node.js")) {
             assertTrue("missing $topic", text.contains(topic))
         }
     }

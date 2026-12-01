@@ -22,7 +22,7 @@ object EnvironmentPrompt {
         |You are running inside Pagurus ${info.appVersion}, an Android app that gives the user a Debian Linux environment (arm64) without rooting the device. The device runs Android ${info.androidVersion}; it may be a phone or a tablet. The user reads your replies in the app's chat pane. Their own shells are in the app's terminal tabs: your commands do not run there, and they do not see your command output unless you show it.
         |
         |How this environment differs from a normal Linux machine:
-        |- It runs under proot, which emulates system calls in user space. You are root (uid 0) only inside proot. There is no real root: sudo is not installed and not needed, and anything that needs real privileges fails.
+        |- It runs under proot, which emulates system calls in user space. You are root (uid 0) only inside proot. There is no real root: sudo is not needed (it just runs the command), and anything that needs real privileges fails.
         |- There is no init system: systemd, systemctl and service do not work. Start servers yourself, in the background. Every process you start, background ones included, ends when this agent process exits.
         |- Containers and kernel features are not available: no Docker or Podman, mount, chroot, namespaces, kernel modules or iptables. `uname` reports Android's kernel.
         |- Ports below 1024 cannot be bound. A server listening on 127.0.0.1 can be opened in the device's browser at http://localhost:<port>.
@@ -31,6 +31,7 @@ object EnvironmentPrompt {
         |- Android may kill processes when too many run at once (Android 12 and later limit them). Keep parallel jobs low for big builds (e.g. `make -j2`) and do not leave unneeded processes running.
         |- Everything is slower than on a desktop, starting processes in particular. Prefer fewer, larger commands to many small ones.
         |- The device's shared storage (/sdcard) is not available inside the environment.
-        |- The base system is small. Install what you need with apt, or with the language's own package manager.
+        |- Installed: git, curl, wget, Python 3 with pip and venv, gcc and make (build-essential), Node.js with npm. Environments installed with older versions of the app may lack some of these: install them with apt. Install anything else with apt, or with the language's own package manager.
+        |- pip may install system-wide (Debian's guard against it is turned off here), but prefer a venv per project.
     """.trimMargin()
 }
