@@ -7,11 +7,13 @@ import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.xlulx.pagurus.BuildConfig
 import io.github.xlulx.pagurus.SessionService
 import io.github.xlulx.pagurus.agent.AgentChat
 import io.github.xlulx.pagurus.agent.AgentEvent
 import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.ChatState
+import io.github.xlulx.pagurus.agent.EnvironmentPrompt
 import io.github.xlulx.pagurus.agent.GuestShell
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,9 +40,13 @@ class ChatController private constructor(private val context: Context) {
 
     private val environment by lazy { LinuxEnvironment(context) }
 
-    private val chat: AgentChat = AgentChat(GuestShell { environment.start(it) }, { AppSettings.chatOptions(context) }) {
+    private val chat: AgentChat = AgentChat(GuestShell { environment.start(it) }, ::chatOptions) {
         main.post { publish() }
     }
+
+    /** The saved model and permission mode, and what the agent is told about the environment. */
+    private fun chatOptions(): ChatOptions =
+        AppSettings.chatOptions(context).copy(appendSystemPrompt = EnvironmentPrompt.text(environmentInfo()))
 
     var state by mutableStateOf(chat.state)
         private set
@@ -81,6 +87,11 @@ class ChatController private constructor(private val context: Context) {
     }
 
     companion object {
+        private fun environmentInfo() = EnvironmentPrompt.Info(
+            appVersion = BuildConfig.VERSION_NAME,
+            androidVersion = "${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})",
+        )
+
         // Holds the application context only, which lives as long as the process.
         @SuppressLint("StaticFieldLeak")
         @Volatile private var instance: ChatController? = null
