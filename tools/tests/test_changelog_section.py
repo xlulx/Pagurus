@@ -46,6 +46,8 @@ class ChangelogSectionTest(unittest.TestCase):
     def test_the_real_changelog_has_the_current_version(self):
         version = next(line.split("=", 1)[1].strip() for line in (ROOT / "gradle.properties").read_text().splitlines()
                        if line.startswith("pagurus.version="))
+        if version == "0.0.0":
+            self.skipTest("no version released yet")
         out = subprocess.run([str(SCRIPT), version, str(ROOT / "CHANGELOG.md")], capture_output=True, text=True, check=True).stdout
         self.assertTrue(out.strip(), f"CHANGELOG.md has no section for {version}")
 
