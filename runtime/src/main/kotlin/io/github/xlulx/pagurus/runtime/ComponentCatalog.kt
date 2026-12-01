@@ -6,8 +6,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * A downloadable component (the rootfs now; later the desktop pack, drivers),
- * as listed in catalog.json of the public xlulx/Pagurus-Components repository.
+ * A downloadable component (the rootfs now; later the desktop pack, drivers), as listed in catalog.json of the
+ * public xlulx/Pagurus-Components repository.
  */
 data class Component(
     val name: String,
@@ -22,17 +22,16 @@ data class Component(
 }
 
 /**
- * Reads the components catalog. Published by the Pagurus workflows
- * (tools/components/update-catalog), so new rootfs versions reach users
- * without a new app release.
+ * Reads the components catalog (written by tools/components/update-catalog), so new rootfs versions need no app
+ * release.
  */
 object ComponentCatalog {
     const val URL = "https://raw.githubusercontent.com/xlulx/Pagurus-Components/main/catalog.json"
     const val SCHEMA = 1
 
     /**
-     * The rootfs this app version was built with, for when the catalog cannot
-     * be read (offline): installing from a file is then checked against it.
+     * The rootfs this app version was built with, for when the catalog cannot be read (offline): installing from
+     * a file is then checked against it.
      */
     val BUILT_IN_ROOTFS = Component(
         name = "rootfs",

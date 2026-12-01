@@ -107,12 +107,8 @@ import java.text.DateFormat
 import java.util.Date
 
 /**
- * The chat with the agent: messages, tool calls as collapsed cards, and at
- * the bottom the message box with [draft], or the oldest permission request
- * in its place. ≡ opens the side menu with the [conversations]; it covers
- * this pane only. With [atLimit], no new turn can start. The header shows
- * the conversation's [options], which open a sheet to change them, and the
- * account's [usage].
+ * The chat pane: header, entries, and the message box or the oldest permission card. ≡ opens the side menu over
+ * this pane only.
  */
 @Composable
 fun ChatPane(
@@ -214,17 +210,10 @@ private fun ChatContent(
 }
 
 /**
- * The conversation, laid out top to bottom like the Claude app's:
- *
- * - Sending a message slides it to the top of the chat. Below the last turn
- *   there is room down to the bottom of the screen, which shrinks as the
- *   reply grows, so the reply is written downwards and nothing above it
- *   moves.
- * - The chat does not follow a reply past the bottom of the screen: ↓ shows
- *   (with a dot when new output came) and takes you to the end.
- * - When the chat gets shorter (the keyboard opens) while its end is shown,
- *   the end stays in view, in the same frame.
- * - Opening a conversation shows its end.
+ * Top-to-bottom list, like the Claude app's: a sent message slides to the top and the room below the last turn
+ * shrinks as the reply grows, so nothing above moves. No following past the screen (↓ instead). If the chat gets
+ * shorter while its end shows (keyboard), the end stays in view in the same frame. Opening a conversation shows
+ * its end.
  */
 @Composable
 private fun ChatList(state: ChatState, items: List<ChatItem>, actions: ChatActions, modifier: Modifier = Modifier) {
@@ -401,11 +390,7 @@ private fun ChatHeading(state: ChatState, options: ChatOptions, modifier: Modifi
     }
 }
 
-/**
- * What the copy button under a finished turn copies, by the key of the
- * turn's last reply: everything the agent wrote in that turn, as Markdown,
- * without tool calls. The turn in progress has none.
- */
+/** Copy text per finished turn, keyed by its last reply: the turn's replies as Markdown. */
 internal fun turnCopies(items: List<ChatItem>, working: Boolean): Map<String, String> {
     val copies = mutableMapOf<String, String>()
     val turns = mutableListOf<MutableList<ChatItem.AssistantText>>(mutableListOf())
@@ -631,9 +616,8 @@ private fun QueuedLine(sendNow: (() -> Unit)?) {
 }
 
 /**
- * The message box: a rounded field that grows to six lines, and one round
- * button that sends, or stops the turn while the agent works and the box is
- * empty. A message sent while the agent works is queued by Claude Code.
+ * A rounded field (up to six lines) and one button: send, or stop while working with an empty box; messages sent
+ * while working are queued.
  */
 @Composable
 private fun MessageBox(text: String, working: Boolean, canStart: Boolean, actions: ChatActions) {
@@ -695,10 +679,7 @@ private fun MessageBox(text: String, working: Boolean, canStart: Boolean, action
     }
 }
 
-/**
- * Enter sends from a physical keyboard, and Shift+Enter starts a new line.
- * The on-screen keyboard's Enter always starts a new line.
- */
+/** A physical keyboard's Enter sends and Shift+Enter breaks; the on-screen Enter always breaks. */
 internal fun sendsOnEnter(shift: Boolean, physicalKeyboard: Boolean): Boolean = physicalKeyboard && !shift
 
 private fun isPhysicalKeyboard(event: android.view.KeyEvent): Boolean =

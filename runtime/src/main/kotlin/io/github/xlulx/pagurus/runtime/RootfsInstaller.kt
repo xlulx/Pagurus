@@ -5,15 +5,8 @@ import java.io.IOException
 import java.util.Properties
 
 /**
- * Installs, replaces and removes the Debian rootfs under [baseDir].
- *
- * Layout:
- * - `rootfs/`          the installed rootfs
- * - `rootfs.staging/`  an install in progress; removed when it fails
- * - `rootfs.properties` version and SHA-256 of what is installed
- *
- * An install unpacks into `rootfs.staging/` and only then swaps it in, so a
- * failed or interrupted install never leaves a half-written `rootfs/`.
+ * Installs, replaces and removes the rootfs under [baseDir] (`rootfs/`, `rootfs.staging/`, `rootfs.properties`).
+ * An install unpacks into staging and swaps in, so a failure never leaves a half-written rootfs.
  */
 class RootfsInstaller(private val baseDir: File) {
     data class Installed(val version: String, val sha256: String)
@@ -38,11 +31,8 @@ class RootfsInstaller(private val baseDir: File) {
     }
 
     /**
-     * Checks [archive] against [expectedSha256], unpacks it and makes it the
-     * installed rootfs, replacing any previous one.
-     *
-     * Replacing drops everything in the previous rootfs, home folder included;
-     * keeping the home folder is part of the update work still to do.
+     * Verifies, unpacks and installs [archive], replacing the previous rootfs, home included (keeping it is
+     * still to do).
      */
     fun install(
         archive: File,

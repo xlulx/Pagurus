@@ -4,9 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The lines the app writes to Claude Code's stdin with
- * `--input-format stream-json`: user messages, answers to permission
- * requests and control requests such as an interrupt.
+ * The lines the app writes to Claude Code's stdin with `--input-format stream-json`: user messages, answers to
+ * permission requests and control requests such as an interrupt.
  */
 object AgentInput {
     /** A message from the user. */
@@ -20,11 +19,7 @@ object AgentInput {
         )
         .toString()
 
-    /**
-     * Lets the tool run with [input] (the request's input, or the user's edit
-     * of it). [rules] are suggestions from [AgentEvent.PermissionRequest.suggestions]
-     * to keep, so Claude Code stops asking for calls like this one.
-     */
+    /** Allows the call; [rules] (from the request's suggestions) stop Claude Code asking again. */
     fun allow(requestId: String, input: JSONObject, rules: JSONArray? = null): String {
         val answer = JSONObject().put("behavior", "allow").put("updatedInput", input)
         if (rules != null && rules.length() > 0) answer.put("updatedPermissions", rules)
@@ -32,10 +27,8 @@ object AgentInput {
     }
 
     /**
-     * The rules among Claude Code's [suggestions] that allow calls like this
-     * one, kept for this session only (Claude Code proposes saving them in
-     * the project's settings). Other suggestions, such as switching the
-     * permission mode, are left out.
+     * The session-only rules among [suggestions] that allow calls like this one; others (e.g. mode switches) are
+     * dropped.
      */
     fun sessionRules(suggestions: JSONArray?): JSONArray {
         val rules = JSONArray()

@@ -14,11 +14,8 @@ import java.security.MessageDigest
 /** File helpers that are safe on a Linux rootfs, which is full of symlinks. */
 object FileTrees {
     /**
-     * Deletes [root] and everything under it without ever following a symlink.
-     *
-     * A rootfs holds absolute symlinks such as `etc/mtab -> /proc/self/mounts`.
-     * [File.deleteRecursively] follows symlinked directories, so on a rootfs it
-     * could delete files outside it. This deletes the links themselves instead.
+     * Deletes [root] without following symlinks: a rootfs holds absolute links (e.g. `etc/mtab ->
+     * /proc/self/mounts`) that [File.deleteRecursively] would follow out of it.
      */
     fun deleteRecursively(root: File) {
         val path = root.toPath()

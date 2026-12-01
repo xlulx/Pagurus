@@ -10,10 +10,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.lang.reflect.Proxy
 
-/**
- * Sets up the terminal view the way the screen does. The first version
- * crashed here on a device (setTypeface before setTextSize).
- */
+/** Sets up the terminal view the way the screen does. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class TerminalViewSetupTest {

@@ -38,10 +38,7 @@ data class AgentUiState(
     val error: String? = null,
 )
 
-/**
- * Installing Claude Code in the Linux environment and signing it in and
- * out, for the chat pane and Settings. One per activity.
- */
+/** Installing Claude Code in the Linux environment and signing it in and out, for the chat pane and Settings. */
 class AgentController(
     private val environment: LinuxEnvironment,
     private val scope: CoroutineScope,

@@ -20,9 +20,8 @@ class ConversationsTest {
     }
 
     /**
-     * A Claude Code that reads the first message, prints [fixture] up to the
-     * line where [pause] is true, then waits for its flag file before
-     * printing the rest. Each start takes the next fixture.
+     * A fake Claude Code: prints [fixture] up to [pause], the rest once its flag file exists; each start takes
+     * the next fixture.
      */
     private inner class PausingClaude(vararg runs: Pair<String, (String) -> Boolean>) : GuestShell {
         private val runs = ArrayDeque(runs.toList())

@@ -87,11 +87,7 @@ data class AccountUsage(val windows: List<UsageWindow>, val updatedAt: Long) {
     }
 }
 
-/**
- * The usage ring in the chat header: how full the fuller of the account's
- * windows is; tapping it shows each window and this conversation's context.
- * Grey and empty before anything was reported.
- */
+/** The header's ring: the fuller usage window; tap for every window and the context. Grey before any report. */
 @Composable
 fun UsageButton(usage: AccountUsage?, context: ContextUsage?, now: Long = System.currentTimeMillis()) {
     var open by remember { mutableStateOf(false) }

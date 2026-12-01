@@ -1,11 +1,8 @@
 package io.github.xlulx.pagurus.agent
 
 /**
- * What the agent is told about the Linux environment it runs in, added to
- * its system prompt for every session (`--append-system-prompt` for Claude
- * Code). It covers what the agent cannot easily find out itself and would
- * otherwise get wrong: that this is proot on Android, not a normal Linux
- * machine. The user's own files, such as ~/.claude/CLAUDE.md, are left alone.
+ * Appended to the agent's system prompt: how this differs from a normal Linux machine. Never written to the
+ * user's ~/.claude/CLAUDE.md.
  */
 object EnvironmentPrompt {
     /** Facts that change between installs; the rest of the text is fixed. */

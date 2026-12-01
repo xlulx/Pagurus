@@ -18,11 +18,8 @@ class TerminalTab internal constructor(val id: Int, val session: TerminalSession
 }
 
 /**
- * The open terminal tabs, for the whole app process. They outlive the
- * activity; the app's foreground service keeps the process alive while any
- * tab is open (see [tabs]).
- *
- * Must be used on the main thread: Termux sessions post their output there.
+ * The terminal tabs for the whole process (they outlive the activity; the service keeps them alive). Main thread
+ * only.
  */
 object TerminalTabs {
     private val _tabs = MutableStateFlow<List<TerminalTab>>(emptyList())

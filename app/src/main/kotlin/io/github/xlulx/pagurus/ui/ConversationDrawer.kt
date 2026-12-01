@@ -76,9 +76,8 @@ internal fun conversationGroups(
 }
 
 /**
- * The side menu of the chat: "New chat", then the conversations grouped by
- * date, the open one highlighted, each with its status. A long press on one
- * offers to rename or delete it, unless the agent works in it.
+ * The side menu: New chat, then conversations by date with their status; long press to rename or delete unless
+ * working.
  */
 @Composable
 fun ConversationDrawer(

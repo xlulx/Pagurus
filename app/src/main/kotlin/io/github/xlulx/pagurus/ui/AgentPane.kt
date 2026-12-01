@@ -78,11 +78,7 @@ fun AgentRoute(linux: LinuxController, agent: AgentController, modifier: Modifie
     )
 }
 
-/**
- * The agent pane before the chat: it walks through what the agent needs,
- * Linux, then Claude Code, then signing in. There is no setup wizard; each
- * missing piece is offered where it is needed.
- */
+/** The agent pane before the chat: offers Linux, Claude Code and sign-in, each where it is needed. */
 @Composable
 fun AgentPane(
     linuxInstalled: Boolean,

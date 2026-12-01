@@ -58,12 +58,7 @@ data class ConversationList(
     val statuses: Map<String, ConversationStatus> = emptyMap(),
 )
 
-/**
- * The chat with the agent, for the whole app process: it outlives the
- * activity, so turning the device or resizing the window keeps the
- * conversations and Claude Code running. Work in a conversation goes on
- * when another one is opened ([Conversations]).
- */
+/** The chat for the whole process (it outlives the activity), backed by [Conversations]. */
 class ChatController private constructor(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { Thread(it, "chat-io").apply { isDaemon = true } }

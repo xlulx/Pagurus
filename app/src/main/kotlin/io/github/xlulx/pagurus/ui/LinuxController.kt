@@ -35,8 +35,8 @@ data class LinuxUiState(
 )
 
 /**
- * Installing, testing and removing the Linux environment, shared by Settings
- * and the terminal pane's "install Linux" card. One per activity.
+ * Installing, testing and removing the Linux environment, shared by Settings and the terminal pane's "install
+ * Linux" card.
  */
 class LinuxController(val environment: LinuxEnvironment, private val scope: CoroutineScope) {
     var state by mutableStateOf(LinuxUiState(environment.installer.installed()?.version))

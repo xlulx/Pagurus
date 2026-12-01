@@ -73,8 +73,8 @@ class RootfsInstallerTest {
     }
 
     /**
-     * Installs a real rootfs from rootfs/build.sh when PAGURUS_TEST_ROOTFS points
-     * at its .tar.xz (with the .sha256 next to it). Skipped otherwise.
+     * Installs a real rootfs from rootfs/build.sh when PAGURUS_TEST_ROOTFS points at its .tar.xz (with the
+     * .sha256 next to it).
      */
     @Test
     fun `a real rootfs installs`() {

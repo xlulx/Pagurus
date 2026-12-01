@@ -10,8 +10,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Runs AgentSetup against shell scripts that print what Claude Code 2.1
- * prints, instead of a real Linux environment.
+ * Runs AgentSetup against shell scripts that print what Claude Code 2.1 prints, instead of a real Linux
+ * environment.
  */
 class AgentSetupTest {
     /** A shell that answers each Claude Code command with a script. */

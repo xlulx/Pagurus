@@ -7,11 +7,7 @@ enum class TerminalShortcut {
     NEW_TAB, CLOSE_TAB, NEXT_TAB, PREVIOUS_TAB, COPY, PASTE, FONT_BIGGER, FONT_SMALLER, FONT_RESET;
 
     companion object {
-        /**
-         * The shortcut for a key press, or null to let the shell have it.
-         * Ctrl+Shift keeps Ctrl+C, Ctrl+V and friends for the shell, as in
-         * desktop terminals.
-         */
+        /** The shortcut for a key press, or null to let the shell have it. */
         fun of(keyCode: Int, ctrl: Boolean, shift: Boolean, alt: Boolean): TerminalShortcut? {
             if (!ctrl || alt) return null
             return when {

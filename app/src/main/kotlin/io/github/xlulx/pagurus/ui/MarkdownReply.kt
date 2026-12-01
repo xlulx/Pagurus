@@ -68,15 +68,8 @@ import org.intellij.markdown.ast.getTextInNode
 import kotlin.math.roundToInt
 
 /**
- * An assistant reply as Markdown: text styles sized for a chat, code blocks
- * with their language, a copy button and syntax highlighting, tables that
- * scroll sideways. Images are not loaded: their Markdown shows as text.
- * Links open in the device's browser.
- *
- * While [streaming], the text comes in at a steady pace instead of in bursts
- * and its newest characters fade in ([rememberRevealedText]); only what was
- * added is parsed again (the library's streaming state). A finished reply is
- * parsed once and kept ([ReplyCache]), so scrolling does not parse it again.
+ * A reply in Markdown. While [streaming]: a steady reveal with the newest characters fading in, parsed
+ * incrementally. Finished replies are parsed once ([ReplyCache]). Images show as their Markdown.
  */
 @Composable
 fun MarkdownReply(text: String, streaming: Boolean, modifier: Modifier = Modifier) {
@@ -113,10 +106,7 @@ fun MarkdownReply(text: String, streaming: Boolean, modifier: Modifier = Modifie
 /** Colours, text styles and components of a reply. */
 private class ReplyStyle(val colors: MarkdownColors, val typography: MarkdownTypography, val components: MarkdownComponents)
 
-/**
- * The reply's style. With [fading] (how many of the last characters are
- * still fading in), the paragraph at the end of the text draws them faded.
- */
+/** The reply's style; with [fading], the last paragraph fades its newest characters. */
 @Composable
 private fun replyStyle(fading: androidx.compose.runtime.State<Int>? = null): ReplyStyle {
     val type = MaterialTheme.typography
@@ -161,10 +151,7 @@ private fun replyStyle(fading: androidx.compose.runtime.State<Int>? = null): Rep
     )
 }
 
-/**
- * A paragraph like the library's, but the one at the end of a streaming reply
- * draws its last [fading] characters faded in, the newest the faintest.
- */
+/** The library's paragraph, but the reply's last one draws its last [fading] characters faded, the newest faintest. */
 @Composable
 private fun FadingParagraph(model: MarkdownComponentModel, fading: androidx.compose.runtime.State<Int>) {
     val style = model.typography.paragraph
@@ -214,12 +201,9 @@ internal object ReplyCache {
 internal data class Revealed(val text: String, val fading: Int)
 
 /**
- * The part of [text] to show. A reply that is [streaming] when it first
- * shows starts empty and catches up at a steady pace: at least
- * [MIN_CHARS_PER_SECOND], faster when it falls behind, so that it is never
- * more than about [CATCH_UP_SECONDS] behind. Words come whole when a word
- * boundary is near. The characters shown in the last [FADE_SECONDS] are
- * still fading in. A reply that is not streaming shows at once.
+ * The shown part of [text]: a streaming reply starts empty and catches up steadily (at least
+ * [MIN_CHARS_PER_SECOND], about [CATCH_UP_SECONDS] behind at most), whole words at a time; characters from the
+ * last [FADE_SECONDS] are fading. Other text shows at once.
  */
 @Composable
 internal fun rememberRevealedText(text: String, streaming: Boolean): Revealed {
@@ -298,11 +282,7 @@ private fun CodeBox(code: String, language: String?, content: @Composable () -> 
     }
 }
 
-/**
- * Copies [text] to the clipboard; the icon turns into a check for two
- * seconds. Android 13 and later show their own confirmation, older versions
- * get a short "Copied" message.
- */
+/** Copies [text]; the icon shows a check for two seconds (and a toast below Android 13). */
 @Composable
 fun CopyButton(text: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current

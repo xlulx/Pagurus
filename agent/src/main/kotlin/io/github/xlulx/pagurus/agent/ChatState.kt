@@ -65,10 +65,7 @@ enum class TaskStatus { PENDING, IN_PROGRESS, COMPLETED }
 /** A task of the agent's task list; [activeForm] is what it shows while in progress, e.g. "Running tests". */
 data class AgentTask(val id: String, val subject: String, val activeForm: String?, val status: TaskStatus)
 
-/**
- * A chat with Claude Code, built from [AgentEvent]s by [reduce] and from
- * what the user does. Immutable; every change returns a new state.
- */
+/** The chat, built from [AgentEvent]s by [reduce]; immutable. */
 data class ChatState(
     val items: List<ChatItem> = emptyList(),
     /** Permission requests waiting for the user, oldest first. */
@@ -90,11 +87,7 @@ data class ChatState(
     val running: Boolean = true,
     private val nextKey: Int = 0,
 ) {
-    /**
-     * What the main list shows: everything not done by a subagent, without
-     * finished thinking blocks that have no text (some models hide it), and
-     * without the calls of [HIDDEN_TOOLS].
-     */
+    /** Shown entries: no subagent work, no empty finished thinking, no [HIDDEN_TOOLS] calls. */
     val topLevel: List<ChatItem>
         get() = items.filter {
             it.parentToolUseId == null &&
@@ -102,10 +95,7 @@ data class ChatState(
                 !(it is ChatItem.ToolCall && it.name in HIDDEN_TOOLS)
         }
 
-    /**
-     * The user sent [text]; while the agent works, Claude Code queues it. A
-     * task list whose tasks are all done goes away.
-     */
+    /** The user sent [text] (queued by Claude Code while working); a task list that is all done goes away. */
     fun userSent(text: String): ChatState =
         add(ChatItem.UserMessage(key(), text, sentWhileWorking = working, delivered = false)).copy(
             working = true,
@@ -352,9 +342,8 @@ data class ChatState(
     }
 
     /**
-     * Claude Code reports some things as user text in tags, e.g. a model
-     * change as `<local-command-stdout>Set model to …</local-command-stdout>`.
-     * Shows what is inside; drops caveats meant for the model.
+     * Claude Code puts some output in user-text tags (e.g. `<local-command-stdout>Set model to …`): shows what
+     * is inside, drops caveats meant for the model.
      */
     private fun noticeText(text: String): String? {
         if (text.contains("<local-command-caveat>")) return null
