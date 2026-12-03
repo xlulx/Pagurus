@@ -21,6 +21,16 @@ class EnvironmentPromptTest {
     }
 
     @Test
+    fun `says whether shared storage is at sdcard`() {
+        assertTrue(text, text.contains("(/sdcard) is not available"))
+        assertTrue(text, text.contains("turn it on in the app's Settings"))
+        val on = EnvironmentPrompt.text(EnvironmentPrompt.Info("0.2.0", "14 (API 34)", sharedStorage = true))
+        assertTrue(on, on.contains("shared storage is at /sdcard"))
+        assertTrue(on, on.contains("Ask before deleting"))
+        assertFalse(on, on.contains("(/sdcard) is not available"))
+    }
+
+    @Test
     fun `is plain text without margin markers or leading indentation`() {
         assertFalse(text.lines().any { it.startsWith("|") || it.startsWith(" ") })
         assertTrue(text.startsWith("# Environment"))

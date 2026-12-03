@@ -11,6 +11,8 @@ object EnvironmentPrompt {
         val appVersion: String,
         /** e.g. "14 (API 34)". */
         val androidVersion: String,
+        /** Whether the device's shared storage is at /sdcard. */
+        val sharedStorage: Boolean = false,
     )
 
     fun text(info: Info): String = """
@@ -27,8 +29,11 @@ object EnvironmentPrompt {
         |- Some /proc files that Android hides (/proc/stat, /proc/loadavg, /proc/uptime) are fixed stand-ins, so CPU load and uptime figures are not real.
         |- Android may kill processes when too many run at once (Android 12 and later limit them). Keep parallel jobs low for big builds (e.g. `make -j2`) and do not leave unneeded processes running.
         |- Everything is slower than on a desktop, starting processes in particular. Prefer fewer, larger commands to many small ones.
-        |- The device's shared storage (/sdcard) is not available inside the environment.
+        |- ${if (info.sharedStorage) SHARED_STORAGE_ON else SHARED_STORAGE_OFF}
         |- Installed: git, curl, wget, Python 3 with pip and venv, gcc and make (build-essential), Node.js with npm. Environments installed with older versions of the app may lack some of these: install them with apt. Install anything else with apt, or with the language's own package manager.
         |- pip may install system-wide (Debian's guard against it is turned off here), but prefer a venv per project.
     """.trimMargin()
+
+    private const val SHARED_STORAGE_ON = "The device's shared storage is at /sdcard: the user's own files (Download, Documents, DCIM and so on), shared with their other apps. It has no Unix permissions, symbolic links or hard links, so build and run projects in the Linux home instead. Ask before deleting or overwriting the user's files there."
+    private const val SHARED_STORAGE_OFF = "The device's shared storage (/sdcard) is not available inside the environment; the user can turn it on in the app's Settings."
 }

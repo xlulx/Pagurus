@@ -1,7 +1,13 @@
 package io.github.xlulx.pagurus.ui
 
+import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +48,7 @@ import io.github.xlulx.pagurus.adb.PhantomProcesses
 import io.github.xlulx.pagurus.agent.AgentStatus
 import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.PermissionMode
+import io.github.xlulx.pagurus.runtime.SharedStorage
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
 import io.github.xlulx.pagurus.ui.theme.materialYouAvailable
 
@@ -56,6 +63,26 @@ fun SettingsRoute(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    var storageGranted by remember { mutableStateOf(SharedStorage.granted(context)) }
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        storageGranted = SharedStorage.granted(context)
+    }
+    val allFilesAccess = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        storageGranted = SharedStorage.granted(context)
+    }
+    val allowStorage = {
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                allFilesAccess.launch(
+                    Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}")),
+                )
+            } catch (e: ActivityNotFoundException) {
+                allFilesAccess.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        } else {
+            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
     SettingsScreen(
         linux = linux.state,
         agent = agent.state,
@@ -70,6 +97,13 @@ fun SettingsRoute(
         onRunTest = linux::runTest,
         onRemove = linux::remove,
         onMaterialYou = settings::updateMaterialYou,
+        sharedStorage = settings.sharedStorage,
+        sharedStorageGranted = storageGranted,
+        onSharedStorage = { on ->
+            settings.updateSharedStorage(on)
+            if (on && !storageGranted) allowStorage()
+        },
+        onAllowSharedStorage = allowStorage,
         onOpenDeveloperOptions = {
             context.startActivity(
                 Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -94,6 +128,10 @@ fun SettingsScreen(
     onRunTest: () -> Unit,
     onRemove: () -> Unit,
     onMaterialYou: (Boolean) -> Unit,
+    sharedStorage: Boolean,
+    sharedStorageGranted: Boolean,
+    onSharedStorage: (Boolean) -> Unit,
+    onAllowSharedStorage: () -> Unit,
     onOpenDeveloperOptions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -110,6 +148,9 @@ fun SettingsScreen(
 
         Section(stringResource(R.string.settings_linux), width) {
             LinuxSection(linux, onInstall, onInstallFromFile, onRunTest, onRemove)
+            if (linux.installedVersion != null) {
+                SharedStorageRow(sharedStorage, sharedStorageGranted, onSharedStorage, onAllowSharedStorage)
+            }
         }
 
         if (linux.installedVersion != null) {
@@ -200,6 +241,28 @@ fun LinuxSection(
     }
 }
 
+/** The switch for shared storage at /sdcard, and the permission it needs. */
+@Composable
+fun SharedStorageRow(enabled: Boolean, granted: Boolean, onEnabled: (Boolean) -> Unit, onAllow: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.settings_shared_storage), style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(R.string.settings_shared_storage_hint), style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = enabled, onCheckedChange = onEnabled)
+        }
+        if (enabled && !granted) {
+            Text(
+                stringResource(R.string.settings_shared_storage_needs_access),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(onClick = onAllow) { Text(stringResource(R.string.settings_shared_storage_allow)) }
+        }
+    }
+}
+
 /** The agent's state in Settings: version, account, sign out. */
 @Composable
 private fun AgentSection(agent: AgentUiState, onSignOut: () -> Unit, onCheckAgent: () -> Unit) {
@@ -257,7 +320,9 @@ private fun SettingsScreenPreview() {
             phantom = PhantomProcesses.Status.ACTIVE,
             version = "0.0.0-dev",
             nativeInfo = "native: ok",
-            onInstall = {}, onInstallFromFile = {}, onRunTest = {}, onRemove = {}, onMaterialYou = {}, onOpenDeveloperOptions = {},
+            onInstall = {}, onInstallFromFile = {}, onRunTest = {}, onRemove = {}, onMaterialYou = {},
+            sharedStorage = true, sharedStorageGranted = false, onSharedStorage = {}, onAllowSharedStorage = {},
+            onOpenDeveloperOptions = {},
         )
     }
 }

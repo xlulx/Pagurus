@@ -21,7 +21,6 @@ import io.github.xlulx.pagurus.agent.GuestShell
 import io.github.xlulx.pagurus.agent.SessionSummary
 import io.github.xlulx.pagurus.agent.Transcripts
 import io.github.xlulx.pagurus.agent.UsageWindow
-import io.github.xlulx.pagurus.runtime.LinuxEnvironment
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,7 +63,7 @@ class ChatController private constructor(private val context: Context) {
     private val io = Executors.newSingleThreadExecutor { Thread(it, "chat-io").apply { isDaemon = true } }
     private val prefs = context.getSharedPreferences("chat", Context.MODE_PRIVATE)
 
-    private val environment by lazy { LinuxEnvironment(context) }
+    private val environment by lazy { linuxEnvironment(context) }
 
     private val conversations = Conversations(
         GuestShell { environment.start(it) },
@@ -75,7 +74,7 @@ class ChatController private constructor(private val context: Context) {
 
     /** The last choices of model, effort and permission mode, and what the agent is told about the environment. */
     private fun chatOptions(): ChatOptions =
-        AppSettings.chatOptions(context).copy(appendSystemPrompt = EnvironmentPrompt.text(environmentInfo()))
+        AppSettings.chatOptions(context).copy(appendSystemPrompt = EnvironmentPrompt.text(environmentInfo(environment.sharedStorageAvailable())))
 
     /** The conversation on screen. */
     var state by mutableStateOf(conversations.state)
@@ -219,9 +218,10 @@ class ChatController private constructor(private val context: Context) {
         private const val KEY_LAST = "last_conversation"
         private const val KEY_USAGE = "usage"
 
-        private fun environmentInfo() = EnvironmentPrompt.Info(
+        private fun environmentInfo(sharedStorage: Boolean) = EnvironmentPrompt.Info(
             appVersion = BuildConfig.VERSION_NAME,
             androidVersion = "${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})",
+            sharedStorage = sharedStorage,
         )
 
         // Holds the application context only, which lives as long as the process.
