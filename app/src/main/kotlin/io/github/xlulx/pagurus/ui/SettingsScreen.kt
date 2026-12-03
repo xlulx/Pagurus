@@ -51,6 +51,7 @@ import io.github.xlulx.pagurus.adb.PhantomProcesses
 import io.github.xlulx.pagurus.agent.AgentStatus
 import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.PermissionMode
+import io.github.xlulx.pagurus.runtime.FastPathStatus
 import io.github.xlulx.pagurus.runtime.SharedStorage
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
 import io.github.xlulx.pagurus.ui.theme.materialYouAvailable
@@ -86,7 +87,10 @@ fun SettingsRoute(
             storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
     }
-    LaunchedEffect(linux.state.installedVersion) { linux.checkForUpdate() }
+    LaunchedEffect(linux.state.installedVersion) {
+        linux.checkForUpdate()
+        linux.refreshFastPath()
+    }
     SettingsScreen(
         linux = linux.state,
         agent = agent.state,
@@ -109,6 +113,11 @@ fun SettingsRoute(
             if (on && !storageGranted) allowStorage()
         },
         onAllowSharedStorage = allowStorage,
+        fastPath = settings.fastPath,
+        onFastPath = { on ->
+            settings.updateFastPath(on)
+            linux.fastPathChanged(on)
+        },
         onOpenDeveloperOptions = {
             context.startActivity(
                 Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -138,6 +147,8 @@ fun SettingsScreen(
     sharedStorageGranted: Boolean,
     onSharedStorage: (Boolean) -> Unit,
     onAllowSharedStorage: () -> Unit,
+    fastPath: Boolean,
+    onFastPath: (Boolean) -> Unit,
     onOpenDeveloperOptions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -157,6 +168,7 @@ fun SettingsScreen(
             linux.update?.let { RootfsUpdateRow(it, enabled = linux.busy == null, onUpdate = onUpdate) }
             if (linux.installedVersion != null) {
                 SharedStorageRow(sharedStorage, sharedStorageGranted, onSharedStorage, onAllowSharedStorage)
+                FastPathRow(fastPath, linux.fastPath, onFastPath)
             }
         }
 
@@ -298,6 +310,32 @@ fun SharedStorageRow(enabled: Boolean, granted: Boolean, onEnabled: (Boolean) ->
     }
 }
 
+/** The switch for the fast path, and whether it is in use ([status], null while unknown). */
+@Composable
+fun FastPathRow(enabled: Boolean, status: FastPathStatus?, onEnabled: (Boolean) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.settings_fast_path), style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(R.string.settings_fast_path_hint), style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = enabled, onCheckedChange = onEnabled)
+        }
+        if (enabled) {
+            when (status) {
+                null, FastPathStatus.Off -> Unit
+                FastPathStatus.Checking -> Text(stringResource(R.string.settings_fast_path_checking), style = MaterialTheme.typography.bodySmall)
+                FastPathStatus.On -> Text(stringResource(R.string.settings_fast_path_on), style = MaterialTheme.typography.bodySmall)
+                is FastPathStatus.Failed -> Text(
+                    stringResource(R.string.settings_fast_path_failed, status.reason),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
 /** The agent's state in Settings: version, account, sign out. */
 @Composable
 private fun AgentSection(agent: AgentUiState, onSignOut: () -> Unit, onCheckAgent: () -> Unit) {
@@ -357,6 +395,7 @@ private fun SettingsScreenPreview() {
             nativeInfo = "native: ok",
             onInstall = {}, onInstallFromFile = {}, onRunTest = {}, onRemove = {}, onUpdate = {}, onMaterialYou = {},
             sharedStorage = true, sharedStorageGranted = false, onSharedStorage = {}, onAllowSharedStorage = {},
+            fastPath = true, onFastPath = {},
             onOpenDeveloperOptions = {},
         )
     }

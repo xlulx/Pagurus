@@ -25,6 +25,15 @@ class AppSettings(context: Context) {
     var sharedStorage by mutableStateOf(prefs.getBoolean(KEY_SHARED_STORAGE, false))
         private set
 
+    /** The fast path in Linux, where its check passes. */
+    var fastPath by mutableStateOf(prefs.getBoolean(KEY_FAST_PATH, true))
+        private set
+
+    fun updateFastPath(enabled: Boolean) {
+        fastPath = enabled
+        prefs.edit { putBoolean(KEY_FAST_PATH, enabled) }
+    }
+
     fun updateSharedStorage(enabled: Boolean) {
         sharedStorage = enabled
         prefs.edit { putBoolean(KEY_SHARED_STORAGE, enabled) }
@@ -44,6 +53,7 @@ class AppSettings(context: Context) {
         private const val KEY_MATERIAL_YOU = "material_you"
         private const val KEY_FONT_SIZE = "terminal_font_size"
         private const val KEY_SHARED_STORAGE = "shared_storage"
+        private const val KEY_FAST_PATH = "fast_path"
         private const val KEY_AGENT_MODEL = "agent_model"
         private const val KEY_AGENT_MODE = "agent_permission_mode"
         private const val KEY_AGENT_EFFORT = "agent_effort"
@@ -80,6 +90,9 @@ class AppSettings(context: Context) {
 
         /** Whether the user turned shared storage on, for code without an [AppSettings]. */
         fun sharedStorage(context: Context): Boolean = prefs(context).getBoolean(KEY_SHARED_STORAGE, false)
+
+        /** Whether the user left the fast path on, for code without an [AppSettings]. */
+        fun fastPath(context: Context): Boolean = prefs(context).getBoolean(KEY_FAST_PATH, true)
 
         private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
     }

@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import io.github.xlulx.pagurus.runtime.FastPathStatus
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
 import io.github.xlulx.pagurus.terminal.TerminalTabs
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +37,8 @@ data class LinuxUiState(
     val installedVersion: String? = null,
     /** A newer rootfs version in the catalog. */
     val update: String? = null,
+    /** Null until Settings asks. */
+    val fastPath: FastPathStatus? = null,
     val busy: Busy? = null,
     val output: String = "",
 )
@@ -66,6 +69,29 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
             if (LinuxEnvironment.updateAvailable(installed, latest)) state = state.copy(update = latest.version)
         }
     }
+
+    /**
+     * Shows whether the fast path is used, running its check first if it has not run; [recheck] forgets the last
+     * result first.
+     */
+    fun refreshFastPath(recheck: Boolean = false) {
+        if (state.installedVersion == null) return
+        state = state.copy(fastPath = if (recheck) FastPathStatus.Checking else environment.fastPathStatus())
+        scope.launch {
+            val status = try {
+                withContext(Dispatchers.IO) {
+                    if (recheck) environment.recheckFastPath()
+                    environment.checkFastPath()
+                }
+            } catch (e: Exception) {
+                FastPathStatus.Failed(e.message ?: e.javaClass.simpleName)
+            }
+            state = state.copy(fastPath = status)
+        }
+    }
+
+    /** After the user turned the fast path on or off: turning it on checks it again. */
+    fun fastPathChanged(enabled: Boolean) = refreshFastPath(recheck = enabled)
 
     /**
      * Replaces the rootfs with the catalog's newer one. The home folder stays; terminals and conversations are
@@ -129,7 +155,13 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
                 "Failed: ${e.message ?: e.javaClass.simpleName}"
             }
             val version = environment.installer.installed()?.version
-            state = state.copy(busy = null, output = output, installedVersion = version, update = state.update?.takeIf { it != version })
+            state = state.copy(
+                busy = null,
+                output = output,
+                installedVersion = version,
+                update = state.update?.takeIf { it != version },
+                fastPath = if (version == null) null else state.fastPath,
+            )
         }
     }
 
@@ -146,7 +178,11 @@ echo; echo "\$ getent hosts deb.debian.org"; getent hosts deb.debian.org || echo
 
 /** The Linux environment with the user's settings. */
 fun linuxEnvironment(context: Context): LinuxEnvironment =
-    LinuxEnvironment(context) { AppSettings.sharedStorage(context) }
+    LinuxEnvironment(
+        context,
+        sharedStorageEnabled = { AppSettings.sharedStorage(context) },
+        fastPathEnabled = { AppSettings.fastPath(context) },
+    )
 
 @Composable
 fun rememberLinuxController(): LinuxController {
