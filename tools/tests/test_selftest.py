@@ -25,11 +25,16 @@ class SelftestTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("git"), "git is not installed")
     def test_links_and_git_pass_on_a_plain_file_system(self):
         result = self.run_selftest("links", "git")
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertNotIn("FAIL", result.stdout)
+        failed = [line for line in result.stdout.splitlines() if line.startswith("FAIL")]
+        if os.geteuid() == 0:
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertEqual([], failed)
+            self.assertIn("All checks passed.", result.stdout)
+        else:
+            # Without proot's fake root, files are the user's and chown is refused.
+            self.assertEqual(["FAIL  env: files look like root's", "FAIL  env: chown succeeds"], failed)
         self.assertIn("PASS  link: both names count 2 links", result.stdout)
         self.assertIn("PASS  git: local clone", result.stdout)
-        self.assertIn("All checks passed.", result.stdout)
 
     def test_android_umask_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -38,6 +43,27 @@ class SelftestTest(unittest.TestCase):
                                     env=env, capture_output=True, text=True)
         self.assertEqual(1, result.returncode)
         self.assertIn("FAIL  env: umask is 022\n      expected '0022', got '0077'", result.stdout)
+
+    def run_fastpath(self, status, log=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, PAGURUS_SELFTEST_DIR=str(Path(tmp) / "work"), PAGURUS_FASTPATH=status,
+                       PAGURUS_FASTPATH_LOG=str(Path(tmp) / "log"))
+            if log is not None:
+                (Path(tmp) / "log").write_text(log)
+            return subprocess.run(["bash", "-c", 'umask 022 && exec "$@"', "sh", "bash", str(SCRIPT), "fastpath"],
+                                  env=env, capture_output=True, text=True)
+
+    def test_fastpath_shows_why_the_check_failed(self):
+        result = self.run_fastpath("failed", "result: failed\nreason: off: not traced\n")
+        self.assertEqual(1, result.returncode)
+        self.assertIn("FAIL  fastpath: the app's check failed\n      result: failed\n      reason: off: not traced",
+                      result.stdout)
+
+    def test_fastpath_is_skipped_when_off_or_unchecked(self):
+        for status, text in [("off", "turned off in Settings"), ("checking", "not checked yet")]:
+            result = self.run_fastpath(status)
+            self.assertIn("SKIP  fastpath: " + text, result.stdout)
+            self.assertNotIn("FAIL  fastpath", result.stdout)
 
     def test_unknown_section(self):
         result = self.run_selftest("nope")

@@ -20,3 +20,10 @@ watch:
 
 - 0001-proot-source-dir.patch: build.sh can use a local termux/proot git
   checkout (PROOT_SOURCE_DIR) instead of downloading the archive.
+- 0002-fastpath-fake-root-and-link2symlink.patch: the fast path library
+  under proot's -0 and --link2symlink (PROOT_FP_FAKE_ID, PROOT_FP_L2S): files
+  of the app's uid show as root's, calls meeting link2symlink's .l2s files and
+  calls that change files go to proot.
+- 0003-fastpath-say-why-it-is-off.patch: with PROOT_FP_STATS, the fast path
+  library prints why it stayed off in a process, or that it went off, and
+  prints its statistics to a copy of stderr (programs may close stderr first).

@@ -28,18 +28,24 @@ performance work.
 
 `guest/pagurus-selftest` (installed as `/usr/local/bin/pagurus-selftest`)
 checks that what the environment emulates works, and prints PASS or FAIL per
-check. Every run first checks the umask (022, as on Debian), then:
+check. Every run first checks the umask (022, as on Debian) and the fake root
+(files look like root's, `chown` succeeds), then:
 
 | Section | What |
 |---|---|
 | `links` | hard links, which proot's `--link2symlink` turns into symlinks to hidden `.l2s` files: link counts, writes, removal, rename, `cp -l`, `chmod` |
 | `dpkg` | building a package with `dpkg-deb`, then installing, upgrading, downgrading and purging it |
 | `git` | commits, a local clone (which hard-links objects), `gc --aggressive`, `fsck` |
+| `fastpath` | in use: the library is preloaded and answers calls itself; otherwise why the app's check of it failed (`/var/lib/pagurus/fast-path-check`), or SKIP when it is off |
 | `apt` | `apt-get update` and reinstalling `less` (needs the network) |
 
 ```bash
-pagurus-selftest              # links, dpkg and git
+pagurus-selftest              # links, dpkg, git and fastpath
 pagurus-selftest apt          # one section
 ```
 
 It exits with 1 if a check failed. Its output is useful in a bug report.
+
+Both tools print the backend (`PAGURUS_BACKEND`: `proot-fastpath` or
+`proot`). To compare the two, run them again with Settings → Fast path off,
+in a new terminal.

@@ -42,6 +42,11 @@
     <string name="settings_shared_storage_hint">Your files (Download, Documents, DCIM…) at /sdcard in Linux. The agent can then read and change them. Applies to terminals and conversations started afterwards.</string>
     <string name="settings_shared_storage_needs_access">Pagurus needs access to all files for this.</string>
     <string name="settings_shared_storage_allow">Allow access</string>
+    <string name="settings_fast_path">Fast path</string>
+    <string name="settings_fast_path_hint">Faster file access in Linux. Pagurus checks it on this device first and uses plain proot where the check fails. Applies to terminals and conversations started afterwards.</string>
+    <string name="settings_fast_path_checking">Checking…</string>
+    <string name="settings_fast_path_on">In use.</string>
+    <string name="settings_fast_path_failed">Not in use: the check failed on this device. Run pagurus-selftest fastpath in a terminal to see why.</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_material_you">Material You</string>
     <string name="settings_material_you_hint">Use the wallpaper\'s colours instead of Pagurus blue.</string>
