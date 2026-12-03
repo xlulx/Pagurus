@@ -20,6 +20,9 @@ object FastPath {
     /** proot's environment variable: the library takes over only under a proot that has it, with the same key. */
     const val PROOT_ENV = "PROOT_FASTPATH"
 
+    /** The last check's command, output and result, for pagurus-selftest. */
+    const val GUEST_CHECK_LOG = "/var/lib/pagurus/fast-path-check"
+
     /** The app's own uid and gid: files of this owner look like root's, as under proot's -0. */
     data class Ids(val uid: Int, val gid: Int)
 
@@ -49,9 +52,23 @@ object FastPath {
         val lines = output.lines().map { it.trim() }.filter { it.isNotEmpty() }
         if (exitCode != 0) return "exit $exitCode: ${lines.lastOrNull().orEmpty().take(200)}"
         val (stats, rest) = lines.partition { it.startsWith("fastpath[") }
+        // The library says why it stayed off, or went off (with PROOT_FP_STATS).
+        stats.firstNotNullOfOrNull { OFF.find(it)?.groupValues?.get(1) }?.let { return "off: ${it.take(200)}" }
         if (rest != listOf("0:0", "0:0")) return "files do not look like root's: ${rest.joinToString(" ").take(200)}"
         val fast = stats.sumOf { STATS.find(it)?.groupValues?.get(1)?.toLongOrNull() ?: 0L }
         return if (fast > 0) null else "the library answered no calls"
+    }
+
+    /** What [GUEST_CHECK_LOG] holds after a check. */
+    fun checkLog(result: FastPathCheck.Result, output: String): String = buildString {
+        append("Pagurus fast path check\n")
+        append("result: ${if (result.passed) "passed" else "failed"}\n")
+        if (!result.passed) append("reason: ${result.reason}\n")
+        append("checked for: ${result.id}\n")
+        append("command: ${CHECK_COMMAND.joinToString(" ")} (with ${CHECK_ENV.entries.joinToString(" ")})\n")
+        append("output:\n")
+        append(output.trimEnd())
+        append("\n")
     }
 
     /** /etc/ld.so.preload with the library's line added or removed, other lines as they were; null: no file. */
@@ -65,20 +82,21 @@ object FastPath {
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private val STATS = Regex("""^fastpath\[\d+] \S+: (\d+) fast""")
+    private val OFF = Regex("""^fastpath\[\d+] \S+: (?:.*, then )?off: (.+)$""")
 }
 
-/** Whether the fast path is used, as Settings shows it. */
-sealed interface FastPathStatus {
+/** Whether the fast path is used, as Settings shows it; [id] is what the guest sees in PAGURUS_FASTPATH. */
+sealed class FastPathStatus(val id: String) {
     /** The user turned it off. */
-    data object Off : FastPathStatus
+    data object Off : FastPathStatus("off")
 
     /** Not checked yet for this app, library and rootfs; plain proot until then. */
-    data object Checking : FastPathStatus
+    data object Checking : FastPathStatus("checking")
 
-    data object On : FastPathStatus
+    data object On : FastPathStatus("on")
 
     /** The check failed: plain proot. */
-    data class Failed(val reason: String) : FastPathStatus
+    data class Failed(val reason: String) : FastPathStatus("failed")
 }
 
 /** The last check's result, for the app version, library and rootfs it was made with ([Result.id]). */

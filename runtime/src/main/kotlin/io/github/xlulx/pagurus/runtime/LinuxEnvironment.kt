@@ -57,6 +57,7 @@ class LinuxEnvironment(
     /** What tools in the guest (e.g. pagurus-bench, pagurus-selftest) may report about the device. */
     private fun deviceEnv(backend: RuntimeBackend): Map<String, String> = mapOf(
         "PAGURUS_BACKEND" to backend.id,
+        "PAGURUS_FASTPATH" to fastPathStatus().id,
         "PAGURUS_DEVICE" to "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
         "PAGURUS_ANDROID" to "${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})",
         "PAGURUS_APP_VERSION" to appVersion(),
@@ -191,7 +192,7 @@ class LinuxEnvironment(
         val result = id?.takeIf { fastPathEnabled() }?.let(fastPathCheck::resultFor)
         val library = fastPathLibrary
         val use = result?.passed == true && library != null
-        if (use) GuestFiles.installLibrary(rootfs, FastPath.GUEST_LIBRARY, library!!)
+        if (use) GuestFiles.writeFile(rootfs, FastPath.GUEST_LIBRARY, library!!)
         GuestFiles.writePreload(rootfs, use)
         if (id != null && fastPathEnabled() && result == null && checking.compareAndSet(false, true)) {
             Thread({
@@ -210,7 +211,7 @@ class LinuxEnvironment(
     /** Runs [FastPath.CHECK_COMMAND] under the fast path, with the library preloaded only for it. */
     private fun runFastPathCheck(id: String): FastPathCheck.Result {
         val library = fastPathLibrary ?: return FastPathCheck.Result(id, false, "this build has no fast path library")
-        GuestFiles.installLibrary(installer.rootfsDir, FastPath.GUEST_LIBRARY, library)
+        GuestFiles.writeFile(installer.rootfsDir, FastPath.GUEST_LIBRARY, library)
         val proot = command(backend = RuntimeBackend.PROOT_FASTPATH).let { it.copy(guestEnv = it.guestEnv + FastPath.CHECK_ENV) }
         if (proot.backend != RuntimeBackend.PROOT_FASTPATH) return FastPathCheck.Result(id, false, "a bind path has '|' in it")
         val output = File(context.cacheDir, "fast-path-check.txt")
@@ -223,8 +224,11 @@ class LinuxEnvironment(
             val process = builder.start()
             val finished = process.waitFor(CHECK_SECONDS, TimeUnit.SECONDS)
             if (!finished) process.destroyForcibly()
-            val verdict = FastPath.verdict(finished, if (finished) process.exitValue() else -1, output.readText())
-            return FastPathCheck.Result(id, verdict == null, verdict.orEmpty())
+            val text = output.readText()
+            val verdict = FastPath.verdict(finished, if (finished) process.exitValue() else -1, text)
+            val result = FastPathCheck.Result(id, verdict == null, verdict.orEmpty())
+            GuestFiles.writeFile(installer.rootfsDir, FastPath.GUEST_CHECK_LOG, FastPath.checkLog(result, text).toByteArray())
+            return result
         } finally {
             output.delete()
         }

@@ -25,8 +25,8 @@ object GuestFiles {
     fun installTool(rootfs: File, name: String, content: ByteArray) =
         installFile(File(rootfs, "usr/local/bin/$name"), content, executable = true)
 
-    /** Installs [content] at [guestPath] (absolute) when it changed; a symlink there is replaced. */
-    fun installLibrary(rootfs: File, guestPath: String, content: ByteArray) =
+    /** Writes [content] at [guestPath] (absolute) when it changed; a symlink there is replaced. */
+    fun writeFile(rootfs: File, guestPath: String, content: ByteArray) =
         installFile(File(rootfs, guestPath.removePrefix("/")), content, executable = false)
 
     /** Adds the fast path library to /etc/ld.so.preload, or removes it; other lines stay. */

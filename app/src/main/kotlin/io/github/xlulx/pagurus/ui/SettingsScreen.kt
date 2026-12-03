@@ -327,7 +327,7 @@ fun FastPathRow(enabled: Boolean, status: FastPathStatus?, onEnabled: (Boolean) 
                 FastPathStatus.Checking -> Text(stringResource(R.string.settings_fast_path_checking), style = MaterialTheme.typography.bodySmall)
                 FastPathStatus.On -> Text(stringResource(R.string.settings_fast_path_on), style = MaterialTheme.typography.bodySmall)
                 is FastPathStatus.Failed -> Text(
-                    stringResource(R.string.settings_fast_path_failed, status.reason),
+                    stringResource(R.string.settings_fast_path_failed),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )

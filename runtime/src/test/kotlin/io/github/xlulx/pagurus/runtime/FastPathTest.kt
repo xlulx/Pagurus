@@ -91,6 +91,26 @@ class FastPathTest {
     }
 
     @Test
+    fun `the check reports why the library stayed off or went off`() {
+        assertEquals(
+            "off: the tracer has no matching PROOT_FASTPATH",
+            FastPath.verdict(true, 0, "fastpath[7] stat: off: the tracer has no matching PROOT_FASTPATH\n0:0\n0:0\n"),
+        )
+        assertEquals(
+            "off: proot refused a trampoline call",
+            FastPath.verdict(true, 0, "0:0\n0:0\nfastpath[7] stat: 2 fast, 9 to proot, then off: proot refused a trampoline call\n"),
+        )
+    }
+
+    @Test
+    fun `the check's log has the result, the reason and the output`() {
+        val log = FastPath.checkLog(FastPathCheck.Result("5/abc/def", false, "off: not traced"), "fastpath[7] stat: off: not traced\n0:0\n")
+        assertTrue(log, log.startsWith("Pagurus fast path check\nresult: failed\nreason: off: not traced\nchecked for: 5/abc/def\n"))
+        assertTrue(log, log.endsWith("output:\nfastpath[7] stat: off: not traced\n0:0\n"))
+        assertFalse(FastPath.checkLog(FastPathCheck.Result("1", true), "").contains("reason:"))
+    }
+
+    @Test
     fun `ld so preload gets the library's line, and loses only it`() {
         val line = FastPath.GUEST_LIBRARY
         assertEquals("$line\n", FastPath.preload(null, true))
@@ -121,9 +141,9 @@ class FastPathTest {
     }
 
     @Test
-    fun `installLibrary puts the library at its guest path, readable by all`() {
+    fun `writeFile puts the library at its guest path, readable by all`() {
         val root = tmp.newFolder("rootfs")
-        GuestFiles.installLibrary(root, FastPath.GUEST_LIBRARY, byteArrayOf(1, 2, 3))
+        GuestFiles.writeFile(root, FastPath.GUEST_LIBRARY, byteArrayOf(1, 2, 3))
         val library = File(root, FastPath.GUEST_LIBRARY.removePrefix("/"))
         assertTrue(library.readBytes().contentEquals(byteArrayOf(1, 2, 3)))
         assertFalse(library.canExecute())

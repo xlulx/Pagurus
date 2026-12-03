@@ -35,7 +35,8 @@ class FastPathRowTest {
 
         status = FastPathStatus.Failed("exit 127: no such file")
         compose.waitForIdle()
-        compose.onNodeWithText("Not in use: the check failed (exit 127: no such file).").assertExists()
+        compose.onNodeWithText("Run pagurus-selftest fastpath", substring = true).assertExists()
+        compose.onNodeWithText("exit 127", substring = true).assertDoesNotExist()
 
         status = FastPathStatus.On
         compose.waitForIdle()
