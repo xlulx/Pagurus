@@ -44,6 +44,27 @@ class SelftestTest(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertIn("FAIL  env: umask is 022\n      expected '0022', got '0077'", result.stdout)
 
+    def run_fastpath(self, status, log=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, PAGURUS_SELFTEST_DIR=str(Path(tmp) / "work"), PAGURUS_FASTPATH=status,
+                       PAGURUS_FASTPATH_LOG=str(Path(tmp) / "log"))
+            if log is not None:
+                (Path(tmp) / "log").write_text(log)
+            return subprocess.run(["bash", "-c", 'umask 022 && exec "$@"', "sh", "bash", str(SCRIPT), "fastpath"],
+                                  env=env, capture_output=True, text=True)
+
+    def test_fastpath_shows_why_the_check_failed(self):
+        result = self.run_fastpath("failed", "result: failed\nreason: off: not traced\n")
+        self.assertEqual(1, result.returncode)
+        self.assertIn("FAIL  fastpath: the app's check failed\n      result: failed\n      reason: off: not traced",
+                      result.stdout)
+
+    def test_fastpath_is_skipped_when_off_or_unchecked(self):
+        for status, text in [("off", "turned off in Settings"), ("checking", "not checked yet")]:
+            result = self.run_fastpath(status)
+            self.assertIn("SKIP  fastpath: " + text, result.stdout)
+            self.assertNotIn("FAIL  fastpath", result.stdout)
+
     def test_unknown_section(self):
         result = self.run_selftest("nope")
         self.assertEqual(2, result.returncode)

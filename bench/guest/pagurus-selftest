@@ -4,21 +4,26 @@
 # Pagurus self-test, run inside the Linux environment. The app installs it as
 # /usr/local/bin/pagurus-selftest.
 #
-#   pagurus-selftest [links] [dpkg] [git] [apt]
+#   pagurus-selftest [links] [dpkg] [git] [fastpath] [apt]
 #
 # Checks that what the environment emulates works: hard links (Android does
 # not allow them in app data, so proot turns them into symlinks to hidden
 # .l2s files), dpkg installing, upgrading and removing a package, and git
 # (local clone, gc, fsck). "apt" reinstalls a small package from the Debian
-# mirror and needs the network. Without arguments it runs links, dpkg and
-# git. Prints PASS or FAIL per check; exits 1 if any check failed.
+# mirror and needs the network. "fastpath" checks the fast path in use, or
+# shows why the app's check of it failed. Without arguments it runs links,
+# dpkg, git and fastpath. Prints PASS, FAIL or SKIP per check; exits 1 if any
+# check failed.
 #
 # PAGURUS_SELFTEST_DIR: where to work (default: a new directory in /tmp).
+# PAGURUS_FASTPATH_LOG: the app's fast path check (default: where the app
+# writes it).
 set -u
 
 failed=0
 pass() { printf 'PASS  %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; failed=1; }
+skip() { printf 'SKIP  %s\n' "$1"; }
 # check NAME COMMAND...: PASS if COMMAND succeeds; on failure, shows its output.
 check() {
   local name=$1 out; shift
@@ -150,6 +155,32 @@ test_git() {
   cd "$work" || return
 }
 
+# The library answers calls itself (PROOT_FP_STATS makes it count them).
+fastpath_answers() {
+  local out
+  out=$(PROOT_FP_STATS=1 stat -c %u:%g / 2>&1)
+  printf '%s\n' "$out"
+  grep -qE '^fastpath\[[0-9]+\] stat: [1-9][0-9]* fast' <<< "$out" && ! grep -q 'off:' <<< "$out"
+}
+
+test_fastpath() {
+  local log=${PAGURUS_FASTPATH_LOG:-/var/lib/pagurus/fast-path-check}
+  case ${PAGURUS_FASTPATH:-} in
+    on)
+      check "fastpath: in use" same "${PAGURUS_BACKEND:-}" proot-fastpath
+      check "fastpath: preloaded" grep -qxF /usr/local/lib/libpagurus-fastpath.so /etc/ld.so.preload
+      check "fastpath: answers calls itself" fastpath_answers
+      ;;
+    failed)
+      fail "fastpath: the app's check failed"
+      if [[ -r $log ]]; then sed 's/^/      /' "$log"; else echo "      (no log at $log)"; fi
+      ;;
+    off) skip "fastpath: turned off in Settings" ;;
+    checking) skip "fastpath: not checked yet; try again in a new terminal" ;;
+    *) skip "fastpath: the app did not say whether it is in use" ;;
+  esac
+}
+
 test_apt() {
   check "apt: update" apt-get update -q
   check "apt: reinstall a package" apt-get install -y -q --reinstall less
@@ -158,11 +189,11 @@ test_apt() {
 }
 
 sections=("$@")
-[[ ${#sections[@]} -eq 0 ]] && sections=(links dpkg git)
+[[ ${#sections[@]} -eq 0 ]] && sections=(links dpkg git fastpath)
 for s in "${sections[@]}"; do
   case $s in
-    links|dpkg|git|apt) ;;
-    *) echo "unknown test: $s (links, dpkg, git, apt)" >&2; exit 2 ;;
+    links|dpkg|git|fastpath|apt) ;;
+    *) echo "unknown test: $s (links, dpkg, git, fastpath, apt)" >&2; exit 2 ;;
   esac
 done
 

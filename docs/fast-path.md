@@ -44,8 +44,14 @@ root's, and report calls the library answered itself. The result is kept in
 `files/linux/fastpath.properties`.
 
 Until the check has run, new processes use plain proot and the check runs in
-the background. Where it fails, the app keeps plain proot and Settings shows
-why. Settings → Fast path turns it off; turning it on again checks again.
+the background. Where it fails, the app keeps plain proot and Settings says
+so. Settings → Fast path turns it off; turning it on again checks again.
 
-`PAGURUS_BACKEND` in the guest is `proot-fastpath` or `proot`.
-`pagurus-selftest` and `pagurus-bench` print it.
+The check's command, output and result are in
+`/var/lib/pagurus/fast-path-check` in the guest. With `PROOT_FP_STATS`, the
+library prints why it stayed off (for example `off: not traced`), so the
+output says why a check failed; `pagurus-selftest fastpath` shows it.
+
+In the guest, `PAGURUS_BACKEND` is `proot-fastpath` or `proot`, and
+`PAGURUS_FASTPATH` is `on`, `off`, `checking` or `failed`.
+`pagurus-selftest` and `pagurus-bench` print the backend.
