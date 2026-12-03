@@ -28,7 +28,7 @@ performance work.
 
 `guest/pagurus-selftest` (installed as `/usr/local/bin/pagurus-selftest`)
 checks that what the environment emulates works, and prints PASS or FAIL per
-check:
+check. Every run first checks the umask (022, as on Debian), then:
 
 | Section | What |
 |---|---|

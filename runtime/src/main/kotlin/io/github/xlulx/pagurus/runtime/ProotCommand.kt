@@ -4,7 +4,7 @@ import java.io.File
 
 /**
  * The proot command (PROOT backend): fake root (`-0`), `--link2symlink` (no hard links in app data), and a guest
- * environment from scratch (`env -i`).
+ * environment from scratch (`env -i`, umask 022).
  */
 data class ProotCommand(
     /** libproot.so in the app's native library directory. */
@@ -32,6 +32,7 @@ data class ProotCommand(
         add("/usr/bin/env")
         add("-i")
         for ((key, value) in guestEnv) add("$key=$value")
+        addAll(UMASK_WRAPPER)
         addAll(command)
     }
 
@@ -45,6 +46,13 @@ data class ProotCommand(
     }
 
     companion object {
+        /**
+         * Android starts app processes with umask 077, which proot passes on: files would be private to their
+         * owner (dpkg-deb refuses such package directories, and non-root users cannot read them). Debian's 022
+         * instead, then the command.
+         */
+        val UMASK_WRAPPER = listOf("/bin/sh", "-c", "umask 022 && exec \"\$@\"", "sh")
+
         val DEFAULT_BINDS = listOf(
             "/dev",
             "/proc",

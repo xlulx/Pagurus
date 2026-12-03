@@ -15,7 +15,9 @@ class SelftestTest(unittest.TestCase):
     def run_selftest(self, *sections):
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(os.environ, PAGURUS_SELFTEST_DIR=str(Path(tmp) / "work"))
-            return subprocess.run(["bash", str(SCRIPT), *sections], env=env, capture_output=True, text=True)
+            # As the app starts it (see ProotCommand.UMASK_WRAPPER).
+            return subprocess.run(["bash", "-c", 'umask 022 && exec "$@"', "sh", "bash", str(SCRIPT), *sections],
+                                  env=env, capture_output=True, text=True)
 
     def test_syntax(self):
         subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
@@ -28,6 +30,14 @@ class SelftestTest(unittest.TestCase):
         self.assertIn("PASS  link: both names count 2 links", result.stdout)
         self.assertIn("PASS  git: local clone", result.stdout)
         self.assertIn("All checks passed.", result.stdout)
+
+    def test_android_umask_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, PAGURUS_SELFTEST_DIR=str(Path(tmp) / "work"))
+            result = subprocess.run(["bash", "-c", 'umask 077 && exec "$@"', "sh", "bash", str(SCRIPT), "links"],
+                                    env=env, capture_output=True, text=True)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("FAIL  env: umask is 022\n      expected '0022', got '0077'", result.stdout)
 
     def test_unknown_section(self):
         result = self.run_selftest("nope")
@@ -43,7 +53,8 @@ class SelftestTest(unittest.TestCase):
             copy = Path(tmp) / "selftest"
             copy.write_text(script)
             env = dict(os.environ, PAGURUS_SELFTEST_DIR=str(Path(tmp) / "work"))
-            result = subprocess.run(["bash", str(copy), "links"], env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", "-c", 'umask 022 && exec "$@"', "sh", "bash", str(copy), "links"],
+                                    env=env, capture_output=True, text=True)
         self.assertEqual(1, result.returncode)
         self.assertIn("FAIL  link: the count drops to 1\n      expected '7', got '1'", result.stdout)
         self.assertIn("Some checks failed.", result.stdout)

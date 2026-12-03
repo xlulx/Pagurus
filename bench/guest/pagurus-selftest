@@ -167,6 +167,8 @@ for s in "${sections[@]}"; do
 done
 
 echo "Pagurus self-test: backend ${PAGURUS_BACKEND:-unknown}, rootfs $(grep -s PAGURUS_ROOTFS_VERSION /etc/pagurus-release | cut -d= -f2), app ${PAGURUS_APP_VERSION:-unknown}"
+# Android's umask (077) would make new files private; the app sets Debian's.
+check "env: umask is 022" same "$(umask)" 0022
 for s in "${sections[@]}"; do "test_$s"; done
 if [[ $failed -eq 0 ]]; then echo "All checks passed."; else echo "Some checks failed."; fi
 exit $failed
