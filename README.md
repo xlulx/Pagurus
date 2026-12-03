@@ -140,6 +140,7 @@ adb/          Wireless debugging pairing, loopback adb, phantom process fix
 storage/      DocumentsProvider for the Linux home folder
 native/       C code built with CMake (by :runtime)
 rootfs/       Debian arm64 rootfs build (mmdebstrap) and its overlay
+docs/         Design notes (rootfs updates)
 third_party/  Code taken from other projects, unmodified (see THIRD_PARTY.md)
 patches/      Our changes to third_party code, as patch files
 ```

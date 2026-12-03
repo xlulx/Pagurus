@@ -9,6 +9,10 @@
     <string name="env_downloading">Downloading: %1$d of %2$d MB</string>
     <string name="env_run_test">Run test</string>
     <string name="env_remove">Remove</string>
+    <string name="env_update_available">Debian rootfs %1$s is available.</string>
+    <string name="env_update">Update</string>
+    <string name="env_update_title">Update the Linux environment?</string>
+    <string name="env_update_body">Pagurus downloads Debian rootfs %1$s and replaces the current one.\n\nYour home folder (/root) stays: your projects, conversations and the agent\'s sign-in.\n\nPackages you installed with apt and changes outside /root are removed; install them again afterwards. Open terminals and conversations are closed.</string>
     <string name="env_installing">Copying the archive…</string>
     <plurals name="env_unpacking">
         <item quantity="one">Unpacking: %1$d file</item>

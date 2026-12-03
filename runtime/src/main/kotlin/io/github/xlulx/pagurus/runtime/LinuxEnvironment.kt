@@ -60,22 +60,29 @@ class LinuxEnvironment(private val context: Context, private val sharedStorageEn
      * The rootfs to install: from the components catalog when it can be read, otherwise the one this app was
      * built with.
      */
-    fun rootfsComponent(): Component = try {
-        ComponentCatalog.fetch(appVersionCode())["rootfs"] ?: ComponentCatalog.BUILT_IN_ROOTFS
+    fun rootfsComponent(): Component = latestRootfs() ?: ComponentCatalog.BUILT_IN_ROOTFS
+
+    /** The catalog's rootfs for this app, or null when the catalog cannot be read. Blocking. */
+    fun latestRootfs(): Component? = try {
+        ComponentCatalog.fetch(appVersionCode())["rootfs"]
     } catch (e: Exception) {
-        ComponentCatalog.BUILT_IN_ROOTFS
+        null
     }
 
-    /** Downloads [rootfs] (resuming an earlier partial download) and installs it. */
+    /**
+     * Downloads [rootfs] (resuming an earlier partial download) and installs it; see [RootfsInstaller.install] for
+     * [beforeReplace].
+     */
     fun downloadAndInstall(
         rootfs: Component,
         download: Downloader.Progress? = null,
         unpack: RootfsArchive.Progress? = null,
+        beforeReplace: () -> Unit = {},
     ): RootfsInstaller.Installed {
         val file = File(File(context.cacheDir, "downloads"), rootfs.fileName)
         Downloader.download(rootfs.url, file, rootfs.size, download)
         try {
-            return installer.install(file, rootfs.sha256, rootfs.version, unpack)
+            return installer.install(file, rootfs.sha256, rootfs.version, unpack, beforeReplace)
         } catch (e: RootfsInstaller.ChecksumMismatchException) {
             // Do not resume from a corrupt file next time.
             file.delete()
@@ -86,12 +93,17 @@ class LinuxEnvironment(private val context: Context, private val sharedStorageEn
     }
 
     /** Installs the rootfs from a document the user picked (e.g. the release asset downloaded in a browser). */
-    fun installFromDocument(uri: Uri, expected: Component, progress: RootfsArchive.Progress? = null): RootfsInstaller.Installed {
+    fun installFromDocument(
+        uri: Uri,
+        expected: Component,
+        progress: RootfsArchive.Progress? = null,
+        beforeReplace: () -> Unit = {},
+    ): RootfsInstaller.Installed {
         val copy = File(context.cacheDir, expected.fileName)
         try {
             val input = context.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
             input.use { src -> copy.outputStream().use { src.copyTo(it, 1 shl 16) } }
-            return installer.install(copy, expected.sha256, expected.version, progress)
+            return installer.install(copy, expected.sha256, expected.version, progress, beforeReplace)
         } finally {
             copy.delete()
         }
@@ -113,6 +125,7 @@ class LinuxEnvironment(private val context: Context, private val sharedStorageEn
 
     private fun prepare(command: List<String>, terminal: Boolean): Launch {
         check(installer.installed() != null) { "the Linux environment is not installed" }
+        installer.migrate()
         GuestFiles.writeResolvConf(installer.rootfsDir, dnsServers())
         for (tool in GUEST_TOOLS) {
             context.assets.open(tool).use { GuestFiles.installTool(installer.rootfsDir, tool, it.readBytes()) }
@@ -121,9 +134,19 @@ class LinuxEnvironment(private val context: Context, private val sharedStorageEn
         return Launch(proot.argv(command), proot.hostEnv(System.getenv()), installer.rootfsDir.path)
     }
 
-    private companion object {
+    companion object {
+        /**
+         * Whether [latest] from the catalog is a newer rootfs than [installed]. Versions are numbers; a rootfs
+         * whose version is not one is never offered as an update.
+         */
+        fun updateAvailable(installed: RootfsInstaller.Installed, latest: Component): Boolean {
+            val from = installed.version.toIntOrNull() ?: return false
+            val to = latest.version.toIntOrNull() ?: return false
+            return to > from && latest.sha256 != installed.sha256
+        }
+
         /** Scripts from bench/guest, packaged as assets. */
-        val GUEST_TOOLS = listOf("pagurus-bench", "pagurus-selftest")
+        private val GUEST_TOOLS = listOf("pagurus-bench", "pagurus-selftest")
     }
 
     private fun dnsServers(): List<String> {

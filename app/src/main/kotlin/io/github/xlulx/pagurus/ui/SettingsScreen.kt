@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
@@ -31,9 +32,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +86,7 @@ fun SettingsRoute(
             storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
     }
+    LaunchedEffect(linux.state.installedVersion) { linux.checkForUpdate() }
     SettingsScreen(
         linux = linux.state,
         agent = agent.state,
@@ -96,6 +100,7 @@ fun SettingsRoute(
         onInstallFromFile = linux::installFromFile,
         onRunTest = linux::runTest,
         onRemove = linux::remove,
+        onUpdate = linux::update,
         onMaterialYou = settings::updateMaterialYou,
         sharedStorage = settings.sharedStorage,
         sharedStorageGranted = storageGranted,
@@ -127,6 +132,7 @@ fun SettingsScreen(
     onInstallFromFile: () -> Unit,
     onRunTest: () -> Unit,
     onRemove: () -> Unit,
+    onUpdate: () -> Unit,
     onMaterialYou: (Boolean) -> Unit,
     sharedStorage: Boolean,
     sharedStorageGranted: Boolean,
@@ -148,6 +154,7 @@ fun SettingsScreen(
 
         Section(stringResource(R.string.settings_linux), width) {
             LinuxSection(linux, onInstall, onInstallFromFile, onRunTest, onRemove)
+            linux.update?.let { RootfsUpdateRow(it, enabled = linux.busy == null, onUpdate = onUpdate) }
             if (linux.installedVersion != null) {
                 SharedStorageRow(sharedStorage, sharedStorageGranted, onSharedStorage, onAllowSharedStorage)
             }
@@ -241,6 +248,34 @@ fun LinuxSection(
     }
 }
 
+/** A newer rootfs in the catalog, and updating to it once the user confirms what stays and what goes. */
+@Composable
+fun RootfsUpdateRow(version: String, enabled: Boolean, onUpdate: () -> Unit) {
+    var confirming by rememberSaveable { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            stringResource(R.string.env_update_available, version),
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f),
+        )
+        Button(onClick = { confirming = true }, enabled = enabled) { Text(stringResource(R.string.env_update)) }
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text(stringResource(R.string.env_update_title)) },
+            text = { Text(stringResource(R.string.env_update_body, version)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirming = false
+                    onUpdate()
+                }) { Text(stringResource(R.string.env_update)) }
+            },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+}
+
 /** The switch for shared storage at /sdcard, and the permission it needs. */
 @Composable
 fun SharedStorageRow(enabled: Boolean, granted: Boolean, onEnabled: (Boolean) -> Unit, onAllow: () -> Unit) {
@@ -313,14 +348,14 @@ private fun busyText(busy: Busy): String = when (busy) {
 private fun SettingsScreenPreview() {
     PagurusTheme {
         SettingsScreen(
-            linux = LinuxUiState(installedVersion = "1"),
+            linux = LinuxUiState(installedVersion = "3", update = "4"),
             agent = AgentUiState(AgentStatus(true, "2.1.333 (Claude Code)", true, "claude.ai")),
             onSignOut = {}, onCheckAgent = {},
             materialYou = false,
             phantom = PhantomProcesses.Status.ACTIVE,
             version = "0.0.0-dev",
             nativeInfo = "native: ok",
-            onInstall = {}, onInstallFromFile = {}, onRunTest = {}, onRemove = {}, onMaterialYou = {},
+            onInstall = {}, onInstallFromFile = {}, onRunTest = {}, onRemove = {}, onUpdate = {}, onMaterialYou = {},
             sharedStorage = true, sharedStorageGranted = false, onSharedStorage = {}, onAllowSharedStorage = {},
             onOpenDeveloperOptions = {},
         )

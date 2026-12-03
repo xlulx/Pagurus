@@ -12,10 +12,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
+import io.github.xlulx.pagurus.terminal.TerminalTabs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** A long-running step, shown while it runs. */
@@ -31,6 +34,8 @@ sealed interface Busy {
 /** The Linux environment as the screens show it. */
 data class LinuxUiState(
     val installedVersion: String? = null,
+    /** A newer rootfs version in the catalog. */
+    val update: String? = null,
     val busy: Busy? = null,
     val output: String = "",
 )
@@ -45,6 +50,38 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
 
     /** Set by [rememberLinuxController]: opens the system file picker. */
     internal var pickArchive: () -> Unit = {}
+
+    /** Set by [rememberLinuxController]: closes terminals and conversations, which use the rootfs. Main thread. */
+    internal var stopSessions: () -> Unit = {}
+
+    private var checkedForUpdate = false
+
+    /** Looks in the catalog for a newer rootfs, once; offline it quietly does nothing. */
+    fun checkForUpdate() {
+        if (checkedForUpdate || state.installedVersion == null) return
+        checkedForUpdate = true
+        scope.launch {
+            val installed = environment.installer.installed() ?: return@launch
+            val latest = withContext(Dispatchers.IO) { environment.latestRootfs() } ?: return@launch
+            if (LinuxEnvironment.updateAvailable(installed, latest)) state = state.copy(update = latest.version)
+        }
+    }
+
+    /**
+     * Replaces the rootfs with the catalog's newer one. The home folder stays; terminals and conversations are
+     * closed just before the swap.
+     */
+    fun update() = work(Busy.Checking) {
+        val rootfs = environment.latestRootfs() ?: throw IOException("the components catalog cannot be read")
+        state = state.copy(busy = Busy.Downloading(0, rootfs.size))
+        val installed = environment.downloadAndInstall(
+            rootfs,
+            download = { done, total -> state = state.copy(busy = Busy.Downloading(done, total)) },
+            unpack = { count -> state = state.copy(busy = Busy.Unpacking(count)) },
+            beforeReplace = { runBlocking(Dispatchers.Main) { stopSessions() } },
+        )
+        "Updated to rootfs ${installed.version} (${installed.sha256.take(12)}…)"
+    }
 
     /** Downloads the current rootfs from the components catalog and installs it. */
     fun install() = work(Busy.Checking) {
@@ -63,9 +100,9 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
     internal fun installFromDocument(uri: Uri) = work(Busy.Checking) {
         val expected = environment.rootfsComponent()
         state = state.copy(busy = Busy.Copying)
-        val installed = environment.installFromDocument(uri, expected) { count ->
+        val installed = environment.installFromDocument(uri, expected, progress = { count ->
             state = state.copy(busy = Busy.Unpacking(count))
-        }
+        })
         "Installed rootfs ${installed.version} (${installed.sha256.take(12)}…)"
     }
 
@@ -91,7 +128,8 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
             } catch (e: Exception) {
                 "Failed: ${e.message ?: e.javaClass.simpleName}"
             }
-            state = state.copy(busy = null, output = output, installedVersion = environment.installer.installed()?.version)
+            val version = environment.installer.installed()?.version
+            state = state.copy(busy = null, output = output, installedVersion = version, update = state.update?.takeIf { it != version })
         }
     }
 
@@ -119,5 +157,9 @@ fun rememberLinuxController(): LinuxController {
         if (uri != null) controller.installFromDocument(uri)
     }
     controller.pickArchive = { picker.launch(arrayOf("application/x-xz", "application/octet-stream", "*/*")) }
+    controller.stopSessions = {
+        TerminalTabs.closeAll()
+        ChatController.existing()?.close()
+    }
     return controller
 }
