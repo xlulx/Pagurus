@@ -21,6 +21,15 @@ class AppSettings(context: Context) {
     var terminalFontSize by mutableIntStateOf(prefs.getInt(KEY_FONT_SIZE, FontSize.DEFAULT))
         private set
 
+    /** Shared storage at /sdcard in Linux; it also needs the permission. */
+    var sharedStorage by mutableStateOf(prefs.getBoolean(KEY_SHARED_STORAGE, false))
+        private set
+
+    fun updateSharedStorage(enabled: Boolean) {
+        sharedStorage = enabled
+        prefs.edit { putBoolean(KEY_SHARED_STORAGE, enabled) }
+    }
+
     fun updateMaterialYou(enabled: Boolean) {
         materialYou = enabled
         prefs.edit { putBoolean(KEY_MATERIAL_YOU, enabled) }
@@ -34,6 +43,7 @@ class AppSettings(context: Context) {
     companion object {
         private const val KEY_MATERIAL_YOU = "material_you"
         private const val KEY_FONT_SIZE = "terminal_font_size"
+        private const val KEY_SHARED_STORAGE = "shared_storage"
         private const val KEY_AGENT_MODEL = "agent_model"
         private const val KEY_AGENT_MODE = "agent_permission_mode"
         private const val KEY_AGENT_EFFORT = "agent_effort"
@@ -67,6 +77,9 @@ class AppSettings(context: Context) {
                 }
             }
         }
+
+        /** Whether the user turned shared storage on, for code without an [AppSettings]. */
+        fun sharedStorage(context: Context): Boolean = prefs(context).getBoolean(KEY_SHARED_STORAGE, false)
 
         private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
     }

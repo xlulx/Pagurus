@@ -36,6 +36,13 @@ on your device to answer you (files, command output) are sent to Anthropic
 and handled under [Anthropic's privacy policy](https://www.anthropic.com/legal/privacy).
 Pagurus does not see or store them anywhere else.
 
+## Shared storage
+
+If you turn on **Shared storage** in Settings and allow access, your files in
+the device's shared storage are available at /sdcard in the Linux environment.
+Programs you run there, and the agent, can read and change them; what the
+agent reads is sent to Anthropic as described above. It is off by default.
+
 ## Device control over adb
 
 Not in the app yet. When it comes, it will be off by default. When you turn it on, the agent can run adb commands on your
@@ -86,6 +93,14 @@ vermek için cihazınızda okuduğu her şey (dosyalar, komut çıktıları)
 Anthropic'e gönderilir ve
 [Anthropic'in gizlilik politikasına](https://www.anthropic.com/legal/privacy)
 göre işlenir. Pagurus bunları görmez ve başka bir yerde saklamaz.
+
+## Paylaşılan depolama
+
+Ayarlar'da **Shared storage** seçeneğini açar ve erişim izni verirseniz,
+cihazın paylaşılan depolamasındaki dosyalarınız Linux ortamında /sdcard
+altında görünür. Orada çalıştırdığınız programlar ve ajan bu dosyaları
+okuyabilir ve değiştirebilir; ajanın okudukları yukarıda anlatıldığı gibi
+Anthropic'e gönderilir. Varsayılan olarak kapalıdır.
 
 ## adb ile cihaz yönetimi
 

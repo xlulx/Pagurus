@@ -1,5 +1,6 @@
 package io.github.xlulx.pagurus.ui
 
+import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -105,11 +106,15 @@ echo; echo "\$ getent hosts deb.debian.org"; getent hosts deb.debian.org || echo
     }
 }
 
+/** The Linux environment with the user's settings. */
+fun linuxEnvironment(context: Context): LinuxEnvironment =
+    LinuxEnvironment(context) { AppSettings.sharedStorage(context) }
+
 @Composable
 fun rememberLinuxController(): LinuxController {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val controller = remember { LinuxController(LinuxEnvironment(context.applicationContext), scope) }
+    val controller = remember { LinuxController(linuxEnvironment(context.applicationContext), scope) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) controller.installFromDocument(uri)
     }

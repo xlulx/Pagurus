@@ -6,8 +6,11 @@ import android.net.Uri
 import java.io.File
 import java.io.IOException
 
-/** The app's Linux environment: where it lives, installing it, starting processes in it. */
-class LinuxEnvironment(private val context: Context) {
+/**
+ * The app's Linux environment: where it lives, installing it, starting processes in it. [sharedStorageEnabled]: the
+ * user's choice to have shared storage at /sdcard (it also needs the permission).
+ */
+class LinuxEnvironment(private val context: Context, private val sharedStorageEnabled: () -> Boolean = { false }) {
     /** A command line and the environment to start it with, e.g. in a PTY. */
     data class Launch(val argv: List<String>, val env: Map<String, String>, val cwd: String)
 
@@ -24,9 +27,13 @@ class LinuxEnvironment(private val context: Context) {
         tmpDir = File(context.cacheDir, "proot-tmp").apply { mkdirs() },
         rootfs = installer.rootfsDir,
         binds = (if (terminal) ProotCommand.TERMINAL_BINDS else ProotCommand.DEFAULT_BINDS) +
-            ProcFakes.binds(File(baseDir, "proc")),
+            ProcFakes.binds(File(baseDir, "proc")) +
+            listOfNotNull(SharedStorage.bind(sharedStorageEnabled(), SharedStorage.granted(context), SharedStorage.directory())),
         guestEnv = ProotCommand.DEFAULT_GUEST_ENV + deviceEnv(),
     )
+
+    /** Whether new processes see shared storage at /sdcard. */
+    fun sharedStorageAvailable(): Boolean = sharedStorageEnabled() && SharedStorage.granted(context)
 
     /** What tools in the guest (e.g. pagurus-bench, pagurus-selftest) may report about the device. */
     private fun deviceEnv(): Map<String, String> = mapOf(
