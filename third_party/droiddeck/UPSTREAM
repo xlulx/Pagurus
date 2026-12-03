@@ -25,4 +25,5 @@ watch:
   of the app's uid show as root's, calls meeting link2symlink's .l2s files and
   calls that change files go to proot.
 - 0003-fastpath-say-why-it-is-off.patch: with PROOT_FP_STATS, the fast path
-  library prints why it stayed off in a process, or that it went off.
+  library prints why it stayed off in a process, or that it went off, and
+  prints its statistics to a copy of stderr (programs may close stderr first).
