@@ -39,3 +39,6 @@ sudo apt-get install mmdebstrap qemu-user-static binfmt-support arch-test
 arch-test arm64        # must print "arm64: ok"
 sudo rootfs/build.sh /tmp/rootfs 1
 ```
+
+How installed apps update to a new version, keeping `/root`:
+[docs/rootfs-updates.md](../docs/rootfs-updates.md).

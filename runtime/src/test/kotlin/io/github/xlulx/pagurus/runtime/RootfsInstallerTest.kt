@@ -58,18 +58,134 @@ class RootfsInstallerTest {
     }
 
     @Test
-    fun `installing again replaces the rootfs`() {
+    fun `installing again replaces the rootfs but keeps the home folder`() {
         val (first, firstSha) = archive("first")
         installer.install(first, firstSha, "1")
-        File(base, "rootfs/root/leftover").apply { parentFile!!.mkdirs(); writeText("x") }
-        val (second, secondSha) = archive("second")
+        File(base, "rootfs/root/project/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
+        File(base, "rootfs/etc/changed").writeText("x")
+        val second = TestArchive.minimalRootfs("second").dir("./root").file("./root/.profile", "new image")
+            .writeTo(File(tmp.root, "second.tar.xz"))
 
-        installer.install(second, secondSha, "2")
+        installer.install(second, FileTrees.sha256(second), "2")
 
         assertEquals("2", installer.installed()?.version)
         assertEquals("#!bash second", File(base, "rootfs/usr/bin/bash").readText())
-        assertFalse(File(base, "rootfs/root/leftover").exists())
-        assertFalse(File(base, "rootfs.old").exists())
+        assertEquals("mine", File(base, "rootfs/root/project/notes").readText())
+        // The user's home replaces the image's, and nothing else of the old rootfs stays.
+        assertFalse(File(base, "rootfs/root/.profile").exists())
+        assertFalse(File(base, "rootfs/etc/changed").exists())
+        assertEquals(listOf("rootfs", "rootfs.properties"), base.list()!!.sorted())
+    }
+
+    @Test
+    fun `the first install has the image's home folder`() {
+        val image = TestArchive.minimalRootfs().dir("./root").file("./root/.profile", "image").writeTo(File(tmp.root, "a.tar.xz"))
+        installer.install(image, FileTrees.sha256(image), "1")
+        assertEquals("image", File(base, "rootfs/root/.profile").readText())
+    }
+
+    @Test
+    fun `a home folder left by an install cut short is the one kept`() {
+        val (first, firstSha) = archive("first")
+        installer.install(first, firstSha, "1")
+        // Cut short after the home was moved aside: no marker, and the user's home in home.keep.
+        File(base, "rootfs.properties").delete()
+        File(base, "home.keep/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
+        File(base, "rootfs/root/other").apply { parentFile!!.mkdirs(); writeText("not the user's") }
+        assertNull(installer.installed())
+
+        val (second, secondSha) = archive("second")
+        installer.install(second, secondSha, "2")
+
+        assertEquals("mine", File(base, "rootfs/root/notes").readText())
+        assertFalse(File(base, "rootfs/root/other").exists())
+        assertFalse(File(base, "home.keep").exists())
+    }
+
+    @Test
+    fun `beforeReplace runs once the new rootfs is unpacked, while the old one is untouched`() {
+        val (first, firstSha) = archive("first")
+        installer.install(first, firstSha, "1")
+        File(base, "rootfs/root/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
+        val (second, secondSha) = archive("second")
+        var ran = 0
+        installer.install(second, secondSha, "2") {
+            ran++
+            assertEquals("1", installer.installed()?.version)
+            assertEquals("#!bash first", File(base, "rootfs/usr/bin/bash").readText())
+            assertEquals("mine", File(base, "rootfs/root/notes").readText())
+            assertTrue(File(base, "rootfs.staging/usr/bin/bash").isFile)
+        }
+        assertEquals(1, ran)
+    }
+
+    @Test
+    fun `if beforeReplace fails, the installed rootfs and its home stay`() {
+        val (first, firstSha) = archive("first")
+        installer.install(first, firstSha, "1")
+        File(base, "rootfs/root/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
+        val (second, secondSha) = archive("second")
+
+        assertThrows(IllegalStateException::class.java) {
+            installer.install(second, secondSha, "2") { throw IllegalStateException("busy") }
+        }
+        assertEquals("1", installer.installed()?.version)
+        assertEquals("mine", File(base, "rootfs/root/notes").readText())
+        assertEquals(listOf("rootfs", "rootfs.properties"), base.list()!!.sorted())
+    }
+
+    @Test
+    fun `the format is recorded, and a rootfs from before formats is format 1`() {
+        val (file, sha) = archive()
+        installer.install(file, sha, "1")
+        assertEquals(RootfsInstaller.FORMAT, installer.installed()?.format)
+        File(base, "rootfs.properties").writeText("version=1\nsha256=$sha\n")
+        assertEquals(1, installer.installed()?.format)
+    }
+
+    @Test
+    fun `migrate runs each newer step once, in order`() {
+        val (file, sha) = archive()
+        installer.install(file, sha, "1")
+        val ran = mutableListOf<Int>()
+        val steps = mapOf<Int, (File) -> Unit>(
+            1 to { ran += 1 },
+            2 to { ran += 2 },
+            3 to { root -> ran += 3; assertEquals(File(base, "rootfs"), root) },
+        )
+
+        installer.migrate(steps)
+        assertEquals(listOf(2, 3), ran)
+        assertEquals(3, installer.installed()?.format)
+        assertEquals("1", installer.installed()?.version)
+
+        installer.migrate(steps)
+        assertEquals(listOf(2, 3), ran)
+    }
+
+    @Test
+    fun `a failed migration step is retried next time`() {
+        val (file, sha) = archive()
+        installer.install(file, sha, "1")
+        var fail = true
+        val steps = mapOf<Int, (File) -> Unit>(2 to { if (fail) throw java.io.IOException("no") })
+        assertThrows(java.io.IOException::class.java) { installer.migrate(steps) }
+        assertEquals(1, installer.installed()?.format)
+        fail = false
+        installer.migrate(steps)
+        assertEquals(2, installer.installed()?.format)
+    }
+
+    @Test
+    fun `an update is offered only for a newer numbered rootfs`() {
+        fun latest(version: String, sha: String = "b") = Component("rootfs", version, "https://x/r.tar.xz", sha, 1)
+        val installed = RootfsInstaller.Installed("3", "a")
+        assertTrue(LinuxEnvironment.updateAvailable(installed, latest("4")))
+        assertFalse(LinuxEnvironment.updateAvailable(installed, latest("3")))
+        assertFalse(LinuxEnvironment.updateAvailable(installed, latest("2")))
+        assertFalse(LinuxEnvironment.updateAvailable(installed, latest("4", sha = "a")))
+        assertFalse(LinuxEnvironment.updateAvailable(installed, latest("next")))
+        assertFalse(LinuxEnvironment.updateAvailable(RootfsInstaller.Installed("test", "a"), latest("4")))
     }
 
     /**
@@ -96,6 +212,7 @@ class RootfsInstallerTest {
     fun `uninstall removes everything`() {
         val (file, sha) = archive()
         installer.install(file, sha, "1")
+        File(base, "home.keep/notes").apply { parentFile!!.mkdirs(); writeText("x") }
         installer.uninstall()
         assertNull(installer.installed())
         assertTrue(base.list()!!.isEmpty())
