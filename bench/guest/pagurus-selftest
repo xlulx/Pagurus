@@ -1,0 +1,174 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Pagurus self-test, run inside the Linux environment. The app installs it as
+# /usr/local/bin/pagurus-selftest.
+#
+#   pagurus-selftest [links] [dpkg] [git] [apt]
+#
+# Checks that what the environment emulates works: hard links (Android does
+# not allow them in app data, so proot turns them into symlinks to hidden
+# .l2s files), dpkg installing, upgrading and removing a package, and git
+# (local clone, gc, fsck). "apt" reinstalls a small package from the Debian
+# mirror and needs the network. Without arguments it runs links, dpkg and
+# git. Prints PASS or FAIL per check; exits 1 if any check failed.
+#
+# PAGURUS_SELFTEST_DIR: where to work (default: a new directory in /tmp).
+set -u
+
+failed=0
+pass() { printf 'PASS  %s\n' "$1"; }
+fail() { printf 'FAIL  %s\n' "$1"; failed=1; }
+# check NAME COMMAND...: PASS if COMMAND succeeds; on failure, shows its output.
+check() {
+  local name=$1 out; shift
+  if out=$("$@" 2>&1); then pass "$name"; else fail "$name"; [[ -n $out ]] && printf '%s\n' "$out" | sed 's/^/      /' | tail -n 20; fi
+}
+same() { [[ $1 == "$2" ]] || { echo "expected '$2', got '$1'"; return 1; }; }
+links() { stat -c %h "$1"; }
+
+work=${PAGURUS_SELFTEST_DIR:-$(mktemp -d /tmp/pagurus-selftest.XXXXXX)}
+mkdir -p "$work"
+cleanup() { [[ -z ${PAGURUS_SELFTEST_DIR:-} ]] && rm -rf "$work"; }
+trap cleanup EXIT
+
+test_links() {
+  local d=$work/links
+  rm -rf "$d"; mkdir -p "$d" && cd "$d" || return
+  echo one > a
+  check "link: ln creates a hard link" ln a b
+  check "link: both names count 2 links" same "$(links a) $(links b)" "2 2"
+  check "link: a hard link looks like a regular file" test -f b -a ! -L b
+  echo two >> b
+  check "link: a write shows under both names" same "$(cat a)" "$(printf 'one\ntwo')"
+  rm a
+  check "link: the other name survives removal" same "$(cat b 2>&1)" "$(printf 'one\ntwo')"
+  check "link: the count drops to 1" same "$(links b)" 1
+  echo other > c
+  ln b d
+  check "link: rename over a file" mv d c
+  check "link: the renamed link keeps its content" same "$(cat c 2>&1)" "$(printf 'one\ntwo')"
+  rm -f b c
+  check "link: removing every name leaves nothing behind" same "$(ls -A)" ""
+  mkdir src && echo x > src/f
+  check "link: cp -l" cp -al src copy
+  chmod 600 copy/f
+  check "link: chmod shows under both names" same "$(stat -c %a src/f)" 600
+  cd "$work" || return
+}
+
+# A package in two versions, to install, upgrade (dpkg keeps the old files
+# as hard-linked backups until the new ones are in place) and remove.
+package_tree() {
+  local version=$1 dir=$work/deb/pagurus-selftest-$1
+  mkdir -p "$dir/DEBIAN" "$dir/usr/share/pagurus-selftest"
+  cat > "$dir/DEBIAN/control" <<EOF
+Package: pagurus-selftest
+Version: $version
+Architecture: all
+Maintainer: Pagurus <selftest@invalid>
+Description: Pagurus self-test package
+ Installed and removed by pagurus-selftest.
+EOF
+  echo "version $version" > "$dir/usr/share/pagurus-selftest/version"
+  for i in $(seq 50); do echo "$version $i" > "$dir/usr/share/pagurus-selftest/file$i"; done
+}
+
+dpkg_deb_build() {
+  local v
+  for v in 1.0 2.0; do
+    # A failed build can leave a cut-off file behind.
+    dpkg-deb --root-owner-group -b "$work/deb/pagurus-selftest-$v" "$work/deb/pagurus-selftest_$v.deb" >/dev/null ||
+      { rm -f "$work"/deb/*.deb; return 1; }
+  done
+}
+
+# The same .deb without dpkg-deb: plain tar from inside each directory, and
+# the ar container written here (binutils may not be installed).
+pack_deb() {
+  local dir=$1 out=$2 tmp=$work/deb/parts m size
+  rm -rf "$tmp"; mkdir -p "$tmp"
+  echo 2.0 > "$tmp/debian-binary"
+  tar --owner=0 --group=0 -C "$dir/DEBIAN" -czf "$tmp/control.tar.gz" . || return
+  tar --owner=0 --group=0 --exclude=./DEBIAN -C "$dir" -czf "$tmp/data.tar.gz" . || return
+  {
+    printf '!<arch>\n'
+    for m in debian-binary control.tar.gz data.tar.gz; do
+      size=$(stat -c %s "$tmp/$m")
+      printf '%-16s%-12s%-6s%-6s%-8s%-10s`\n' "$m" 0 0 0 100644 "$size"
+      cat "$tmp/$m"
+      if (( size % 2 )); then printf '\n'; fi
+    done
+  } > "$out"
+}
+
+test_dpkg() {
+  if dpkg -s pagurus-selftest >/dev/null 2>&1; then dpkg --purge pagurus-selftest >/dev/null 2>&1; fi
+  rm -rf "$work/deb"; mkdir -p "$work/deb"
+  package_tree 1.0; package_tree 2.0
+  check "dpkg: dpkg-deb builds a package" dpkg_deb_build
+  # Without dpkg-deb's packages, the checks below still run on these.
+  local v
+  for v in 1.0 2.0; do
+    [[ -s $work/deb/pagurus-selftest_$v.deb ]] || pack_deb "$work/deb/pagurus-selftest-$v" "$work/deb/pagurus-selftest_$v.deb"
+  done
+  check "dpkg: install" dpkg -i "$work/deb/pagurus-selftest_1.0.deb"
+  check "dpkg: installed files" same "$(cat /usr/share/pagurus-selftest/version 2>&1)" "version 1.0"
+  check "dpkg: upgrade" dpkg -i "$work/deb/pagurus-selftest_2.0.deb"
+  check "dpkg: upgraded files" same "$(cat /usr/share/pagurus-selftest/version /usr/share/pagurus-selftest/file50 2>&1)" "$(printf 'version 2.0\n2.0 50')"
+  check "dpkg: no backups left" same "$(ls -A /usr/share/pagurus-selftest | grep dpkg)" ""
+  check "dpkg: verify" same "$(dpkg --verify pagurus-selftest 2>&1)" ""
+  check "dpkg: downgrade" dpkg -i "$work/deb/pagurus-selftest_1.0.deb"
+  check "dpkg: purge" dpkg --purge pagurus-selftest
+  check "dpkg: files removed" test ! -e /usr/share/pagurus-selftest
+  check "dpkg: database consistent" same "$(dpkg --audit 2>&1)" ""
+}
+
+g=(git -c user.name=selftest -c user.email=selftest@invalid -c init.defaultBranch=main -c gc.auto=0)
+git_history() {
+  "${g[@]}" init -q repo || return
+  local c f
+  for c in $(seq 20); do
+    for f in $(seq 20); do echo "$c $f" > "repo/f$f"; done
+    "${g[@]}" -C repo add -A && "${g[@]}" -C repo commit -qm "commit $c" || return
+  done
+}
+
+test_git() {
+  local d=$work/git
+  rm -rf "$d"; mkdir -p "$d" && cd "$d" || return
+  check "git: init and commit" git_history
+  # A local clone hard-links the objects.
+  check "git: local clone" "${g[@]}" clone -q repo clone
+  check "git: gc --aggressive" "${g[@]}" -C clone gc -q --aggressive --prune=now
+  check "git: gc in the original" "${g[@]}" -C repo gc -q --prune=now
+  check "git: fsck (clone)" "${g[@]}" -C clone fsck --full --no-progress
+  check "git: fsck (original)" "${g[@]}" -C repo fsck --full --no-progress
+  check "git: history intact" same "$("${g[@]}" -C clone rev-list --count HEAD 2>&1)" 20
+  check "git: checkout an old commit" "${g[@]}" -C clone checkout -q HEAD~10
+  check "git: worktree clean" same "$("${g[@]}" -C clone status --porcelain 2>&1)" ""
+  cd "$work" || return
+}
+
+test_apt() {
+  check "apt: update" apt-get update -q
+  check "apt: reinstall a package" apt-get install -y -q --reinstall less
+  check "apt: the package works" less --version
+  check "apt: database consistent" same "$(dpkg --audit 2>&1)" ""
+}
+
+sections=("$@")
+[[ ${#sections[@]} -eq 0 ]] && sections=(links dpkg git)
+for s in "${sections[@]}"; do
+  case $s in
+    links|dpkg|git|apt) ;;
+    *) echo "unknown test: $s (links, dpkg, git, apt)" >&2; exit 2 ;;
+  esac
+done
+
+echo "Pagurus self-test: backend ${PAGURUS_BACKEND:-unknown}, rootfs $(grep -s PAGURUS_ROOTFS_VERSION /etc/pagurus-release | cut -d= -f2), app ${PAGURUS_APP_VERSION:-unknown}"
+# Android's umask (077) would make new files private; the app sets Debian's.
+check "env: umask is 022" same "$(umask)" 0022
+for s in "${sections[@]}"; do "test_$s"; done
+if [[ $failed -eq 0 ]]; then echo "All checks passed."; else echo "Some checks failed."; fi
+exit $failed

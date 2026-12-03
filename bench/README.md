@@ -23,3 +23,23 @@ in `results/`, named `DEVICE-BACKEND-DATE.json`.
 
 More benchmarks (ripgrep, npm, pip, a Gradle build) come with the
 performance work.
+
+## Self-test
+
+`guest/pagurus-selftest` (installed as `/usr/local/bin/pagurus-selftest`)
+checks that what the environment emulates works, and prints PASS or FAIL per
+check. Every run first checks the umask (022, as on Debian), then:
+
+| Section | What |
+|---|---|
+| `links` | hard links, which proot's `--link2symlink` turns into symlinks to hidden `.l2s` files: link counts, writes, removal, rename, `cp -l`, `chmod` |
+| `dpkg` | building a package with `dpkg-deb`, then installing, upgrading, downgrading and purging it |
+| `git` | commits, a local clone (which hard-links objects), `gc --aggressive`, `fsck` |
+| `apt` | `apt-get update` and reinstalling `less` (needs the network) |
+
+```bash
+pagurus-selftest              # links, dpkg and git
+pagurus-selftest apt          # one section
+```
+
+It exits with 1 if a check failed. Its output is useful in a bug report.

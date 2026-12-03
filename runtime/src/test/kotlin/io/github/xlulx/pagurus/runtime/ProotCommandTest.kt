@@ -30,7 +30,15 @@ class ProotCommandTest {
         val env = argv.indexOf("/usr/bin/env")
         assertEquals("-i", argv[env + 1])
         assertTrue(argv.subList(env, argv.size).contains("HOME=/root"))
-        assertEquals(listOf("/bin/bash", "-c", "true"), argv.takeLast(3))
+        assertEquals(ProotCommand.UMASK_WRAPPER + listOf("/bin/bash", "-c", "true"), argv.takeLast(7))
+    }
+
+    @Test
+    fun `the command runs with umask 022 and its arguments unchanged`() {
+        val process = ProcessBuilder(ProotCommand.UMASK_WRAPPER + listOf("/bin/sh", "-c", "umask; printf '%s|' \"\$@\"", "x", "a b", "\$HOME", "")).start()
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals(0, process.waitFor())
+        assertEquals("0022\na b|\$HOME||", output)
     }
 
     @Test
