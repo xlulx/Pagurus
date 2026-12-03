@@ -28,7 +28,7 @@ class LinuxEnvironment(private val context: Context) {
         guestEnv = ProotCommand.DEFAULT_GUEST_ENV + deviceEnv(),
     )
 
-    /** What tools in the guest (e.g. pagurus-bench) may report about the device. */
+    /** What tools in the guest (e.g. pagurus-bench, pagurus-selftest) may report about the device. */
     private fun deviceEnv(): Map<String, String> = mapOf(
         "PAGURUS_BACKEND" to "proot",
         "PAGURUS_DEVICE" to "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
@@ -116,7 +116,7 @@ class LinuxEnvironment(private val context: Context) {
 
     private companion object {
         /** Scripts from bench/guest, packaged as assets. */
-        val GUEST_TOOLS = listOf("pagurus-bench")
+        val GUEST_TOOLS = listOf("pagurus-bench", "pagurus-selftest")
     }
 
     private fun dnsServers(): List<String> {
