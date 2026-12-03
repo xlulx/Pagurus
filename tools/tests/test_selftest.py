@@ -25,11 +25,16 @@ class SelftestTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("git"), "git is not installed")
     def test_links_and_git_pass_on_a_plain_file_system(self):
         result = self.run_selftest("links", "git")
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertNotIn("FAIL", result.stdout)
+        failed = [line for line in result.stdout.splitlines() if line.startswith("FAIL")]
+        if os.geteuid() == 0:
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertEqual([], failed)
+            self.assertIn("All checks passed.", result.stdout)
+        else:
+            # Without proot's fake root, files are the user's and chown is refused.
+            self.assertEqual(["FAIL  env: files look like root's", "FAIL  env: chown succeeds"], failed)
         self.assertIn("PASS  link: both names count 2 links", result.stdout)
         self.assertIn("PASS  git: local clone", result.stdout)
-        self.assertIn("All checks passed.", result.stdout)
 
     def test_android_umask_fails(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -28,7 +28,8 @@ performance work.
 
 `guest/pagurus-selftest` (installed as `/usr/local/bin/pagurus-selftest`)
 checks that what the environment emulates works, and prints PASS or FAIL per
-check. Every run first checks the umask (022, as on Debian), then:
+check. Every run first checks the umask (022, as on Debian) and the fake root
+(files look like root's, `chown` succeeds), then:
 
 | Section | What |
 |---|---|
@@ -43,3 +44,7 @@ pagurus-selftest apt          # one section
 ```
 
 It exits with 1 if a check failed. Its output is useful in a bug report.
+
+Both tools print the backend (`PAGURUS_BACKEND`: `proot-fastpath` or
+`proot`). To compare the two, run them again with Settings → Fast path off,
+in a new terminal.
