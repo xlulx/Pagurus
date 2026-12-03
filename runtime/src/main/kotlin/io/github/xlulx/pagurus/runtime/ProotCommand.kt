@@ -3,8 +3,8 @@ package io.github.xlulx.pagurus.runtime
 import java.io.File
 
 /**
- * The proot command (PROOT backend): fake root (`-0`), `--link2symlink` (no hard links in app data), and a guest
- * environment from scratch (`env -i`, umask 022).
+ * The proot command: fake root (`-0`), `--link2symlink` (no hard links in app data), and a guest environment from
+ * scratch (`env -i`, umask 022). With [fastPath], the guest gets what the fast path library needs (see [FastPath]).
  */
 data class ProotCommand(
     /** libproot.so in the app's native library directory. */
@@ -17,7 +17,14 @@ data class ProotCommand(
     val cwd: String = "/root",
     val binds: List<String> = DEFAULT_BINDS,
     val guestEnv: Map<String, String> = DEFAULT_GUEST_ENV,
+    val fastPath: FastPath.Ids? = null,
 ) {
+    /** The fast path is left out when a bind cannot be passed to it ('|' separates them). */
+    val backend: RuntimeBackend
+        get() = if (fastPath != null && binds.none { '|' in it }) RuntimeBackend.PROOT_FASTPATH else RuntimeBackend.PROOT
+
+    private val fastPathKey: String by lazy { FastPath.key(rootfs.path, binds) }
+
     /** The full command line: proot, its options, then [command] inside the guest. */
     fun argv(command: List<String>): List<String> = buildList {
         add(proot.path)
@@ -32,6 +39,9 @@ data class ProotCommand(
         add("/usr/bin/env")
         add("-i")
         for ((key, value) in guestEnv) add("$key=$value")
+        if (backend == RuntimeBackend.PROOT_FASTPATH && fastPath != null) {
+            for ((key, value) in FastPath.guestEnv(rootfs.path, binds, fastPathKey, fastPath)) add("$key=$value")
+        }
         addAll(UMASK_WRAPPER)
         addAll(command)
     }
@@ -40,9 +50,11 @@ data class ProotCommand(
     fun hostEnv(base: Map<String, String>): Map<String, String> = buildMap {
         putAll(base)
         // Android or a parent process may set these; they must not reach proot.
-        for (key in listOf("LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT")) remove(key)
+        for (key in listOf("LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", FastPath.PROOT_ENV)) remove(key)
         put("PROOT_LOADER", loader.path)
         put("PROOT_TMP_DIR", tmpDir.path)
+        // The library in the guest checks that its tracer has this before it skips proot.
+        if (backend == RuntimeBackend.PROOT_FASTPATH) put(FastPath.PROOT_ENV, fastPathKey)
     }
 
     companion object {

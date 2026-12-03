@@ -3,25 +3,43 @@ package io.github.xlulx.pagurus.runtime
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.system.Os
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * The app's Linux environment: where it lives, installing it, starting processes in it. [sharedStorageEnabled]: the
- * user's choice to have shared storage at /sdcard (it also needs the permission).
+ * The app's Linux environment: where it lives, installing it, starting processes in it. The user's choices:
+ * [sharedStorageEnabled], shared storage at /sdcard (it also needs the permission); [fastPathEnabled], the fast path
+ * where its check passes (see [FastPath]).
  */
-class LinuxEnvironment(private val context: Context, private val sharedStorageEnabled: () -> Boolean = { false }) {
+class LinuxEnvironment(
+    private val context: Context,
+    private val sharedStorageEnabled: () -> Boolean = { false },
+    private val fastPathEnabled: () -> Boolean = { false },
+) {
     /** A command line and the environment to start it with, e.g. in a PTY. */
     data class Launch(val argv: List<String>, val env: Map<String, String>, val cwd: String)
 
     private val baseDir = File(context.filesDir, "linux")
     val installer = RootfsInstaller(baseDir)
+    private val fastPathCheck = FastPathCheck(File(baseDir, "fastpath.properties"))
+
+    /** The fast path library from the app's assets; null if this build has none. */
+    private val fastPathLibrary: ByteArray? by lazy {
+        try {
+            context.assets.open(FastPath.ASSET).use { it.readBytes() }
+        } catch (e: IOException) {
+            null
+        }
+    }
 
     /** Read when proot starts, not when this is created (it can be unset in tests). */
     private val nativeLibDir: File get() = File(context.applicationInfo.nativeLibraryDir)
 
     /** The proot command for this device; [terminal] adds the /dev/std* binds. */
-    fun command(terminal: Boolean = false): ProotCommand = ProotCommand(
+    fun command(terminal: Boolean = false, backend: RuntimeBackend = RuntimeBackend.PROOT): ProotCommand = ProotCommand(
         proot = File(nativeLibDir, "libproot.so"),
         loader = File(nativeLibDir, "libproot-loader.so"),
         tmpDir = File(context.cacheDir, "proot-tmp").apply { mkdirs() },
@@ -29,15 +47,16 @@ class LinuxEnvironment(private val context: Context, private val sharedStorageEn
         binds = (if (terminal) ProotCommand.TERMINAL_BINDS else ProotCommand.DEFAULT_BINDS) +
             ProcFakes.binds(File(baseDir, "proc")) +
             listOfNotNull(SharedStorage.bind(sharedStorageEnabled(), SharedStorage.granted(context), SharedStorage.directory())),
-        guestEnv = ProotCommand.DEFAULT_GUEST_ENV + deviceEnv(),
+        guestEnv = ProotCommand.DEFAULT_GUEST_ENV + deviceEnv(backend),
+        fastPath = if (backend == RuntimeBackend.PROOT_FASTPATH) FastPath.Ids(Os.getuid(), Os.getgid()) else null,
     )
 
     /** Whether new processes see shared storage at /sdcard. */
     fun sharedStorageAvailable(): Boolean = sharedStorageEnabled() && SharedStorage.granted(context)
 
     /** What tools in the guest (e.g. pagurus-bench, pagurus-selftest) may report about the device. */
-    private fun deviceEnv(): Map<String, String> = mapOf(
-        "PAGURUS_BACKEND" to "proot",
+    private fun deviceEnv(backend: RuntimeBackend): Map<String, String> = mapOf(
+        "PAGURUS_BACKEND" to backend.id,
         "PAGURUS_DEVICE" to "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
         "PAGURUS_ANDROID" to "${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})",
         "PAGURUS_APP_VERSION" to appVersion(),
@@ -130,8 +149,85 @@ class LinuxEnvironment(private val context: Context, private val sharedStorageEn
         for (tool in GUEST_TOOLS) {
             context.assets.open(tool).use { GuestFiles.installTool(installer.rootfsDir, tool, it.readBytes()) }
         }
-        val proot = command(terminal)
+        val proot = command(terminal, fastPathBackend())
         return Launch(proot.argv(command), proot.hostEnv(System.getenv()), installer.rootfsDir.path)
+    }
+
+    /** Whether the fast path is used, without waiting for its check. */
+    fun fastPathStatus(): FastPathStatus {
+        if (!fastPathEnabled()) return FastPathStatus.Off
+        val result = fastPathCheckId()?.let(fastPathCheck::resultFor) ?: return FastPathStatus.Checking
+        return status(result)
+    }
+
+    /** Like [fastPathStatus], but first runs the check if it has not run for this app and rootfs. Blocking. */
+    fun checkFastPath(): FastPathStatus = synchronized(CHECK_LOCK) {
+        if (!fastPathEnabled()) return FastPathStatus.Off
+        val id = fastPathCheckId() ?: return FastPathStatus.Failed("the Linux environment is not installed")
+        val result = fastPathCheck.resultFor(id) ?: runFastPathCheck(id).also(fastPathCheck::write)
+        status(result)
+    }
+
+    /** Forgets the check's result, so that the fast path is checked again. */
+    fun recheckFastPath() = synchronized(CHECK_LOCK) { fastPathCheck.forget() }
+
+    private fun status(result: FastPathCheck.Result) =
+        if (result.passed) FastPathStatus.On else FastPathStatus.Failed(result.reason)
+
+    /** The check holds for this app version, library and rootfs. */
+    private fun fastPathCheckId(): String? {
+        val rootfs = installer.installed() ?: return null
+        val library = fastPathLibrary?.let { FastPath.sha256(it).take(16) } ?: "none"
+        return "${appVersionCode()}/$library/${rootfs.sha256}"
+    }
+
+    /**
+     * The backend for a new process: the fast path once its check passed. Until the check has run, plain proot,
+     * and the check runs in the background. Keeps the library and /etc/ld.so.preload in step.
+     */
+    private fun fastPathBackend(): RuntimeBackend {
+        val rootfs = installer.rootfsDir
+        val id = fastPathCheckId()
+        val result = id?.takeIf { fastPathEnabled() }?.let(fastPathCheck::resultFor)
+        val library = fastPathLibrary
+        val use = result?.passed == true && library != null
+        if (use) GuestFiles.installLibrary(rootfs, FastPath.GUEST_LIBRARY, library!!)
+        GuestFiles.writePreload(rootfs, use)
+        if (id != null && fastPathEnabled() && result == null && checking.compareAndSet(false, true)) {
+            Thread({
+                try {
+                    checkFastPath()
+                } catch (e: Exception) {
+                    // Not recorded: it runs again with the next process.
+                } finally {
+                    checking.set(false)
+                }
+            }, "fast-path-check").apply { isDaemon = true }.start()
+        }
+        return if (use) RuntimeBackend.PROOT_FASTPATH else RuntimeBackend.PROOT
+    }
+
+    /** Runs [FastPath.CHECK_COMMAND] under the fast path, with the library preloaded only for it. */
+    private fun runFastPathCheck(id: String): FastPathCheck.Result {
+        val library = fastPathLibrary ?: return FastPathCheck.Result(id, false, "this build has no fast path library")
+        GuestFiles.installLibrary(installer.rootfsDir, FastPath.GUEST_LIBRARY, library)
+        val proot = command(backend = RuntimeBackend.PROOT_FASTPATH).let { it.copy(guestEnv = it.guestEnv + FastPath.CHECK_ENV) }
+        if (proot.backend != RuntimeBackend.PROOT_FASTPATH) return FastPathCheck.Result(id, false, "a bind path has '|' in it")
+        val output = File(context.cacheDir, "fast-path-check.txt")
+        val builder = ProcessBuilder(proot.argv(FastPath.CHECK_COMMAND)).redirectErrorStream(true).redirectOutput(output)
+        builder.environment().apply {
+            clear()
+            putAll(proot.hostEnv(System.getenv()))
+        }
+        try {
+            val process = builder.start()
+            val finished = process.waitFor(CHECK_SECONDS, TimeUnit.SECONDS)
+            if (!finished) process.destroyForcibly()
+            val verdict = FastPath.verdict(finished, if (finished) process.exitValue() else -1, output.readText())
+            return FastPathCheck.Result(id, verdict == null, verdict.orEmpty())
+        } finally {
+            output.delete()
+        }
     }
 
     companion object {
@@ -147,6 +243,12 @@ class LinuxEnvironment(private val context: Context, private val sharedStorageEn
 
         /** Scripts from bench/guest, packaged as assets. */
         private val GUEST_TOOLS = listOf("pagurus-bench", "pagurus-selftest")
+
+        private const val CHECK_SECONDS = 30L
+
+        /** One check at a time, whichever [LinuxEnvironment] asks. */
+        private val CHECK_LOCK = Any()
+        private val checking = AtomicBoolean(false)
     }
 
     private fun dnsServers(): List<String> {
