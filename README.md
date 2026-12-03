@@ -4,7 +4,8 @@
 with a built-in desktop and a coding agent that works with Claude.
 
 > **Status: alpha.** The Linux environment, the terminal and the agent chat
-> work; the desktop, the fast path and device control are still to come.
+> work, with a fast path for proot; the desktop and device control are still
+> to come.
 > Expect rough edges, and back up anything important in the Linux environment.
 
 Pagurus is the genus of the hermit crab, which lives in a shell it did not
@@ -140,7 +141,7 @@ adb/          Wireless debugging pairing, loopback adb, phantom process fix
 storage/      DocumentsProvider for the Linux home folder
 native/       C code built with CMake (by :runtime)
 rootfs/       Debian arm64 rootfs build (mmdebstrap) and its overlay
-docs/         Design notes (rootfs updates)
+docs/         Design notes (rootfs updates, fast path)
 third_party/  Code taken from other projects, unmodified (see THIRD_PARTY.md)
 patches/      Our changes to third_party code, as patch files
 ```
