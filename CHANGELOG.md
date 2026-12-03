@@ -5,6 +5,40 @@ open a pull request that sets `pagurus.version` in `gradle.properties`, adds
 its section here and has the `release` label; merging it builds and publishes
 the signed APK.
 
+## 0.2.1 — 2026-12-03
+
+Faster file access in Linux, updates of the Linux environment from Settings, and your phone's files at /sdcard.
+
+**This is still an alpha.** Expect rough edges, and back up anything important in the Linux environment.
+
+### What's new
+
+- **Fast path** — file access in Linux is much faster: on our test device `find` over /usr took half the time and `tar` an eighth. Pagurus checks it on your device first and keeps plain proot where the check fails. Turn it off in Settings → Fast path; starting programs costs the same either way.
+- **Update the Linux environment** — when a newer Debian rootfs is available, Settings offers it. Your home folder (/root) stays: projects, conversations and the agent's sign-in. Packages you installed with apt and changes outside /root are removed, and the confirmation says so.
+- **Your files at /sdcard** — turn on Settings → Shared storage and allow access to all files; the agent can then read and change your Download, Documents and other folders. Off by default.
+- **`pagurus-selftest`** — run it in the terminal to check what the environment emulates (hard links, dpkg, git, the fast path). Its output is useful in a bug report.
+
+### Fixes
+
+- New files in Linux were private to their owner, which broke building packages with `dpkg-deb` and more; they now get Debian's usual permissions.
+- The chat no longer jumps up when the keyboard opens in a new or almost empty conversation.
+- The install screen no longer shows a wrong download size.
+
+### Install
+
+Download `Pagurus-0.2.1.apk` below and open it on the device; it installs over 0.2.0 and keeps your Linux environment and conversations. Android 8 or later, 64-bit ARM only. `SHA256SUMS.txt` lets you check the download; the signing certificate's fingerprint is in the [README](https://github.com/xlulx/Pagurus#install).
+
+### Known limits
+
+- Starting programs is still slower than in native Linux; the fast path speeds up file access, not program start.
+- No attachments in the chat yet.
+- The task list relies on a Claude Code option that is not documented; if an update removes it, the list just does not show.
+- No desktop yet.
+
+### Privacy
+
+Pagurus sends nothing by itself. When you use the agent, your conversations go to Anthropic; see the [privacy policy](https://github.com/xlulx/Pagurus/blob/main/PRIVACY.md). Pagurus is not affiliated with or endorsed by Anthropic.
+
 ## 0.2.0 — 2026-12-01
 
 A new chat: conversations you can come back to, the model and effort at your fingertips, replies in Markdown, and a Linux environment with the usual developer tools.
