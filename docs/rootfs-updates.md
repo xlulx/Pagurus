@@ -13,6 +13,11 @@ entry's `minAppVersionCode` keeps it from apps too old for it.
 The installed version, its SHA-256 and its format are in
 `files/linux/rootfs.properties`.
 
+The app also carries one rootfs entry, `ComponentCatalog.BUILT_IN_ROOTFS`: it
+installs that one when the catalog cannot be read, and checks an archive
+installed "From a file…" against it then. Set it to the catalog's rootfs
+before an app release.
+
 ## Updating
 
 Settings shows "Debian rootfs N is available" when the catalog has a higher
