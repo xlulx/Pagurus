@@ -98,9 +98,71 @@ val buildProot = tasks.register<BuildProot>("buildProot") {
     outputDirectory.set(layout.buildDirectory.dir("proot/jniLibs"))
 }
 
+/**
+ * Builds DroidDeck's fast path library, with our patches, for the Linux environment's glibc: a guest library, so an
+ * asset (libpagurus-fastpath.so) that the app installs in the rootfs, not a native library of the app.
+ */
+abstract class BuildFastPath : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val upstreamSources: DirectoryProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val patches: ConfigurableFileCollection
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val syncScript: RegularFileProperty
+
+    /** A gcc for aarch64 glibc (Debian/Ubuntu: gcc-aarch64-linux-gnu). */
+    @get:Input
+    abstract val compiler: Property<String>
+
+    @get:Internal
+    abstract val workDirectory: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @get:Inject
+    abstract val exec: ExecOperations
+
+    @TaskAction
+    fun build() {
+        val src = workDirectory.dir("src").get().asFile
+        exec.exec {
+            commandLine("python3", "-I", syncScript.get().asFile.path, "apply", "droiddeck", src.path)
+        }
+        val out = outputDirectory.get().asFile
+        out.deleteRecursively()
+        out.mkdirs()
+        val library = File(out, "libpagurus-fastpath.so")
+        // As DroidDeck builds it (tools/components/build-arm64-preloads.sh).
+        exec.exec {
+            commandLine(
+                compiler.get(), "-shared", "-fPIC", "-O2", "-Wall", "-pthread",
+                "-o", library.path, File(src, "tools/proot/fastpath/fastpath.c").path, "-ldl",
+            )
+        }
+        exec.exec { commandLine(compiler.get().replace(Regex("gcc$"), "strip"), "--strip-unneeded", library.path) }
+    }
+}
+
+val buildFastPath = tasks.register<BuildFastPath>("buildFastPath") {
+    val root = rootProject.layout.projectDirectory
+    upstreamSources.set(root.dir("third_party/droiddeck/src"))
+    patches.from(root.dir("patches/droiddeck"))
+    syncScript.set(root.file("tools/upstream-sync"))
+    compiler.set(providers.gradleProperty("pagurus.guestCompiler").orElse("aarch64-linux-gnu-gcc"))
+    workDirectory.set(layout.buildDirectory.dir("fastpath/work"))
+    outputDirectory.set(layout.buildDirectory.dir("fastpath/assets"))
+}
+
 androidComponents {
     onVariants { variant ->
         variant.sources.jniLibs?.addGeneratedSourceDirectory(buildProot, BuildProot::outputDirectory)
+        variant.sources.assets?.addGeneratedSourceDirectory(buildFastPath, BuildFastPath::outputDirectory)
     }
 }
 

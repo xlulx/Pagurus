@@ -19,6 +19,11 @@ How taken code is stored:
 | DroidDeck | `tools/proot` (proot patches, fast path, build script, benchmarks) | `72c8b8426d10` (2026-11-30) | GPL-3.0 | `patches/droiddeck/` |
 | Termux | `terminal-emulator/src/main`, `terminal-view/src/main` (built from `libs/`) | `8629e632fcb9` (2026-09-26) | Apache-2.0 (Termux's LICENSE.md exception for these two libraries) | none |
 
+DroidDeck's fast path library (`tools/proot/fastpath/fastpath.c`) is built
+with a glibc cross compiler (`aarch64-linux-gnu-gcc`) and packaged as an
+asset; the app installs it in the Linux environment as
+`/usr/local/lib/libpagurus-fastpath.so`.
+
 ## Fetched at build time
 
 DroidDeck's `tools/proot/build.sh` downloads these, checks their SHA-256
