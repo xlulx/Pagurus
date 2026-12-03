@@ -63,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -250,11 +251,6 @@ private fun ChatList(state: ChatState, items: List<ChatItem>, actions: ChatActio
     val pinned = track.pinned
     BoxWithConstraints(modifier) {
         val viewport = constraints.maxHeight
-        // The keyboard (or anything else) made the chat shorter while its end was shown: keep the end in view.
-        if (viewport != track.viewport) {
-            if (track.viewport != 0 && track.atEnd) list.requestScrollToItem(items.size, Int.MAX_VALUE / 2)
-            track.viewport = viewport
-        }
         val room = if (pinned == null) {
             0
         } else {
@@ -266,6 +262,19 @@ private fun ChatList(state: ChatState, items: List<ChatItem>, actions: ChatActio
                 (viewport - 2 * padding - tail).coerceAtLeast(0)
             }
         }
+        // The keyboard (or anything else) made the chat shorter while its end was shown: keep the end in view by
+        // scrolling as far as the room below the last turn does not shrink with it. Jumping to the end instead
+        // moved a pinned turn up past the list's padding.
+        if (viewport != track.viewport) {
+            val scroll = (track.viewport - viewport) - (track.room - room)
+            if (track.viewport != 0 && track.atEnd && scroll > 0) {
+                Snapshot.withoutReadObservation {
+                    list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset + scroll)
+                }
+            }
+            track.viewport = viewport
+        }
+        track.room = room
         val atEnd by remember { derivedStateOf { !list.canScrollForward } }
         track.atEnd = atEnd
         // Real content below the screen (not just the room below the last turn).
@@ -335,6 +344,7 @@ private class ListTrack {
     var lastSent: String? = null
     var pinned: String? = null
     var viewport = 0
+    var room = 0
     var atEnd = true
 }
 

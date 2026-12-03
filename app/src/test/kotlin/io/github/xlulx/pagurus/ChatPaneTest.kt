@@ -438,6 +438,30 @@ class ChatPaneTest {
         compose.onNodeWithContentDescription("Scroll to the end").assertDoesNotExist()
     }
 
+    @Test
+    fun `a short chat does not move while the keyboard opens`() = shortChatKeepsStill(justSent = false)
+
+    @Test
+    fun `a message just sent stays at the top while the keyboard opens`() = shortChatKeepsStill(justSent = true)
+
+    private fun shortChatKeepsStill(justSent: Boolean) {
+        var state by mutableStateOf(ChatState().userSent("first").reduce(AgentEvent.TurnEnded("success", false, null, "s", 1)))
+        var height by mutableStateOf(800.dp)
+        compose.setContent { PagurusTheme { Surface { ChatPane(state, ChatActions(), Modifier.height(height)) } } }
+        if (justSent) state = state.userSent("second")
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1_000)
+        val probe = if (justSent) "second" else "first"
+        val before = top(probe)
+        compose.mainClock.autoAdvance = false
+        for (h in 800 downTo 500 step 10) {
+            height = h.dp
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals("at $h dp", before, top(probe), 0.5f)
+        }
+        compose.mainClock.autoAdvance = true
+    }
+
     private fun androidx.compose.ui.test.SemanticsNodeInteractionCollection.assertCountEquals(count: Int) =
         assertEquals(count, fetchSemanticsNodes().size)
 }

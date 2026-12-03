@@ -2,7 +2,7 @@
 <resources>
     <string name="env_not_installed">Not installed</string>
     <string name="env_installed">Debian rootfs %1$s installed</string>
-    <string name="env_install_hint">Downloads Debian 13 (about 55 MB) and installs it. An interrupted download continues where it stopped.</string>
+    <string name="env_install_hint">Downloads Debian 13 and installs it. An interrupted download continues where it stopped.</string>
     <string name="env_install">Install Linux</string>
     <string name="env_install_file">From a file…</string>
     <string name="env_checking">Looking for the current Linux image…</string>
