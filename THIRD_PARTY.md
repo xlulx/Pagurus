@@ -54,7 +54,7 @@ renderer uses):
 
 | Project | Taken | Commit | License |
 |---|---|---|---|
-| Material Symbols (Rounded) | Only the icons the app uses, as vector drawables in `app/src/main/res/drawable/ic_*.xml`; each names its source in a comment. Added with `tools/icons/material-symbols`, which removes the theme tint and changes nothing else | `10ecc1479061` of https://github.com/google/material-design-icons | Apache-2.0 |
+| Material Symbols (Rounded) | Only the icons the app uses, as vector drawables in `app/src/main/res/drawable/ic_*.xml` and `terminal/src/main/res/drawable/ic_*.xml`; each names its source in a comment. Added with `tools/icons/material-symbols`, which removes the theme tint and changes nothing else | `10ecc1479061` of https://github.com/google/material-design-icons | Apache-2.0 |
 
 ## Planned
 
