@@ -5,6 +5,41 @@ open a pull request that sets `pagurus.version` in `gradle.properties`, adds
 its section here and has the `release` label; merging it builds and publishes
 the signed APK.
 
+## 0.3.0 — 2026-12-04
+
+You and the agent now work as a regular user with sudo, each conversation gets its own folder, and the agent can work without asking.
+
+**This is still an alpha.** Expect rough edges, and back up anything important in the Linux environment.
+
+### What's new
+
+- **A user instead of root** — terminals and the agent run as the user `pagurus`, in `/home/pagurus`. Use `sudo` for what needs root, such as `sudo apt install`; it asks no password. This needs Debian rootfs 4: Settings offers the update. The first time Pagurus starts with it, your projects, conversations and the agent's sign-in move from /root to /home/pagurus. With an older rootfs, everything runs as root as before.
+- **A folder for each conversation** — a new conversation works in its own folder, `~/agents/…`. Deleting the conversation deletes its folder and the files in it. Earlier conversations go on in the home folder.
+- **Accept everything** — a new permission mode: the agent runs commands and changes files without asking, with sudo too. Ask first stays the default, and the first time you choose it Pagurus explains what it means. Needs rootfs 4.
+- **The terminal follows the app's theme** — light, dark and Material You, with tabs and extra keys to match.
+- **Run test** in Settings runs `pagurus-selftest` and says "All checks passed." or shows the checks that failed.
+- Updating the Linux environment now keeps /home as well as /root.
+
+### Fixes
+
+- With the fast path on, terminals opened in / instead of the home folder.
+
+### Install
+
+Download `Pagurus-0.3.0.apk` below and open it on the device; it installs over 0.2.2 and keeps your Linux environment and conversations. Then update to rootfs 4 in Settings to run as the user. Android 8 or later, 64-bit ARM only. `SHA256SUMS.txt` lets you check the download; the signing certificate's fingerprint is in the [README](https://github.com/xlulx/Pagurus#install).
+
+### Known limits
+
+- Starting programs is still slower than in native Linux; the fast path speeds up file access, not program start.
+- Updating the Linux environment removes packages you installed with apt and changes outside the home folders.
+- No attachments in the chat yet.
+- The task list relies on a Claude Code option that is not documented; if an update removes it, the list just does not show.
+- No desktop yet.
+
+### Privacy
+
+Pagurus sends nothing by itself. When you use the agent, your conversations go to Anthropic; see the [privacy policy](https://github.com/xlulx/Pagurus/blob/main/PRIVACY.md). Pagurus is not affiliated with or endorsed by Anthropic.
+
 ## 0.2.2 — 2026-12-04
 
 A simpler chat header and a lower bottom bar.
