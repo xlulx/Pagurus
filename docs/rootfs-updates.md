@@ -58,6 +58,22 @@ whatever the home folders hold.
   app kept only `/root`, in `home.keep/`; it is still read). **Remove**
   deletes them with the rest.
 
+## The user
+
+Rootfs 4 and later have the user `pagurus` (home `/home/pagurus`) with
+passwordless `sudo`; terminals and the agent run as it (`runuser` after
+proot's fake root). In an older rootfs they run as root in `/root`
+(`GuestUser.of`). The fast path check runs as root either way.
+
+The first time the app finds the user, before any process starts, it moves
+root's home into the user's (`HomeMove`): every entry of `/root` that
+`/home/pagurus` does not already have (the image's dotfiles stay in `/root`),
+conversations from Claude Code's `/root` project to the `/home/pagurus` one,
+and symbolic links into moved entries (such as `~/.local/bin/claude`) to
+their new place. A marker in the new home (`.local/state/pagurus/home-moved`)
+says it is done; a move cut short goes on the next time. It also sets the
+set-user-ID bit on `sudo` when an older app unpacked the rootfs without it.
+
 ## Formats and migrations
 
 `RootfsInstaller.FORMAT` is the layout of an installed rootfs that the app

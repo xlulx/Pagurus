@@ -34,6 +34,35 @@ class ProotCommandTest {
     }
 
     @Test
+    fun `as a user, the command runs through runuser in that user's home`() {
+        val argv = command.copy(user = GuestUser.PAGURUS, cwd = GuestUser.PAGURUS.home, guestEnv = ProotCommand.guestEnv(GuestUser.PAGURUS))
+            .argv(listOf("/bin/bash", "--login"))
+
+        assertTrue(argv.contains("-0"))
+        assertEquals("/home/pagurus", argv[argv.indexOf("-w") + 1])
+        val env = argv.subList(argv.indexOf("/usr/bin/env"), argv.size)
+        assertTrue(env.containsAll(listOf("HOME=/home/pagurus", "USER=pagurus", "LOGNAME=pagurus")))
+        assertTrue(env.any { it.startsWith("PATH=/home/pagurus/.local/bin:") })
+        assertEquals(ProotCommand.UMASK_WRAPPER + listOf(ProotCommand.RUNUSER, "-u", "pagurus", "--", "/bin/bash", "--login"), argv.takeLast(10))
+    }
+
+    @Test
+    fun `a user command starts in the user's home by default`() {
+        val user = ProotCommand(File("/p"), File("/l"), File("/t"), File("/r"), user = GuestUser.PAGURUS)
+        assertEquals("/home/pagurus", user.cwd)
+        assertEquals("/home/pagurus", user.guestEnv["HOME"])
+    }
+
+    @Test
+    fun `proot starts in the working directory's host path, or the rootfs when it is missing`() {
+        val rootfs = tmp.newFolder("cwd-rootfs")
+        val home = File(rootfs, "home/pagurus").apply { mkdirs() }
+        val user = ProotCommand(File("/p"), File("/l"), File("/t"), rootfs, user = GuestUser.PAGURUS)
+        assertEquals(home, user.hostCwd)
+        assertEquals(rootfs, user.copy(cwd = "/root").hostCwd)
+    }
+
+    @Test
     fun `the command runs with umask 022 and its arguments unchanged`() {
         val process = ProcessBuilder(ProotCommand.UMASK_WRAPPER + listOf("/bin/sh", "-c", "umask; printf '%s|' \"\$@\"", "x", "a b", "\$HOME", "")).start()
         val output = process.inputStream.bufferedReader().readText()

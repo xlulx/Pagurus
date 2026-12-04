@@ -35,10 +35,10 @@ object ComponentCatalog {
      */
     val BUILT_IN_ROOTFS = Component(
         name = "rootfs",
-        version = "3",
-        url = "https://github.com/xlulx/Pagurus-Components/releases/download/rootfs-3/pagurus-rootfs-3.tar.xz",
-        sha256 = "472116e60195862661bdafd5c8ae1ebcc2d21eb173b9effd86e8ebd98926ab3b",
-        size = 154_429_768,
+        version = "4",
+        url = "https://github.com/xlulx/Pagurus-Components/releases/download/rootfs-4/pagurus-rootfs-4.tar.xz",
+        sha256 = "23c5d7ff917a234615eb0139fac606fd3135f53fe7f2d111bb60f90f332c7381",
+        size = 156_271_032,
     )
 
     /** Components that [appVersionCode] can use, by name. Malformed entries are skipped. */

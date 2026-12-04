@@ -157,7 +157,7 @@ class AgentEventTest {
     @Test
     fun `chat command`() {
         val command = ClaudeCode.chatCommand(ChatOptions(model = "sonnet", permissionMode = PermissionMode.PLAN, resume = "abc"))
-        assertEquals(listOf("/usr/bin/env", "CLAUDE_CODE_ENABLE_TODO_TOOLS=1", ClaudeCode.BINARY), command.take(3))
+        assertEquals(listOf("/usr/bin/env", "CLAUDE_CODE_ENABLE_TODO_TOOLS=1") + ClaudeCode.LAUNCH, command.take(6))
         val args = command.joinToString(" ")
         assertTrue(args.contains("--input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages"))
         assertTrue(args.contains("--permission-mode plan --permission-prompt-tool stdio --model sonnet --resume abc"))
