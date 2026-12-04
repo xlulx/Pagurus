@@ -102,7 +102,6 @@
     <string name="usage_resets">Resets %1$s</string>
     <string name="usage_conversation">This conversation</string>
     <string name="usage_of_context">of the context window</string>
-    <string name="usage_updated">Updated %1$s</string>
     <string name="chat_no_conversations">No conversations yet</string>
     <string name="chat_conversation_menu">Rename or delete</string>
     <string name="chat_rename">Rename</string>
