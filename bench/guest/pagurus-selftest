@@ -201,9 +201,11 @@ echo "Pagurus self-test: backend ${PAGURUS_BACKEND:-unknown}, rootfs $(grep -s P
 # Android's umask (077) would make new files private; the app sets Debian's.
 check "env: umask is 022" same "$(umask)" 0022
 # The app runs as root with fake ownership (-0): the app's own files look like
-# root's, and chown succeeds (owners are not recorded).
+# the current user's (root's, or a user's after runuser), and chown succeeds
+# (owners are not recorded).
 owned=$work/owned; : > "$owned"
-check "env: files look like root's" same "$(stat -c %u:%g /etc/passwd "$owned" | tr '\n' ' ')" "0:0 0:0 "
+me="$(id -u):$(id -g)"
+check "env: files look like $(id -un)'s" same "$(stat -c %u:%g /etc/passwd "$owned" | tr '\n' ' ')" "$me $me "
 check "env: chown succeeds" chown 1000:1000 "$owned"
 rm -f "$owned"
 for s in "${sections[@]}"; do "test_$s"; done

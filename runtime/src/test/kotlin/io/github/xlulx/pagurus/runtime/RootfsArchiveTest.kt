@@ -35,6 +35,20 @@ class RootfsArchiveTest {
     }
 
     @Test
+    fun `set-user-ID and set-group-ID bits are kept through chmod`() {
+        val calls = mutableListOf<Pair<String, Int>>()
+        val dest = File(tmp.root, "rootfs")
+        val archive = TestArchive()
+            .file("./usr/bin/sudo", "sudo", mode = 0b100_111_101_101)
+            .file("./usr/bin/tool", "tool", mode = 0b111_101_101)
+        val result = archive.bytes().inputStream().use {
+            RootfsArchive.extract(it, dest, chmod = { path, mode -> calls += path to mode })
+        }
+        assertEquals(listOf(File(dest, "usr/bin/sudo").toPath().toAbsolutePath().normalize().toString() to 0b100_111_101_101), calls)
+        assertTrue(result.skipped.isEmpty())
+    }
+
+    @Test
     fun `symlinks keep their targets, absolute ones too`() {
         val (dest, _) = extract(
             TestArchive()

@@ -12,8 +12,10 @@ the guest translates paths itself and makes most file calls (`stat`, `open`,
 stop. Our patch (`patches/droiddeck/0002-…`) makes it agree with how Pagurus
 runs proot:
 
-- **Fake root (`-0`).** Files of the app's own uid and gid look like root's
-  (`PROOT_FP_FAKE_ID`), as proot shows them.
+- **Fake root (`-0`).** Files of the app's own uid and gid look like the
+  process's fake owner (`PROOT_FP_FAKE_ID`), as proot shows them: root's, or a
+  user's after `runuser` or `su`. The library asks proot for the process's fake
+  ids once, and again after the process changes them.
 - **`--link2symlink`.** Any call that meets a hidden `.l2s.*` file, or a
   symlink to one, goes to proot, which shows those as hard links
   (`PROOT_FP_L2S`).
