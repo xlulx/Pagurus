@@ -34,6 +34,7 @@ object EnvironmentPrompt {
         |- Everything is slower than on a desktop, starting processes in particular. Prefer fewer, larger commands to many small ones.
         |- ${if (info.sharedStorage) SHARED_STORAGE_ON else SHARED_STORAGE_OFF}
         |- Installed: git, curl, wget, Python 3 with pip and venv, gcc and make (build-essential), Node.js with npm. Environments installed with older versions of the app may lack some of these: install them with apt. Install anything else with apt, or with the language's own package manager.
+        |- When your working directory is in ~/agents, it is this conversation's own folder: the app made it for this conversation and deletes it, with everything in it, when the user deletes the conversation.
         |- pip may install system-wide (Debian's guard against it is turned off here), but prefer a venv per project.
     """.trimMargin()
 

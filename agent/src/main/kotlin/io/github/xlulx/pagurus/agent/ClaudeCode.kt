@@ -11,6 +11,9 @@ object ClaudeCode {
     /** Runs [BINARY] with the arguments that follow. */
     val LAUNCH: List<String> = listOf("/bin/sh", "-c", "exec \"$BINARY\" \"\$@\"", "claude")
 
+    /** Makes the folder that follows, then runs the rest of the command in it. */
+    val IN_FOLDER: List<String> = listOf("/bin/sh", "-c", "mkdir -p -- \"\$1\" && cd -- \"\$1\" && shift && exec \"\$@\"", "sh")
+
     /** The installer downloads here silently (~200 MB), in the home; the app shows the size as progress. */
     const val DOWNLOADS_DIR = ".claude/downloads"
 
@@ -49,6 +52,7 @@ object ClaudeCode {
      * SDKs, not in `--help`).
      */
     fun chatCommand(options: ChatOptions): List<String> = buildList {
+        options.cwd?.let { addAll(IN_FOLDER); add(it) }
         // Turns on the task list tools (TaskCreate, TaskUpdate, ...), which -p mode leaves out; the chat
         // shows the list. Not documented: without it the agent just keeps no list.
         add("/usr/bin/env")
@@ -66,6 +70,7 @@ object ClaudeCode {
         options.model?.let { add("--model"); add(it) }
         options.effort?.let { add("--effort"); add(it) }
         options.resume?.let { add("--resume"); add(it) }
+        options.sessionId?.let { add("--session-id"); add(it) }
         options.appendSystemPrompt?.let { add("--append-system-prompt"); add(it) }
     }
 }

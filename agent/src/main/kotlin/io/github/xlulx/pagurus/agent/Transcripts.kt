@@ -23,6 +23,33 @@ object Transcripts {
     fun directory(rootfs: File, home: String, cwd: String = home): File =
         File(rootfs, "${home.removePrefix("/")}/.claude/projects/${projectKey(cwd)}")
 
+    /** Each conversation's own folder, where it runs: `~/agents/<id>`. Deleted with the conversation. */
+    fun folder(home: String, id: String): String = "$home/$FOLDERS/$id"
+
+    /** Whether [id] looks like a session id: no path in it. */
+    fun isSessionId(id: String): Boolean = SESSION_FILE.matches("$id.jsonl")
+
+    /** Where [id]'s transcript is: its folder's project, or the home's (conversations from before folders). */
+    fun directoryOf(rootfs: File, home: String, id: String): File? =
+        listOf(directory(rootfs, home, folder(home, id)), directory(rootfs, home)).firstOrNull { File(it, "$id.jsonl").isFile }
+
+    /** Where conversation [id] runs again: its folder if it started there, otherwise the home. */
+    fun cwdOf(rootfs: File, home: String, id: String): String =
+        if (File(directory(rootfs, home, folder(home, id)), "$id.jsonl").isFile) folder(home, id) else home
+
+    /** Every conversation, most recent first: those in the home's project and each in its folder's. */
+    fun listAll(rootfs: File, home: String): List<SessionSummary> {
+        val projects = directory(rootfs, home).parentFile!!
+        val prefix = projectKey(folder(home, ""))
+        val inFolders = projects.listFiles { file -> file.isDirectory && file.name.startsWith(prefix) }.orEmpty()
+            .mapNotNull { dir ->
+                // Only the conversation the folder is for; others Claude Code may keep there are not the app's.
+                File(dir, dir.name.removePrefix(prefix) + ".jsonl").takeIf { SESSION_FILE.matches(it.name) && it.isFile }
+            }
+            .mapNotNull(::summary)
+        return (list(directory(rootfs, home)) + inFolders).sortedByDescending { it.lastActivity }
+    }
+
     /** Claude Code's name for a working directory: every character but letters and digits becomes '-'. */
     fun projectKey(cwd: String): String = cwd.replace(NOT_ALPHANUMERIC, "-")
 
@@ -146,6 +173,7 @@ object Transcripts {
         null
     }
 
+    private const val FOLDERS = "agents"
     private const val MAX_TITLE = 120
     private const val COMMAND_TAG = "<command-"
     private const val LOCAL_COMMAND_TAG = "<local-command-"

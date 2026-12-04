@@ -23,6 +23,7 @@ class ChatStateTest {
         assertEquals("claude-haiku-5-5", state.model)
         assertEquals(PermissionMode.MANUAL, state.permissionMode)
         assertEquals((events.first() as AgentEvent.SessionStarted).sessionId, state.sessionId)
+        assertEquals((events.first() as AgentEvent.SessionStarted).cwd, state.cwd)
         assertEquals(2, state.items.size)
         assertEquals("Reply with exactly the word: hello", (state.items[0] as ChatItem.UserMessage).text)
         val reply = state.items[1] as ChatItem.AssistantText

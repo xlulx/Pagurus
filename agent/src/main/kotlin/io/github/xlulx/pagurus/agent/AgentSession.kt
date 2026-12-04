@@ -14,6 +14,12 @@ data class ChatOptions(
     val resume: String? = null,
     /** Added to the end of Claude Code's own system prompt, e.g. [EnvironmentPrompt.text]. */
     val appendSystemPrompt: String? = null,
+    /** The guest user's home; with it, each conversation runs in its own folder ([Transcripts.folder]). */
+    val home: String? = null,
+    /** The id a new conversation starts with (`--session-id`). */
+    val sessionId: String? = null,
+    /** Where Claude Code runs, made if missing; null for the guest's default. */
+    val cwd: String? = null,
 )
 
 /**

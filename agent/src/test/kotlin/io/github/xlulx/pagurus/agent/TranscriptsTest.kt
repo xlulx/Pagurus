@@ -158,4 +158,31 @@ class TranscriptsTest {
             Transcripts.directory(File("/data/rootfs"), "/home/pagurus"),
         )
     }
+
+    @Test
+    fun `conversations in their own folders are found, listed and run there again`() {
+        val rootfs = File(dir, "rootfs")
+        val home = "/home/pagurus"
+        val inHome = "11111111-1111-1111-1111-111111111111"
+        val inFolder = "22222222-2222-2222-2222-222222222222"
+        val other = "33333333-3333-3333-3333-333333333333"
+        val user = """{"type":"user","message":{"role":"user","content":"hi"}}"""
+        val homeProject = Transcripts.directory(rootfs, home)
+        val folderProject = Transcripts.directory(rootfs, home, Transcripts.folder(home, inFolder))
+        File(homeProject, "$inHome.jsonl").apply { parentFile!!.mkdirs(); writeText(user + "\n"); setLastModified(1_000_000) }
+        File(folderProject, "$inFolder.jsonl").apply { parentFile!!.mkdirs(); writeText(user + "\n"); setLastModified(2_000_000) }
+        // Claude Code run by hand in a conversation's folder: not one of the app's conversations.
+        File(folderProject, "$other.jsonl").writeText(user + "\n")
+
+        assertEquals(File(rootfs, "home/pagurus/.claude/projects/-home-pagurus-agents-$inFolder"), folderProject)
+        assertEquals(listOf(inFolder, inHome), Transcripts.listAll(rootfs, home).map { it.id })
+        assertEquals(folderProject, Transcripts.directoryOf(rootfs, home, inFolder))
+        assertEquals(homeProject, Transcripts.directoryOf(rootfs, home, inHome))
+        assertNull(Transcripts.directoryOf(rootfs, home, other))
+        assertEquals("/home/pagurus/agents/$inFolder", Transcripts.cwdOf(rootfs, home, inFolder))
+        assertEquals(home, Transcripts.cwdOf(rootfs, home, inHome))
+        assertTrue(Transcripts.isSessionId(inHome))
+        assertFalse(Transcripts.isSessionId("../../../../etc/passwd-is-36-chars-x"))
+        assertTrue(Transcripts.listAll(File(dir, "none"), home).isEmpty())
+    }
 }
