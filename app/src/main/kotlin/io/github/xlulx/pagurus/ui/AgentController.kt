@@ -62,8 +62,9 @@ class AgentController(
     fun install() = work(AgentBusy.INSTALLING) {
         // The installer is silent while it downloads; show the download's size.
         val watcher = scope.launch(Dispatchers.IO) {
+            val home = environment.guestUser().home
             while (true) {
-                val bytes = ClaudeCode.downloadedBytes(environment.installer.rootfsDir)
+                val bytes = ClaudeCode.downloadedBytes(environment.installer.rootfsDir, home)
                 if (bytes > 0) state = state.copy(downloaded = bytes)
                 delay(1_000)
             }

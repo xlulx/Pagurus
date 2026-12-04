@@ -4,7 +4,8 @@ import java.io.File
 
 /**
  * The proot command: fake root (`-0`), `--link2symlink` (no hard links in app data), and a guest environment from
- * scratch (`env -i`, umask 022). With [fastPath], the guest gets what the fast path library needs (see [FastPath]).
+ * scratch (`env -i`, umask 022), switching to [user] with runuser. With [fastPath], the guest gets what the fast path
+ * library needs (see [FastPath]).
  */
 data class ProotCommand(
     /** libproot.so in the app's native library directory. */
@@ -14,9 +15,10 @@ data class ProotCommand(
     /** A private, writable directory for proot's own temporary files. */
     val tmpDir: File,
     val rootfs: File,
-    val cwd: String = "/root",
+    val user: GuestUser = GuestUser.ROOT,
+    val cwd: String = user.home,
     val binds: List<String> = DEFAULT_BINDS,
-    val guestEnv: Map<String, String> = DEFAULT_GUEST_ENV,
+    val guestEnv: Map<String, String> = guestEnv(user),
     val fastPath: FastPath.Ids? = null,
 ) {
     /** The fast path is left out when a bind cannot be passed to it ('|' separates them). */
@@ -43,6 +45,8 @@ data class ProotCommand(
             for ((key, value) in FastPath.guestEnv(rootfs.path, binds, fastPathKey, fastPath)) add("$key=$value")
         }
         addAll(UMASK_WRAPPER)
+        // proot's fake root becomes the user; the environment above stays.
+        if (!user.isRoot) addAll(listOf(RUNUSER, "-u", user.name, "--"))
         addAll(command)
     }
 
@@ -83,13 +87,15 @@ data class ProotCommand(
             "/proc/self/fd/2:/dev/stderr",
         )
 
-        val DEFAULT_GUEST_ENV = linkedMapOf(
-            "HOME" to "/root",
-            "USER" to "root",
-            "LOGNAME" to "root",
+        const val RUNUSER = "/usr/sbin/runuser"
+
+        fun guestEnv(user: GuestUser): Map<String, String> = linkedMapOf(
+            "HOME" to user.home,
+            "USER" to user.name,
+            "LOGNAME" to user.name,
             "SHELL" to "/bin/bash",
             // ~/.local/bin: where the Claude Code installer puts `claude`.
-            "PATH" to "/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "PATH" to "${user.home}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             "LANG" to "C.UTF-8",
             "TERM" to "xterm-256color",
             "TMPDIR" to "/tmp",

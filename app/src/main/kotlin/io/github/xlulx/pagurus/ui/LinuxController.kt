@@ -59,6 +59,25 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
 
     private var checkedForUpdate = false
 
+    init {
+        setUpUser()
+    }
+
+    /**
+     * Gets the rootfs's user ready in the background (the first time, root's home moves into the user's), so that
+     * opening a terminal does not wait for it.
+     */
+    private fun setUpUser() {
+        if (environment.installer.installed() == null) return
+        scope.launch(Dispatchers.IO) {
+            try {
+                environment.setUpUser()
+            } catch (e: Exception) {
+                // Tried again when a process starts, which reports the error.
+            }
+        }
+    }
+
     /** Looks in the catalog for a newer rootfs, once; offline it quietly does nothing. */
     fun checkForUpdate() {
         if (checkedForUpdate || state.installedVersion == null) return
@@ -162,6 +181,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
                 update = state.update?.takeIf { it != version },
                 fastPath = if (version == null) null else state.fastPath,
             )
+            setUpUser()
         }
     }
 

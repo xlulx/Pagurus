@@ -21,6 +21,7 @@ import io.github.xlulx.pagurus.agent.GuestShell
 import io.github.xlulx.pagurus.agent.SessionSummary
 import io.github.xlulx.pagurus.agent.Transcripts
 import io.github.xlulx.pagurus.agent.UsageWindow
+import io.github.xlulx.pagurus.runtime.GuestUser
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,7 +75,7 @@ class ChatController private constructor(private val context: Context) {
 
     /** The last choices of model, effort and permission mode, and what the agent is told about the environment. */
     private fun chatOptions(): ChatOptions =
-        AppSettings.chatOptions(context).copy(appendSystemPrompt = EnvironmentPrompt.text(environmentInfo(environment.sharedStorageAvailable())))
+        AppSettings.chatOptions(context).copy(appendSystemPrompt = EnvironmentPrompt.text(environmentInfo(environment.sharedStorageAvailable(), environment.guestUser())))
 
     /** The conversation on screen. */
     var state by mutableStateOf(conversations.state)
@@ -186,7 +187,7 @@ class ChatController private constructor(private val context: Context) {
         }
     }
 
-    private fun transcripts(): File = Transcripts.directory(environment.installer.rootfsDir)
+    private fun transcripts(): File = Transcripts.directory(environment.installer.rootfsDir, environment.guestUser().home)
 
     /** Changes the conversation on screen; what changed is also what new conversations start with. */
     private fun changeOptions(next: ChatOptions) {
@@ -220,10 +221,12 @@ class ChatController private constructor(private val context: Context) {
         private const val KEY_LAST = "last_conversation"
         private const val KEY_USAGE = "usage"
 
-        private fun environmentInfo(sharedStorage: Boolean) = EnvironmentPrompt.Info(
+        private fun environmentInfo(sharedStorage: Boolean, user: GuestUser) = EnvironmentPrompt.Info(
             appVersion = BuildConfig.VERSION_NAME,
             androidVersion = "${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})",
             sharedStorage = sharedStorage,
+            user = user.name,
+            home = user.home,
         )
 
         // Holds the application context only, which lives as long as the process.

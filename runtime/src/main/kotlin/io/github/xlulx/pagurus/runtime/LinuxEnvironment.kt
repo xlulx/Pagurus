@@ -39,17 +39,39 @@ class LinuxEnvironment(
     private val nativeLibDir: File get() = File(context.applicationInfo.nativeLibraryDir)
 
     /** The proot command for this device; [terminal] adds the /dev/std* binds. */
-    fun command(terminal: Boolean = false, backend: RuntimeBackend = RuntimeBackend.PROOT): ProotCommand = ProotCommand(
+    fun command(
+        terminal: Boolean = false,
+        backend: RuntimeBackend = RuntimeBackend.PROOT,
+        user: GuestUser = guestUser(),
+    ): ProotCommand = ProotCommand(
         proot = File(nativeLibDir, "libproot.so"),
         loader = File(nativeLibDir, "libproot-loader.so"),
         tmpDir = File(context.cacheDir, "proot-tmp").apply { mkdirs() },
         rootfs = installer.rootfsDir,
+        user = user,
         binds = (if (terminal) ProotCommand.TERMINAL_BINDS else ProotCommand.DEFAULT_BINDS) +
             ProcFakes.binds(File(baseDir, "proc")) +
             listOfNotNull(SharedStorage.bind(sharedStorageEnabled(), SharedStorage.granted(context), SharedStorage.directory())),
-        guestEnv = ProotCommand.DEFAULT_GUEST_ENV + deviceEnv(backend),
+        guestEnv = ProotCommand.guestEnv(user) + deviceEnv(backend),
         fastPath = if (backend == RuntimeBackend.PROOT_FASTPATH) FastPath.Ids(Os.getuid(), Os.getgid()) else null,
     )
+
+    /** Who terminals and the agent run as: the user of rootfs 4 and later, root in older ones. */
+    fun guestUser(): GuestUser = GuestUser.of(installer.rootfsDir)
+
+    /**
+     * Gets the rootfs's user ready, once: root's home moves into the user's ([HomeMove]), and sudo gets the
+     * set-user-ID bit an older app did not keep when unpacking. Blocking; [start] and [terminalLaunch] call it too.
+     */
+    fun setUpUser(): GuestUser = synchronized(USER_LOCK) {
+        val user = guestUser()
+        if (user.isRoot) return user
+        val rootfs = installer.rootfsDir
+        val sudo = File(rootfs, "usr/bin/sudo")
+        if (Os.stat(sudo.path).st_mode and SET_USER_ID == 0) Os.chmod(sudo.path, SUDO_MODE)
+        HomeMove.run(rootfs, user)
+        return user
+    }
 
     /** Whether new processes see shared storage at /sdcard. */
     fun sharedStorageAvailable(): Boolean = sharedStorageEnabled() && SharedStorage.granted(context)
@@ -139,18 +161,19 @@ class LinuxEnvironment(
         return builder.start()
     }
 
-    /** What a terminal tab runs: a login shell in /root, for a PTY. */
+    /** What a terminal tab runs: a login shell in the user's home, for a PTY. */
     fun terminalLaunch(shell: List<String> = listOf("/bin/bash", "--login")): Launch =
         prepare(shell, terminal = true)
 
     private fun prepare(command: List<String>, terminal: Boolean): Launch {
         check(installer.installed() != null) { "the Linux environment is not installed" }
         installer.migrate()
+        val user = setUpUser()
         GuestFiles.writeResolvConf(installer.rootfsDir, dnsServers())
         for (tool in GUEST_TOOLS) {
             context.assets.open(tool).use { GuestFiles.installTool(installer.rootfsDir, tool, it.readBytes()) }
         }
-        val proot = command(terminal, fastPathBackend())
+        val proot = command(terminal, fastPathBackend(), user)
         return Launch(proot.argv(command), proot.hostEnv(System.getenv()), installer.rootfsDir.path)
     }
 
@@ -212,7 +235,8 @@ class LinuxEnvironment(
     private fun runFastPathCheck(id: String): FastPathCheck.Result {
         val library = fastPathLibrary ?: return FastPathCheck.Result(id, false, "this build has no fast path library")
         GuestFiles.writeFile(installer.rootfsDir, FastPath.GUEST_LIBRARY, library)
-        val proot = command(backend = RuntimeBackend.PROOT_FASTPATH).let { it.copy(guestEnv = it.guestEnv + FastPath.CHECK_ENV) }
+        // As root: what it checks does not depend on the user, and it writes the result outside the home.
+        val proot = command(backend = RuntimeBackend.PROOT_FASTPATH, user = GuestUser.ROOT).let { it.copy(guestEnv = it.guestEnv + FastPath.CHECK_ENV) }
         if (proot.backend != RuntimeBackend.PROOT_FASTPATH) return FastPathCheck.Result(id, false, "a bind path has '|' in it")
         val output = File(context.cacheDir, "fast-path-check.txt")
         val builder = ProcessBuilder(proot.argv(FastPath.CHECK_COMMAND)).redirectErrorStream(true).redirectOutput(output)
@@ -249,6 +273,11 @@ class LinuxEnvironment(
         private val GUEST_TOOLS = listOf("pagurus-bench", "pagurus-selftest")
 
         private const val CHECK_SECONDS = 30L
+
+        private const val SET_USER_ID = 0b100_000_000_000
+        private const val SUDO_MODE = 0b100_111_101_101
+
+        private val USER_LOCK = Any()
 
         /** One check at a time, whichever [LinuxEnvironment] asks. */
         private val CHECK_LOCK = Any()
