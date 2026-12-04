@@ -42,6 +42,7 @@ object TerminalTabs {
     /** Opens a tab running [launch] (from [LinuxEnvironment.terminalLaunch]) and selects it. */
     fun open(context: Context, launch: LinuxEnvironment.Launch): TerminalTab {
         clipboard = context.applicationContext.getSystemService(ClipboardManager::class.java)
+        TerminalTheme.apply()
         val env = launch.env.map { (k, v) -> "$k=$v" }.toTypedArray()
         val session = TerminalSession(
             launch.argv.first(), launch.cwd, launch.argv.toTypedArray(), env, TRANSCRIPT_ROWS, Client,

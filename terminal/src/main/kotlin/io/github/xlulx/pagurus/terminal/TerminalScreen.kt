@@ -5,21 +5,28 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.util.TypedValue
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryScrollableTabRow
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -27,9 +34,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -38,30 +48,36 @@ import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
 
-/** A key in the row above the soft keyboard. */
+/** A key in the rows above the soft keyboard; [icon] replaces the label where set. */
 sealed interface ExtraKey {
     val label: String
+    val icon: Int? get() = null
 
-    data class Code(override val label: String, val keyCode: Int) : ExtraKey
+    data class Code(override val label: String, val keyCode: Int, override val icon: Int? = null) : ExtraKey
     data class Text(override val label: String, val text: String) : ExtraKey
     data class Modifier(override val label: String, val ctrl: Boolean) : ExtraKey
 
     companion object {
-        val DEFAULT = listOf(
-            Code("ESC", KeyEvent.KEYCODE_ESCAPE),
-            Code("TAB", KeyEvent.KEYCODE_TAB),
-            Modifier("CTRL", ctrl = true),
-            Modifier("ALT", ctrl = false),
-            Code("←", KeyEvent.KEYCODE_DPAD_LEFT),
-            Code("↓", KeyEvent.KEYCODE_DPAD_DOWN),
-            Code("↑", KeyEvent.KEYCODE_DPAD_UP),
-            Code("→", KeyEvent.KEYCODE_DPAD_RIGHT),
-            Code("HOME", KeyEvent.KEYCODE_MOVE_HOME),
-            Code("END", KeyEvent.KEYCODE_MOVE_END),
-            Text("-", "-"),
-            Text("/", "/"),
-            Text("|", "|"),
-            Text("~", "~"),
+        /** Two rows of seven, the arrows grouped as on a keyboard. */
+        val ROWS = listOf(
+            listOf(
+                Code("ESC", KeyEvent.KEYCODE_ESCAPE),
+                Text("/", "/"),
+                Text("-", "-"),
+                Code("HOME", KeyEvent.KEYCODE_MOVE_HOME),
+                Code("Up", KeyEvent.KEYCODE_DPAD_UP, R.drawable.ic_keyboard_arrow_up),
+                Code("END", KeyEvent.KEYCODE_MOVE_END),
+                Text("|", "|"),
+            ),
+            listOf(
+                Code("TAB", KeyEvent.KEYCODE_TAB),
+                Modifier("CTRL", ctrl = true),
+                Modifier("ALT", ctrl = false),
+                Code("Left", KeyEvent.KEYCODE_DPAD_LEFT, R.drawable.ic_keyboard_arrow_left),
+                Code("Down", KeyEvent.KEYCODE_DPAD_DOWN, R.drawable.ic_keyboard_arrow_down),
+                Code("Right", KeyEvent.KEYCODE_DPAD_RIGHT, R.drawable.ic_keyboard_arrow_right),
+                Text("~", "~"),
+            ),
         )
     }
 }
@@ -111,32 +127,10 @@ fun TerminalScreen(
         onDispose { TerminalTabs.onScreenChanged = null }
     }
 
-    Column(modifier.fillMaxSize().imePadding()) {
-        Row(Modifier.fillMaxWidth()) {
-            if (tabs.isNotEmpty()) {
-                PrimaryScrollableTabRow(selectedTabIndex = selected.coerceIn(0, tabs.lastIndex), modifier = Modifier.weight(1f)) {
-                    tabs.forEachIndexed { index, tab ->
-                        Tab(
-                            selected = index == selected,
-                            onClick = { TerminalTabs.select(index) },
-                            text = { Text("${index + 1}: ${tab.title}", maxLines = 1) },
-                        )
-                    }
-                }
-            } else {
-                Text(
-                    stringResource(R.string.terminal_no_tabs),
-                    modifier = Modifier.weight(1f).padding(16.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            IconButton(onClick = onNewTab) { Text("+", style = MaterialTheme.typography.titleLarge) }
-            if (current != null) {
-                IconButton(onClick = { TerminalTabs.close(current) }) { Text("×", style = MaterialTheme.typography.titleLarge) }
-            }
-        }
+    Column(modifier.fillMaxSize().background(TerminalTheme.background).imePadding()) {
+        TabRow(tabs, selected, onNewTab)
 
-        Surface(color = Color.Black, modifier = Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             if (current != null) {
                 AndroidView(
                     factory = { ctx ->
@@ -150,37 +144,141 @@ fun TerminalScreen(
                         }
                         terminal.onScreenUpdated()
                     },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp),
                 )
+            } else {
+                EmptyTerminal(onNewTab, Modifier.align(Alignment.Center))
             }
         }
 
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            for (key in ExtraKey.DEFAULT) {
-                val active = key is ExtraKey.Modifier && (if (key.ctrl) ctrl else alt)
-                TextButton(onClick = {
-                    val terminal = view ?: return@TextButton
-                    when (key) {
-                        is ExtraKey.Modifier -> if (key.ctrl) ctrl = !ctrl else alt = !alt
-                        is ExtraKey.Code -> {
-                            var mod = 0
-                            if (ctrl) mod = mod or KeyHandler.KEYMOD_CTRL
-                            if (alt) mod = mod or KeyHandler.KEYMOD_ALT
-                            terminal.handleKeyCode(key.keyCode, mod)
-                            ctrl = false; alt = false
+        if (current != null) {
+            ExtraKeys(ctrl, alt) { key ->
+                val terminal = view ?: return@ExtraKeys
+                when (key) {
+                    is ExtraKey.Modifier -> if (key.ctrl) ctrl = !ctrl else alt = !alt
+                    is ExtraKey.Code -> {
+                        var mod = 0
+                        if (ctrl) mod = mod or KeyHandler.KEYMOD_CTRL
+                        if (alt) mod = mod or KeyHandler.KEYMOD_ALT
+                        terminal.handleKeyCode(key.keyCode, mod)
+                        ctrl = false; alt = false
+                    }
+                    is ExtraKey.Text -> {
+                        key.text.codePoints().forEach {
+                            terminal.inputCodePoint(TerminalView.KEY_EVENT_SOURCE_VIRTUAL_KEYBOARD, it, ctrl, alt)
                         }
-                        is ExtraKey.Text -> {
-                            key.text.codePoints().forEach {
-                                terminal.inputCodePoint(TerminalView.KEY_EVENT_SOURCE_VIRTUAL_KEYBOARD, it, ctrl, alt)
-                            }
-                            ctrl = false; alt = false
+                        ctrl = false; alt = false
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The tabs as pills, each with its close button, and the new tab button at the end. */
+@Composable
+private fun TabRow(tabs: List<TerminalTab>, selected: Int, onNewTab: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(48.dp).padding(start = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            tabs.forEachIndexed { index, tab -> TabPill(tab, index == selected, onSelect = { TerminalTabs.select(index) }) }
+        }
+        IconButton(onClick = onNewTab) {
+            Icon(
+                painterResource(R.drawable.ic_add),
+                contentDescription = stringResource(R.string.terminal_new_tab),
+                tint = TerminalTheme.foreground,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TabPill(tab: TerminalTab, selected: Boolean, onSelect: () -> Unit) {
+    val text = if (selected) TerminalTheme.onSelectedTab else TerminalTheme.dimForeground
+    Row(
+        Modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) TerminalTheme.selectedTab else Color.Transparent)
+            .clickable(onClick = onSelect)
+            .padding(start = 12.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(tab.title, color = text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        Box(
+            Modifier.size(28.dp).clip(CircleShape).clickable { TerminalTabs.close(tab) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_close),
+                contentDescription = stringResource(R.string.terminal_close_tab, tab.title),
+                tint = text,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+/** What the terminal shows without tabs. */
+@Composable
+private fun EmptyTerminal(onNewTab: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(
+            painterResource(R.drawable.ic_terminal),
+            contentDescription = null,
+            tint = TerminalTheme.dimForeground,
+            modifier = Modifier.size(48.dp),
+        )
+        Text(
+            stringResource(R.string.terminal_no_tabs),
+            color = TerminalTheme.dimForeground,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(top = 12.dp, bottom = 16.dp),
+        )
+        Button(
+            onClick = onNewTab,
+            colors = ButtonDefaults.buttonColors(containerColor = TerminalTheme.selectedTab, contentColor = TerminalTheme.onSelectedTab),
+        ) {
+            Text(stringResource(R.string.terminal_new_tab))
+        }
+    }
+}
+
+/** The extra keys: two rows of equal keys; CTRL and ALT stay lit while on. */
+@Composable
+private fun ExtraKeys(ctrl: Boolean, alt: Boolean, onKey: (ExtraKey) -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        for (row in ExtraKey.ROWS) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (key in row) {
+                    val active = key is ExtraKey.Modifier && (if (key.ctrl) ctrl else alt)
+                    val color = if (active) TerminalTheme.onSelectedTab else TerminalTheme.foreground
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) TerminalTheme.selectedTab else TerminalTheme.key)
+                            .clickable { onKey(key) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val icon = key.icon
+                        if (icon != null) {
+                            Icon(painterResource(icon), contentDescription = key.label, tint = color, modifier = Modifier.size(20.dp))
+                        } else {
+                            Text(key.label, color = color, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                     }
-                }) {
-                    Text(
-                        key.label,
-                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    )
                 }
             }
         }
