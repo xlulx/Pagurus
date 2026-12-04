@@ -6,14 +6,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,46 +24,49 @@ import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.ClaudeCode
 import io.github.xlulx.pagurus.agent.PermissionMode
 
-/** The sheet for the conversation's model, effort and permission mode; effort applies from the next message. */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * What the header's panel shows: the conversation's model, effort and permission mode; effort applies from the
+ * next message.
+ */
 @Composable
-fun ChatOptionsSheet(options: ChatOptions, onChange: (ChatOptions) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-            SheetHeading(stringResource(R.string.chat_options_model), stringResource(R.string.chat_options_model_hint))
-            val chosen = modelChoice(options.model)
-            for (model in AppSettings.AGENT_MODELS) {
-                RadioRow(modelName(model), hint = null, selected = model == chosen) { onChange(options.copy(model = model)) }
-            }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+fun ChatOptionsPanel(options: ChatOptions, onChange: (ChatOptions) -> Unit) {
+    Column(Modifier.width(PANEL_WIDTH).padding(vertical = 8.dp)) {
+        PanelHeading(stringResource(R.string.chat_options_model), stringResource(R.string.chat_options_model_hint))
+        val chosen = modelChoice(options.model)
+        for (model in AppSettings.AGENT_MODELS) {
+            RadioRow(modelName(model), hint = null, selected = model == chosen) { onChange(options.copy(model = model)) }
+        }
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
-            SheetHeading(stringResource(R.string.chat_options_effort), stringResource(R.string.chat_options_effort_hint))
-            FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (effort in listOf(null) + ClaudeCode.EFFORTS) {
-                    FilterChip(
-                        selected = options.effort == effort,
-                        onClick = { onChange(options.copy(effort = effort)) },
-                        label = { Text(effortName(effort)) },
-                    )
-                }
+        PanelHeading(stringResource(R.string.chat_options_effort), stringResource(R.string.chat_options_effort_hint))
+        FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (effort in listOf(null) + ClaudeCode.EFFORTS) {
+                FilterChip(
+                    selected = options.effort == effort,
+                    onClick = { onChange(options.copy(effort = effort)) },
+                    label = { Text(effortName(effort)) },
+                )
             }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        }
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
-            SheetHeading(stringResource(R.string.chat_options_permissions), hint = null)
-            for (mode in AppSettings.AGENT_MODES) {
-                RadioRow(modeName(mode), modeHint(mode), selected = mode == options.permissionMode) {
-                    onChange(options.copy(permissionMode = mode))
-                }
+        PanelHeading(stringResource(R.string.chat_options_permissions), hint = null)
+        for (mode in AppSettings.AGENT_MODES) {
+            RadioRow(modeName(mode), modeHint(mode), selected = mode == options.permissionMode) {
+                onChange(options.copy(permissionMode = mode))
             }
         }
     }
 }
 
+/** Wide enough for the effort chips in two rows; fits a 360 dp phone with the header's margin. */
+private val PANEL_WIDTH = 328.dp
+
 @Composable
-private fun SheetHeading(title: String, hint: String?) {
+private fun PanelHeading(title: String, hint: String?) {
     Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
         Text(title, style = MaterialTheme.typography.titleSmall)
         if (hint != null) {

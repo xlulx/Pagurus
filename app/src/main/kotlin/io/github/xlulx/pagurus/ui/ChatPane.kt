@@ -55,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -121,12 +122,11 @@ fun ChatPane(
     usage: AccountUsage? = null,
 ) {
     var listing by rememberSaveable { mutableStateOf(false) }
-    var sheet by rememberSaveable { mutableStateOf(false) }
+    var optionsOpen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(listing) {
         if (listing) actions.refreshConversations()
     }
     BackHandler(enabled = listing) { listing = false }
-    if (sheet) ChatOptionsSheet(options, actions.setOptions, onDismiss = { sheet = false })
     val items = state.topLevel
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).imePadding()) {
         Row(
@@ -143,7 +143,15 @@ fun ChatPane(
                     Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.chat_close_conversations))
                 }
             } else {
-                ChatHeading(state, options, Modifier.weight(1f)) { sheet = true }
+                var headingHeight by remember { mutableIntStateOf(0) }
+                Box(Modifier.weight(1f).onSizeChanged { headingHeight = it.height }) {
+                    ChatHeading(state, options, Modifier.fillMaxWidth()) { optionsOpen = true }
+                    if (optionsOpen) {
+                        HeaderPanel(headingHeight, Alignment.TopStart, onDismiss = { optionsOpen = false }) {
+                            ChatOptionsPanel(options, actions.setOptions)
+                        }
+                    }
+                }
                 UsageButton(usage, state.context)
                 ChatMenu(
                     newChatEnabled = items.isNotEmpty(),

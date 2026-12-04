@@ -4,16 +4,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,12 +47,7 @@ fun ChatMenu(newChatEnabled: Boolean, onNewChat: () -> Unit, onConversations: ()
                 properties = PopupProperties(focusable = true),
             ) {
                 val shown = remember { MutableTransitionState(false) }.apply { targetState = true }
-                Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shadowElevation = 3.dp,
-                ) {
+                PanelSurface {
                     Column(Modifier.padding(vertical = MENU_PADDING), horizontalAlignment = Alignment.CenterHorizontally) {
                         FilledTonalIconButton(onClick = { open = false }) {
                             Icon(painterResource(R.drawable.ic_more_vert), contentDescription = description)
