@@ -6,7 +6,7 @@ The Debian arm64 (trixie) userland that Pagurus runs under proot.
 |---|---|
 | `build.sh` | Builds it with mmdebstrap: `sudo rootfs/build.sh OUTDIR VERSION` |
 | `packages.txt` | Packages on top of Debian's `apt` variant |
-| `setup.sh` | Runs once inside the new rootfs: locale, apt sources, placeholders |
+| `setup.sh` | Runs once inside the new rootfs: locale, apt sources, placeholders, the user |
 | `overlay/` | Files copied into the rootfs as they are |
 
 The `Rootfs` workflow (`.github/workflows/rootfs.yml`, started by hand)
@@ -17,8 +17,9 @@ the package list as the release `rootfs-VERSION` of the public
 
 ## Choices for running under proot
 
-- **Root.** Everything runs as proot's fake root, so the agent's home is
-  `/root`. `sudo` is a small script that just runs the command.
+- **User `pagurus`** (uid 1000, home `/home/pagurus`) is for terminals and the
+  agent. It has `sudo` without a password, which keeps `PAGURUS_*` variables;
+  root is proot's fake root.
 - **apt** fetches as root (`APT::Sandbox::User "root"`): proot cannot really
   switch to the `_apt` user. Recommended packages are not installed by default.
 - **Developer tools** come installed: Python 3 with pip and venv,
@@ -40,5 +41,5 @@ arch-test arm64        # must print "arm64: ok"
 sudo rootfs/build.sh /tmp/rootfs 1
 ```
 
-How installed apps update to a new version, keeping `/root`:
+How installed apps update to a new version, keeping `/root` and `/home`:
 [docs/rootfs-updates.md](../docs/rootfs-updates.md).

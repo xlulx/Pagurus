@@ -28,18 +28,20 @@ checks once per app start, and says nothing when the catalog cannot be read.
 1. downloads the archive (resuming a partial download) and checks its SHA-256;
 2. unpacks it into `rootfs.staging/` and checks it is a rootfs;
 3. closes terminals and conversations, which run in the old rootfs;
-4. moves the old rootfs's `/root` to `home.keep/`, and from there into the new
-   rootfs, in place of the image's own `/root`;
-5. swaps the new rootfs in, records it, and deletes the old one.
+4. moves the old rootfs's `/root` and `/home` to `rootfs.keep/`;
+5. swaps the new rootfs in and moves them back: `/root` in place of the
+   image's, and each folder of `/home` in place of the image's folder of that
+   name (a user the image adds keeps its new home);
+6. records the new rootfs and deletes the old one.
 
-Only the home folder (`/root`) is kept: projects, Claude Code and its
-sign-in, conversations (transcripts in `~/.claude`) and dotfiles. Everything
-else comes from the new image, so packages installed with apt and changes
-outside `/root` are gone. The confirmation says so. Security updates do not
+Only the home folders (`/root` and `/home`) are kept: projects, Claude Code
+and its sign-in, conversations (transcripts in `~/.claude`) and dotfiles.
+Everything else comes from the new image, so packages installed with apt and
+changes outside the home folders are gone. The confirmation says so. Security updates do not
 need a new rootfs: `apt upgrade` in the environment gets them.
 
 Moving folders is a rename on the same file system, so it takes no time
-whatever the home folder holds.
+whatever the home folders hold.
 
 ### When it is cut short
 
@@ -49,9 +51,12 @@ whatever the home folder holds.
   throwing, leaves it installed.
 - The marker (`rootfs.properties`) is deleted before step 4. From then on a
   crash reads as "not installed", and the user installs again.
-- The home folder waits in `home.keep/` until the new rootfs is recorded. The
-  next install finds it there and keeps it rather than the `/root` of
-  whatever rootfs is on disk. **Remove** deletes it with the rest.
+- The home folders wait in `rootfs.keep/` until a single rename moves each
+  into the new rootfs; the image's `/home` folders the user lacks are moved
+  into the kept `/home` first. The next install finds what is still there and
+  keeps it rather than the folders of whatever rootfs is on disk (an older
+  app kept only `/root`, in `home.keep/`; it is still read). **Remove**
+  deletes them with the rest.
 
 ## Formats and migrations
 
