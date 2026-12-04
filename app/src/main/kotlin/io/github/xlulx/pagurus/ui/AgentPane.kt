@@ -59,6 +59,7 @@ fun AgentRoute(linux: LinuxController, agent: AgentController, modifier: Modifie
             atLimit = chat.atLimit,
             options = chat.options,
             usage = chat.usage,
+            warnBeforeBypass = !chat.bypassWarned,
         )
         return
     }

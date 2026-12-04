@@ -60,6 +60,10 @@
     <string name="mode_plan">Plan only</string>
     <string name="mode_plan_hint">Reads and plans, but changes nothing.</string>
     <string name="mode_auto">Auto</string>
+    <string name="mode_bypass">Accept everything</string>
+    <string name="mode_bypass_hint">Runs commands and changes files without asking, anywhere in Linux.</string>
+    <string name="mode_bypass_title">Accept everything?</string>
+    <string name="mode_bypass_warning">The agent will run any command and change any file in Linux without asking, with sudo too, and in shared storage when it is on. It may delete or change things you meant to keep, or send data over the network. You can switch back at any time.</string>
     <string name="mode_auto_hint">Claude Code decides what is safe to do without asking. Not available on every plan.</string>
     <string name="agent_needs_linux_title">The agent runs in Linux</string>
     <string name="agent_needs_linux">Install the Linux environment first; the agent works inside it.</string>

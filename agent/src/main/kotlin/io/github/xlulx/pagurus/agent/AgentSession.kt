@@ -14,6 +14,11 @@ data class ChatOptions(
     val resume: String? = null,
     /** Added to the end of Claude Code's own system prompt, e.g. [EnvironmentPrompt.text]. */
     val appendSystemPrompt: String? = null,
+    /**
+     * Whether [PermissionMode.BYPASS] may be used: Claude Code refuses it as root, so only where the agent runs as a
+     * user. Otherwise bypass starts as [PermissionMode.MANUAL].
+     */
+    val bypassAllowed: Boolean = false,
     /** The guest user's home; with it, each conversation runs in its own folder ([Transcripts.folder]). */
     val home: String? = null,
     /** The id a new conversation starts with (`--session-id`). */

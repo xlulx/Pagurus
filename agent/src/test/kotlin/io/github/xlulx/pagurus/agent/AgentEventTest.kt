@@ -171,6 +171,18 @@ class AgentEventTest {
     }
 
     @Test
+    fun `bypass mode only where it is allowed`() {
+        val asRoot = ClaudeCode.chatCommand(ChatOptions(permissionMode = PermissionMode.BYPASS)).joinToString(" ")
+        assertTrue(asRoot, asRoot.contains("--permission-mode manual"))
+        assertFalse(asRoot, asRoot.contains("dangerously"))
+        val asUser = ClaudeCode.chatCommand(ChatOptions(permissionMode = PermissionMode.BYPASS, bypassAllowed = true)).joinToString(" ")
+        assertTrue(asUser, asUser.contains("--permission-mode bypassPermissions --allow-dangerously-skip-permissions"))
+        // Allowed later in the session, whatever it starts with.
+        val manual = ClaudeCode.chatCommand(ChatOptions(bypassAllowed = true)).joinToString(" ")
+        assertTrue(manual, manual.contains("--permission-mode manual --allow-dangerously-skip-permissions"))
+    }
+
+    @Test
     fun `the folder is made and the command runs in it`() {
         val tmp = kotlin.io.path.createTempDirectory("folder").toFile()
         try {

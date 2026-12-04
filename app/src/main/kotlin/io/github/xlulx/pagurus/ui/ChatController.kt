@@ -18,6 +18,7 @@ import io.github.xlulx.pagurus.agent.ConversationStatus
 import io.github.xlulx.pagurus.agent.Conversations
 import io.github.xlulx.pagurus.agent.EnvironmentPrompt
 import io.github.xlulx.pagurus.agent.GuestShell
+import io.github.xlulx.pagurus.agent.PermissionMode
 import io.github.xlulx.pagurus.agent.SessionSummary
 import io.github.xlulx.pagurus.agent.Transcripts
 import io.github.xlulx.pagurus.agent.UsageWindow
@@ -77,9 +78,13 @@ class ChatController private constructor(private val context: Context) {
     /** The last choices of model, effort and permission mode, and what the agent is told about the environment. */
     private fun chatOptions(): ChatOptions =
         environment.guestUser().let { user ->
-            AppSettings.chatOptions(context).copy(
+            val saved = AppSettings.chatOptions(context)
+            val bypassAllowed = !user.isRoot
+            saved.copy(
                 appendSystemPrompt = EnvironmentPrompt.text(environmentInfo(environment.sharedStorageAvailable(), user)),
                 home = user.home,
+                bypassAllowed = bypassAllowed,
+                permissionMode = saved.permissionMode.takeIf { it != PermissionMode.BYPASS || bypassAllowed } ?: PermissionMode.MANUAL,
             )
         }
 
@@ -96,6 +101,10 @@ class ChatController private constructor(private val context: Context) {
 
     /** The model, effort and permission mode of the conversation on screen. */
     var options by mutableStateOf(conversations.currentOptions)
+        private set
+
+    /** Whether the user has seen the warning about "Accept everything"; see [AppSettings.bypassWarned]. */
+    var bypassWarned by mutableStateOf(AppSettings.bypassWarned(context))
         private set
 
     /** The account's usage as last reported by any conversation, kept across app starts. */
@@ -219,6 +228,10 @@ class ChatController private constructor(private val context: Context) {
 
     /** Changes the conversation on screen; what changed is also what new conversations start with. */
     private fun changeOptions(next: ChatOptions) {
+        if (next.permissionMode == PermissionMode.BYPASS && !bypassWarned) {
+            AppSettings.setBypassWarned(context)
+            bypassWarned = true
+        }
         AppSettings.saveChatChoices(context, conversations.currentOptions, next)
         conversations.setOptions(next)
         // Model and effort do not change the chat's state, so nothing else publishes them.
