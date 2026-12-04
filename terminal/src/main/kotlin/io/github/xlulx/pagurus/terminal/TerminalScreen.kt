@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -127,8 +128,13 @@ fun TerminalScreen(
         onDispose { TerminalTabs.onScreenChanged = null }
     }
 
-    Column(modifier.fillMaxSize().background(TerminalTheme.background).imePadding()) {
-        TabRow(tabs, selected, onNewTab)
+    // Termux's colours follow the app's theme; sessions opened later take them too.
+    val palette = TerminalPalette.of(MaterialTheme.colorScheme)
+    TerminalTheme.apply(palette, tabs)
+    LaunchedEffect(palette) { view?.onScreenUpdated() }
+
+    Column(modifier.fillMaxSize().background(palette.background).imePadding()) {
+        TabRow(tabs, selected, palette, onNewTab)
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (current != null) {
@@ -147,12 +153,12 @@ fun TerminalScreen(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             } else {
-                EmptyTerminal(onNewTab, Modifier.align(Alignment.Center))
+                EmptyTerminal(palette, onNewTab, Modifier.align(Alignment.Center))
             }
         }
 
         if (current != null) {
-            ExtraKeys(ctrl, alt) { key ->
+            ExtraKeys(ctrl, alt, palette) { key ->
                 val terminal = view ?: return@ExtraKeys
                 when (key) {
                     is ExtraKey.Modifier -> if (key.ctrl) ctrl = !ctrl else alt = !alt
@@ -177,7 +183,7 @@ fun TerminalScreen(
 
 /** The tabs as pills, each with its close button, and the new tab button at the end. */
 @Composable
-private fun TabRow(tabs: List<TerminalTab>, selected: Int, onNewTab: () -> Unit) {
+private fun TabRow(tabs: List<TerminalTab>, selected: Int, palette: TerminalPalette, onNewTab: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().height(48.dp).padding(start = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -187,26 +193,26 @@ private fun TabRow(tabs: List<TerminalTab>, selected: Int, onNewTab: () -> Unit)
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            tabs.forEachIndexed { index, tab -> TabPill(tab, index == selected, onSelect = { TerminalTabs.select(index) }) }
+            tabs.forEachIndexed { index, tab -> TabPill(tab, index == selected, palette, onSelect = { TerminalTabs.select(index) }) }
         }
         IconButton(onClick = onNewTab) {
             Icon(
                 painterResource(R.drawable.ic_add),
                 contentDescription = stringResource(R.string.terminal_new_tab),
-                tint = TerminalTheme.foreground,
+                tint = palette.foreground,
             )
         }
     }
 }
 
 @Composable
-private fun TabPill(tab: TerminalTab, selected: Boolean, onSelect: () -> Unit) {
-    val text = if (selected) TerminalTheme.onSelectedTab else TerminalTheme.dimForeground
+private fun TabPill(tab: TerminalTab, selected: Boolean, palette: TerminalPalette, onSelect: () -> Unit) {
+    val text = if (selected) palette.onSelected else palette.dimForeground
     Row(
         Modifier
             .height(32.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(if (selected) TerminalTheme.selectedTab else Color.Transparent)
+            .background(if (selected) palette.selected else Color.Transparent)
             .clickable(onClick = onSelect)
             .padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -228,23 +234,23 @@ private fun TabPill(tab: TerminalTab, selected: Boolean, onSelect: () -> Unit) {
 
 /** What the terminal shows without tabs. */
 @Composable
-private fun EmptyTerminal(onNewTab: () -> Unit, modifier: Modifier = Modifier) {
+private fun EmptyTerminal(palette: TerminalPalette, onNewTab: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(
             painterResource(R.drawable.ic_terminal),
             contentDescription = null,
-            tint = TerminalTheme.dimForeground,
+            tint = palette.dimForeground,
             modifier = Modifier.size(48.dp),
         )
         Text(
             stringResource(R.string.terminal_no_tabs),
-            color = TerminalTheme.dimForeground,
+            color = palette.dimForeground,
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.padding(top = 12.dp, bottom = 16.dp),
         )
         Button(
             onClick = onNewTab,
-            colors = ButtonDefaults.buttonColors(containerColor = TerminalTheme.selectedTab, contentColor = TerminalTheme.onSelectedTab),
+            colors = ButtonDefaults.buttonColors(containerColor = palette.selected, contentColor = palette.onSelected),
         ) {
             Text(stringResource(R.string.terminal_new_tab))
         }
@@ -253,7 +259,7 @@ private fun EmptyTerminal(onNewTab: () -> Unit, modifier: Modifier = Modifier) {
 
 /** The extra keys: two rows of equal keys; CTRL and ALT stay lit while on. */
 @Composable
-private fun ExtraKeys(ctrl: Boolean, alt: Boolean, onKey: (ExtraKey) -> Unit) {
+private fun ExtraKeys(ctrl: Boolean, alt: Boolean, palette: TerminalPalette, onKey: (ExtraKey) -> Unit) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -262,13 +268,13 @@ private fun ExtraKeys(ctrl: Boolean, alt: Boolean, onKey: (ExtraKey) -> Unit) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (key in row) {
                     val active = key is ExtraKey.Modifier && (if (key.ctrl) ctrl else alt)
-                    val color = if (active) TerminalTheme.onSelectedTab else TerminalTheme.foreground
+                    val color = if (active) palette.onSelected else palette.foreground
                     Box(
                         Modifier
                             .weight(1f)
                             .height(36.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (active) TerminalTheme.selectedTab else TerminalTheme.key)
+                            .background(if (active) palette.selected else palette.key)
                             .clickable { onKey(key) },
                         contentAlignment = Alignment.Center,
                     ) {
