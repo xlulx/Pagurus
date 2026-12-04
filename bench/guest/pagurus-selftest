@@ -13,7 +13,7 @@
 # mirror and needs the network. "fastpath" checks the fast path in use, or
 # shows why the app's check of it failed. Without arguments it runs links,
 # dpkg, git and fastpath. Prints PASS, FAIL or SKIP per check; exits 1 if any
-# check failed.
+# check failed. As a user, dpkg and apt run with sudo.
 #
 # PAGURUS_SELFTEST_DIR: where to work (default: a new directory in /tmp).
 # PAGURUS_FASTPATH_LOG: the app's fast path check (default: where the app
@@ -31,6 +31,14 @@ check() {
 }
 same() { [[ $1 == "$2" ]] || { echo "expected '$2', got '$1'"; return 1; }; }
 links() { stat -c %h "$1"; }
+
+# What dpkg and apt run with: nothing as root, sudo as a user; unset when
+# neither works (they are skipped).
+if [[ $(id -u) == 0 ]]; then as_root=()
+elif sudo -n true 2>/dev/null; then as_root=(sudo -n)
+else unset as_root
+fi
+needs_root() { [[ -v as_root ]] || { skip "$1: needs root, and sudo does not work"; return 1; }; }
 
 work=${PAGURUS_SELFTEST_DIR:-$(mktemp -d /tmp/pagurus-selftest.XXXXXX)}
 mkdir -p "$work"
@@ -108,7 +116,9 @@ pack_deb() {
 }
 
 test_dpkg() {
-  if dpkg -s pagurus-selftest >/dev/null 2>&1; then dpkg --purge pagurus-selftest >/dev/null 2>&1; fi
+  needs_root dpkg || return 0
+  local dpkg=("${as_root[@]}" dpkg)
+  if dpkg -s pagurus-selftest >/dev/null 2>&1; then "${dpkg[@]}" --purge pagurus-selftest >/dev/null 2>&1; fi
   rm -rf "$work/deb"; mkdir -p "$work/deb"
   package_tree 1.0; package_tree 2.0
   check "dpkg: dpkg-deb builds a package" dpkg_deb_build
@@ -117,14 +127,14 @@ test_dpkg() {
   for v in 1.0 2.0; do
     [[ -s $work/deb/pagurus-selftest_$v.deb ]] || pack_deb "$work/deb/pagurus-selftest-$v" "$work/deb/pagurus-selftest_$v.deb"
   done
-  check "dpkg: install" dpkg -i "$work/deb/pagurus-selftest_1.0.deb"
+  check "dpkg: install" "${dpkg[@]}" -i "$work/deb/pagurus-selftest_1.0.deb"
   check "dpkg: installed files" same "$(cat /usr/share/pagurus-selftest/version 2>&1)" "version 1.0"
-  check "dpkg: upgrade" dpkg -i "$work/deb/pagurus-selftest_2.0.deb"
+  check "dpkg: upgrade" "${dpkg[@]}" -i "$work/deb/pagurus-selftest_2.0.deb"
   check "dpkg: upgraded files" same "$(cat /usr/share/pagurus-selftest/version /usr/share/pagurus-selftest/file50 2>&1)" "$(printf 'version 2.0\n2.0 50')"
   check "dpkg: no backups left" same "$(ls -A /usr/share/pagurus-selftest | grep dpkg)" ""
   check "dpkg: verify" same "$(dpkg --verify pagurus-selftest 2>&1)" ""
-  check "dpkg: downgrade" dpkg -i "$work/deb/pagurus-selftest_1.0.deb"
-  check "dpkg: purge" dpkg --purge pagurus-selftest
+  check "dpkg: downgrade" "${dpkg[@]}" -i "$work/deb/pagurus-selftest_1.0.deb"
+  check "dpkg: purge" "${dpkg[@]}" --purge pagurus-selftest
   check "dpkg: files removed" test ! -e /usr/share/pagurus-selftest
   check "dpkg: database consistent" same "$(dpkg --audit 2>&1)" ""
 }
@@ -182,8 +192,9 @@ test_fastpath() {
 }
 
 test_apt() {
-  check "apt: update" apt-get update -q
-  check "apt: reinstall a package" apt-get install -y -q --reinstall less
+  needs_root apt || return 0
+  check "apt: update" "${as_root[@]}" apt-get update -q
+  check "apt: reinstall a package" "${as_root[@]}" apt-get install -y -q --reinstall less
   check "apt: the package works" less --version
   check "apt: database consistent" same "$(dpkg --audit 2>&1)" ""
 }

@@ -39,6 +39,19 @@ class SelftestTest(unittest.TestCase):
         self.assertIn("PASS  link: both names count 2 links", result.stdout)
         self.assertIn("PASS  git: local clone", result.stdout)
 
+    @unittest.skipUnless(os.geteuid() == 0 and shutil.which("runuser"), "needs root and runuser")
+    def test_dpkg_and_apt_are_skipped_for_a_user_without_sudo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chmod(tmp, 0o755)
+            script = Path(tmp) / "pagurus-selftest"
+            shutil.copy(SCRIPT, script)
+            script.chmod(0o755)
+            result = subprocess.run(["runuser", "-u", "nobody", "--", "bash", str(script), "dpkg", "apt"],
+                                    cwd=tmp, env=dict(os.environ, HOME=tmp), capture_output=True, text=True)
+        self.assertIn("SKIP  dpkg: needs root, and sudo does not work", result.stdout)
+        self.assertIn("SKIP  apt: needs root, and sudo does not work", result.stdout)
+        self.assertNotIn("dpkg: install", result.stdout)
+
     def test_android_umask_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = dict(os.environ, PAGURUS_SELFTEST_DIR=str(Path(tmp) / "work"))
