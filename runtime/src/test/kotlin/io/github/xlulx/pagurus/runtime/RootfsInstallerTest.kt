@@ -85,21 +85,72 @@ class RootfsInstallerTest {
     }
 
     @Test
-    fun `a home folder left by an install cut short is the one kept`() {
+    fun `each user's folder in home replaces the image's, and new ones from the image are added`() {
         val (first, firstSha) = archive("first")
         installer.install(first, firstSha, "1")
-        // Cut short after the home was moved aside: no marker, and the user's home in home.keep.
+        File(base, "rootfs/home/pagurus/project/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
+        File(base, "rootfs/home/other/a").apply { parentFile!!.mkdirs(); writeText("other") }
+        val second = TestArchive.minimalRootfs("second").dir("./home").dir("./home/pagurus")
+            .file("./home/pagurus/.profile", "image").dir("./home/newuser").file("./home/newuser/.profile", "new")
+            .writeTo(File(tmp.root, "second.tar.xz"))
+
+        installer.install(second, FileTrees.sha256(second), "2")
+
+        assertEquals("mine", File(base, "rootfs/home/pagurus/project/notes").readText())
+        assertFalse(File(base, "rootfs/home/pagurus/.profile").exists())
+        assertEquals("other", File(base, "rootfs/home/other/a").readText())
+        assertEquals("new", File(base, "rootfs/home/newuser/.profile").readText())
+        assertEquals(listOf("rootfs", "rootfs.properties"), base.list()!!.sorted())
+    }
+
+    @Test
+    fun `an update from a rootfs without home has the image's`() {
+        val (first, firstSha) = archive("first")
+        installer.install(first, firstSha, "1")
+        val second = TestArchive.minimalRootfs("second").dir("./home").dir("./home/pagurus")
+            .file("./home/pagurus/.profile", "image").writeTo(File(tmp.root, "second.tar.xz"))
+
+        installer.install(second, FileTrees.sha256(second), "2")
+
+        assertEquals("image", File(base, "rootfs/home/pagurus/.profile").readText())
+    }
+
+    @Test
+    fun `home folders left by an install cut short are the ones kept`() {
+        val (first, firstSha) = archive("first")
+        installer.install(first, firstSha, "1")
+        // Cut short after the homes were moved aside: no marker, and the user's homes in rootfs.keep.
         File(base, "rootfs.properties").delete()
-        File(base, "home.keep/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
+        File(base, "rootfs.keep/root/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
+        File(base, "rootfs.keep/home/pagurus/notes").apply { parentFile!!.mkdirs(); writeText("mine too") }
         File(base, "rootfs/root/other").apply { parentFile!!.mkdirs(); writeText("not the user's") }
+        File(base, "rootfs/home/pagurus/other").apply { parentFile!!.mkdirs(); writeText("not the user's") }
         assertNull(installer.installed())
 
         val (second, secondSha) = archive("second")
         installer.install(second, secondSha, "2")
 
         assertEquals("mine", File(base, "rootfs/root/notes").readText())
+        assertEquals("mine too", File(base, "rootfs/home/pagurus/notes").readText())
         assertFalse(File(base, "rootfs/root/other").exists())
-        assertFalse(File(base, "home.keep").exists())
+        assertFalse(File(base, "rootfs/home/pagurus/other").exists())
+        assertEquals(listOf("rootfs", "rootfs.properties"), base.list()!!.sorted())
+    }
+
+    @Test
+    fun `a home folder an older app left in home_keep is kept`() {
+        val (first, firstSha) = archive("first")
+        installer.install(first, firstSha, "1")
+        File(base, "rootfs.properties").delete()
+        File(base, "home.keep/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
+        File(base, "rootfs/root/other").apply { parentFile!!.mkdirs(); writeText("not the user's") }
+
+        val (second, secondSha) = archive("second")
+        installer.install(second, secondSha, "2")
+
+        assertEquals("mine", File(base, "rootfs/root/notes").readText())
+        assertFalse(File(base, "rootfs/root/other").exists())
+        assertEquals(listOf("rootfs", "rootfs.properties"), base.list()!!.sorted())
     }
 
     @Test
@@ -213,6 +264,7 @@ class RootfsInstallerTest {
         val (file, sha) = archive()
         installer.install(file, sha, "1")
         File(base, "home.keep/notes").apply { parentFile!!.mkdirs(); writeText("x") }
+        File(base, "rootfs.keep/home/notes").apply { parentFile!!.mkdirs(); writeText("x") }
         installer.uninstall()
         assertNull(installer.installed())
         assertTrue(base.list()!!.isEmpty())
