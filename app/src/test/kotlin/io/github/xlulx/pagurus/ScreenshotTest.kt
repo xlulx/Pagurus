@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assume.assumeTrue
@@ -35,9 +36,9 @@ class ScreenshotTest {
     fun phone() {
         assumeTrue(dir != null)
         save("phone-terminal")
-        compose.onNodeWithText("Chat").performClick()
+        compose.onNodeWithContentDescription("Chat").performClick()
         save("phone-chat")
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         save("phone-settings")
     }
 
