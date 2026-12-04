@@ -100,10 +100,11 @@ class AgentSetupTest {
     fun `downloadedBytes sums the installer's downloads`() {
         val rootfs = kotlin.io.path.createTempDirectory("rootfs").toFile()
         try {
-            assertEquals(0L, ClaudeCode.downloadedBytes(rootfs))
-            val dir = java.io.File(rootfs, "root/.claude/downloads").apply { mkdirs() }
+            assertEquals(0L, ClaudeCode.downloadedBytes(rootfs, "/home/pagurus"))
+            val dir = java.io.File(rootfs, "home/pagurus/.claude/downloads").apply { mkdirs() }
             java.io.File(dir, "claude-2.1.333-linux-arm64").writeBytes(ByteArray(3000))
-            assertEquals(3000L, ClaudeCode.downloadedBytes(rootfs))
+            assertEquals(3000L, ClaudeCode.downloadedBytes(rootfs, "/home/pagurus"))
+            assertEquals(0L, ClaudeCode.downloadedBytes(rootfs, "/root"))
         } finally {
             rootfs.deleteRecursively()
         }

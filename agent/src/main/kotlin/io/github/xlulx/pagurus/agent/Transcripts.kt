@@ -19,9 +19,9 @@ data class SessionSummary(
  * Undocumented format, read leniently, in file order (rewound branches show too).
  */
 object Transcripts {
-    /** Where the transcripts of conversations started in [cwd] are, under the guest's [rootfs]. */
-    fun directory(rootfs: File, cwd: String = GUEST_CWD): File =
-        File(rootfs, "root/.claude/projects/${projectKey(cwd)}")
+    /** Where the transcripts of conversations started in [cwd] are, in [home] in the guest's [rootfs]. */
+    fun directory(rootfs: File, home: String, cwd: String = home): File =
+        File(rootfs, "${home.removePrefix("/")}/.claude/projects/${projectKey(cwd)}")
 
     /** Claude Code's name for a working directory: every character but letters and digits becomes '-'. */
     fun projectKey(cwd: String): String = cwd.replace(NOT_ALPHANUMERIC, "-")
@@ -145,9 +145,6 @@ object Transcripts {
     } catch (e: JSONException) {
         null
     }
-
-    /** Where the chat runs inside the guest. */
-    const val GUEST_CWD = "/root"
 
     private const val MAX_TITLE = 120
     private const val COMMAND_TAG = "<command-"

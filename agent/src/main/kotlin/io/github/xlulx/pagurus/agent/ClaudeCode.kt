@@ -5,15 +5,18 @@ import java.io.File
 
 /** Claude Code in the guest: paths and commands (checked against 2.1). */
 object ClaudeCode {
-    /** Where the official installer puts it (the guest's ~/.local/bin). */
-    const val BINARY = "/root/.local/bin/claude"
+    /** Where the official installer puts it: ~/.local/bin of the guest user (root's or pagurus'), for a shell. */
+    const val BINARY = "\$HOME/.local/bin/claude"
 
-    /** The installer downloads here silently (~200 MB); the app shows the size as progress. */
-    const val DOWNLOADS_DIR = "/root/.claude/downloads"
+    /** Runs [BINARY] with the arguments that follow. */
+    val LAUNCH: List<String> = listOf("/bin/sh", "-c", "exec \"$BINARY\" \"\$@\"", "claude")
 
-    /** Bytes downloaded so far into [DOWNLOADS_DIR] of [rootfs]. */
-    fun downloadedBytes(rootfs: File): Long =
-        File(rootfs, DOWNLOADS_DIR.removePrefix("/")).listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0
+    /** The installer downloads here silently (~200 MB), in the home; the app shows the size as progress. */
+    const val DOWNLOADS_DIR = ".claude/downloads"
+
+    /** Bytes downloaded so far into [DOWNLOADS_DIR] of [home] in [rootfs]. */
+    fun downloadedBytes(rootfs: File, home: String): Long =
+        File(rootfs, "${home.removePrefix("/")}/$DOWNLOADS_DIR").listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0
 
     const val TODO_TOOLS_VARIABLE = "CLAUDE_CODE_ENABLE_TODO_TOOLS"
 
@@ -32,14 +35,14 @@ object ClaudeCode {
     /** Prints the version and `auth status --json`, or a marker when not installed. */
     val statusCommand: List<String> = listOf(
         "/bin/sh", "-c",
-        "if [ -x $BINARY ]; then echo \"$VERSION_PREFIX\$($BINARY --version 2>/dev/null)\"; " +
-            "$BINARY auth status --json 2>/dev/null; else echo $NOT_INSTALLED; fi",
+        "if [ -x \"$BINARY\" ]; then echo \"$VERSION_PREFIX\$(\"$BINARY\" --version 2>/dev/null)\"; " +
+            "\"$BINARY\" auth status --json 2>/dev/null; else echo $NOT_INSTALLED; fi",
     )
 
     /** Signs in with a Claude account (Pro/Max); prints a claude.ai URL to open. */
-    val signInCommand: List<String> = listOf(BINARY, "auth", "login", "--claudeai")
+    val signInCommand: List<String> = LAUNCH + listOf("auth", "login", "--claudeai")
 
-    val signOutCommand: List<String> = listOf(BINARY, "auth", "logout")
+    val signOutCommand: List<String> = LAUNCH + listOf("auth", "logout")
 
     /**
      * Chat over stream-json. Permission requests come through `--permission-prompt-tool stdio` (used by the
@@ -50,7 +53,7 @@ object ClaudeCode {
         // shows the list. Not documented: without it the agent just keeps no list.
         add("/usr/bin/env")
         add("$TODO_TOOLS_VARIABLE=1")
-        add(BINARY)
+        addAll(LAUNCH)
         add("-p")
         add("--input-format"); add("stream-json")
         add("--output-format"); add("stream-json")

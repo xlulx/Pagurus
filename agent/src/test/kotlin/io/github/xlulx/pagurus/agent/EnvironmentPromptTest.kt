@@ -21,6 +21,15 @@ class EnvironmentPromptTest {
     }
 
     @Test
+    fun `says who the agent runs as`() {
+        assertTrue(text, text.contains("You are root (uid 0) only inside proot"))
+        val user = EnvironmentPrompt.text(EnvironmentPrompt.Info("0.2.0", "14 (API 34)", user = "pagurus", home = "/home/pagurus"))
+        assertTrue(user, user.contains("You are the user pagurus (home /home/pagurus)"))
+        assertTrue(user, user.contains("Use sudo for what needs root"))
+        assertFalse(user, user.contains("You are root"))
+    }
+
+    @Test
     fun `says whether shared storage is at sdcard`() {
         assertTrue(text, text.contains("(/sdcard) is not available"))
         assertTrue(text, text.contains("turn it on in the app's Settings"))

@@ -152,6 +152,10 @@ class TranscriptsTest {
     fun `directory of the chat's working directory`() {
         assertEquals("-root", Transcripts.projectKey("/root"))
         assertEquals("-root-my-app", Transcripts.projectKey("/root/my_app"))
-        assertEquals(File("/data/rootfs/root/.claude/projects/-root"), Transcripts.directory(File("/data/rootfs")))
+        assertEquals(File("/data/rootfs/root/.claude/projects/-root"), Transcripts.directory(File("/data/rootfs"), "/root"))
+        assertEquals(
+            File("/data/rootfs/home/pagurus/.claude/projects/-home-pagurus"),
+            Transcripts.directory(File("/data/rootfs"), "/home/pagurus"),
+        )
     }
 }
