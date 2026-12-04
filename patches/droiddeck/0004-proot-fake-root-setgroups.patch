@@ -1,0 +1,33 @@
+proot: let fake root's setgroups succeed
+
+Adds a proot patch: setgroups fell into mknod's exit case, which reads a
+file mode from an argument setgroups does not have, so the kernel's EPERM
+often stayed and runuser or su failed with "cannot set groups".
+
+diff --git a/tools/proot/patches/0030-fake-id0-setgroups-success.patch b/tools/proot/patches/0030-fake-id0-setgroups-success.patch
+new file mode 100644
+index 0000000..428887f
+--- /dev/null
++++ b/tools/proot/patches/0030-fake-id0-setgroups-success.patch
+@@ -0,0 +1,21 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Pagurus <pagurus@users.noreply.github.com>
++Date: Fri, 4 Dec 2026 00:00:00 +0000
++Subject: [PATCH] fake_id0: let fake root's setgroups succeed
++
++setgroups shared mknod's exit case, which reads a file mode from the third
++argument; setgroups has none, so a value without file type bits returned
++early and the kernel's EPERM stayed. runuser and su then failed with
++"cannot set groups". Fake root's setgroups now succeeds like setuid.
++
++---
++--- a/src/extension/fake_id0/fake_id0.c
+++++ b/src/extension/fake_id0/fake_id0.c
++@@ -939,6 +939,7 @@
++ #ifndef USERLAND
++ 	case PR_setgroups:
++ 	case PR_setgroups32:
+++		return handle_perm_err_exit_end(tracee, config, false);
++ #endif
++ 	case PR_mknod:
++ 	case PR_mknodat: {

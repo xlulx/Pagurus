@@ -27,3 +27,9 @@ watch:
 - 0003-fastpath-say-why-it-is-off.patch: with PROOT_FP_STATS, the fast path
   library prints why it stayed off in a process, or that it went off, and
   prints its statistics to a copy of stderr (programs may close stderr first).
+- 0004-proot-fake-root-setgroups.patch: adds a proot patch so that fake
+  root's setgroups succeeds (it shared mknod's exit case and often kept the
+  kernel's EPERM; runuser and su failed with "cannot set groups").
+- 0005-fastpath-fake-owner-of-the-process.patch: the fast path shows files
+  of the app's ids as owned by the process's fake saved ids, read from
+  proot, as fake_id0 does (root's under -0, a user's after runuser).

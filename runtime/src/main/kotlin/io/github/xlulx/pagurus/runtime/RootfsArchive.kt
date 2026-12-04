@@ -20,6 +20,17 @@ object RootfsArchive {
         fun onEntries(count: Int)
     }
 
+    /** Sets a file's mode with its set-user-ID and set-group-ID bits, which Java's file API cannot. */
+    fun interface Chmod {
+        fun chmod(path: String, mode: Int)
+    }
+
+    private val ANDROID_CHMOD = Chmod { path, mode -> android.system.Os.chmod(path, mode) }
+
+    /** S_ISUID and S_ISGID. */
+    private const val SET_ID_BITS = 0b110_000_000_000
+    private const val MODE_BITS = 0b111_111_111_111
+
     /**
      * Unpacks the xz-compressed tar [archive] into [destination], which should be
      * empty or missing.
@@ -28,10 +39,11 @@ object RootfsArchive {
      * - Symlinks are created last, so no entry is ever written through one.
      *   Their targets are kept as they are: they are resolved inside the guest.
      * - Hard links are copies when the file system refuses them (Android often does).
-     * - Executable bits are kept; other mode bits and owners are not (proot fakes them).
+     * - Executable bits are kept, and set-user-ID and set-group-ID bits through [chmod] (proot's fake root honours
+     *   them, e.g. for sudo); other mode bits and owners are not (proot fakes them).
  * - Names are UTF-8, as in Debian (e.g. ca-certificates has non-ASCII file names).
      */
-    fun extract(archive: InputStream, destination: File, progress: Progress? = null): Result {
+    fun extract(archive: InputStream, destination: File, progress: Progress? = null, chmod: Chmod = ANDROID_CHMOD): Result {
         val root = destination.toPath().toAbsolutePath().normalize()
         Files.createDirectories(root)
         val symlinks = LinkedHashMap<Path, String>()
@@ -77,6 +89,13 @@ object RootfsArchive {
                         val file = target.toFile()
                         file.setReadable(true, false)
                         if (entry.mode and 0b001_001_001 != 0) file.setExecutable(true, false)
+                        if (entry.mode and SET_ID_BITS != 0) {
+                            try {
+                                chmod.chmod(target.toString(), entry.mode and MODE_BITS)
+                            } catch (e: Exception) {
+                                skipped += "${entry.name}: set-ID bits not kept: $e"
+                            }
+                        }
                     }
                     else -> {
                         // Device nodes and FIFOs: proot provides /dev, nothing to create.

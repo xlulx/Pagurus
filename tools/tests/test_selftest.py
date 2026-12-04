@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Tests for bench/guest/pagurus-selftest, run on the host (no proot)."""
 import os
+import pwd
 import shutil
 import subprocess
 import tempfile
@@ -31,8 +32,10 @@ class SelftestTest(unittest.TestCase):
             self.assertEqual([], failed)
             self.assertIn("All checks passed.", result.stdout)
         else:
-            # Without proot's fake root, files are the user's and chown is refused.
-            self.assertEqual(["FAIL  env: files look like root's", "FAIL  env: chown succeeds"], failed)
+            # Without proot's fake root, /etc/passwd stays root's while the user's files are theirs, and chown is
+            # refused.
+            user = pwd.getpwuid(os.geteuid()).pw_name
+            self.assertEqual([f"FAIL  env: files look like {user}'s", "FAIL  env: chown succeeds"], failed)
         self.assertIn("PASS  link: both names count 2 links", result.stdout)
         self.assertIn("PASS  git: local clone", result.stdout)
 
