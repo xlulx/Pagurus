@@ -25,6 +25,13 @@ data class ProotCommand(
     val backend: RuntimeBackend
         get() = if (fastPath != null && binds.none { '|' in it }) RuntimeBackend.PROOT_FASTPATH else RuntimeBackend.PROOT
 
+    /**
+     * Where to start proot on the host: [cwd] in the rootfs (the rootfs itself if [cwd] is missing). The fast path
+     * library reads the kernel's working directory, so proot's -w alone is not enough.
+     */
+    val hostCwd: File
+        get() = File(rootfs, cwd.removePrefix("/")).takeIf { it.isDirectory } ?: rootfs
+
     private val fastPathKey: String by lazy { FastPath.key(rootfs.path, binds) }
 
     /** The full command line: proot, its options, then [command] inside the guest. */

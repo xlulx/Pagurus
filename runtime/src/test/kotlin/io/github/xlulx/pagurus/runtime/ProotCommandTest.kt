@@ -54,6 +54,15 @@ class ProotCommandTest {
     }
 
     @Test
+    fun `proot starts in the working directory's host path, or the rootfs when it is missing`() {
+        val rootfs = tmp.newFolder("cwd-rootfs")
+        val home = File(rootfs, "home/pagurus").apply { mkdirs() }
+        val user = ProotCommand(File("/p"), File("/l"), File("/t"), rootfs, user = GuestUser.PAGURUS)
+        assertEquals(home, user.hostCwd)
+        assertEquals(rootfs, user.copy(cwd = "/root").hostCwd)
+    }
+
+    @Test
     fun `the command runs with umask 022 and its arguments unchanged`() {
         val process = ProcessBuilder(ProotCommand.UMASK_WRAPPER + listOf("/bin/sh", "-c", "umask; printf '%s|' \"\$@\"", "x", "a b", "\$HOME", "")).start()
         val output = process.inputStream.bufferedReader().readText()

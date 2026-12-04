@@ -19,7 +19,7 @@ class LinuxEnvironment(
     private val sharedStorageEnabled: () -> Boolean = { false },
     private val fastPathEnabled: () -> Boolean = { false },
 ) {
-    /** A command line and the environment to start it with, e.g. in a PTY. */
+    /** A command line, the environment and the host directory to start it in, e.g. in a PTY. */
     data class Launch(val argv: List<String>, val env: Map<String, String>, val cwd: String)
 
     private val baseDir = File(context.filesDir, "linux")
@@ -154,7 +154,7 @@ class LinuxEnvironment(
     /** Starts [command] in the rootfs with stdout and stderr merged into a pipe. */
     fun start(command: List<String>): Process {
         val launch = prepare(command, terminal = false)
-        val builder = ProcessBuilder(launch.argv).redirectErrorStream(true)
+        val builder = ProcessBuilder(launch.argv).redirectErrorStream(true).directory(File(launch.cwd))
         val env = builder.environment()
         env.clear()
         env.putAll(launch.env)
@@ -174,7 +174,7 @@ class LinuxEnvironment(
             context.assets.open(tool).use { GuestFiles.installTool(installer.rootfsDir, tool, it.readBytes()) }
         }
         val proot = command(terminal, fastPathBackend(), user)
-        return Launch(proot.argv(command), proot.hostEnv(System.getenv()), installer.rootfsDir.path)
+        return Launch(proot.argv(command), proot.hostEnv(System.getenv()), proot.hostCwd.path)
     }
 
     /** Whether the fast path is used, without waiting for its check. */
@@ -240,6 +240,7 @@ class LinuxEnvironment(
         if (proot.backend != RuntimeBackend.PROOT_FASTPATH) return FastPathCheck.Result(id, false, "a bind path has '|' in it")
         val output = File(context.cacheDir, "fast-path-check.txt")
         val builder = ProcessBuilder(proot.argv(FastPath.CHECK_COMMAND)).redirectErrorStream(true).redirectOutput(output)
+            .directory(proot.hostCwd)
         builder.environment().apply {
             clear()
             putAll(proot.hostEnv(System.getenv()))
