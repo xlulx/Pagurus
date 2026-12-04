@@ -73,6 +73,8 @@ data class ChatState(
     /** True from sending a message until the turn ends. */
     val working: Boolean = false,
     val sessionId: String? = null,
+    /** Where Claude Code runs this conversation, once known (it resumes there). */
+    val cwd: String? = null,
     val model: String? = null,
     val permissionMode: PermissionMode? = null,
     /** The effort the conversation last ran with, when known (from its transcript). */
@@ -138,6 +140,7 @@ data class ChatState(
     fun reduce(event: AgentEvent): ChatState = when (event) {
         is AgentEvent.SessionStarted -> copy(
             sessionId = event.sessionId,
+            cwd = event.cwd ?: cwd,
             model = event.model ?: model,
             permissionMode = event.permissionMode ?: permissionMode,
             running = true,

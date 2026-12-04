@@ -165,6 +165,22 @@ class AgentEventTest {
         assertFalse(ClaudeCode.chatCommand(ChatOptions()).contains("--append-system-prompt"))
         assertFalse(ClaudeCode.chatCommand(ChatOptions()).contains("--effort"))
         assertTrue(ClaudeCode.chatCommand(ChatOptions(effort = "xhigh")).joinToString(" ").contains("--effort xhigh"))
+        val inFolder = ClaudeCode.chatCommand(ChatOptions(sessionId = "id", cwd = "/home/pagurus/agents/id"))
+        assertEquals(ClaudeCode.IN_FOLDER + listOf("/home/pagurus/agents/id", "/usr/bin/env"), inFolder.take(ClaudeCode.IN_FOLDER.size + 2))
+        assertTrue(inFolder.joinToString(" ").contains("--session-id id"))
+    }
+
+    @Test
+    fun `the folder is made and the command runs in it`() {
+        val tmp = kotlin.io.path.createTempDirectory("folder").toFile()
+        try {
+            val folder = java.io.File(tmp, "agents/a b")
+            val process = ProcessBuilder(ClaudeCode.IN_FOLDER + listOf(folder.path, "sh", "-c", "pwd; printf '%s|' \"\$@\"", "x", "1", "2 3")).start()
+            assertEquals("${folder.canonicalPath}\n1|2 3|", process.inputStream.bufferedReader().readText())
+            assertEquals(0, process.waitFor())
+        } finally {
+            tmp.deleteRecursively()
+        }
     }
 
     @Test

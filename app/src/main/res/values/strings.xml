@@ -110,7 +110,7 @@
     <string name="chat_rename_title">Rename conversation</string>
     <string name="chat_delete">Delete</string>
     <string name="chat_delete_title">Delete this conversation?</string>
-    <string name="chat_delete_text">“%1$s” will be deleted. This cannot be undone.</string>
+    <string name="chat_delete_text">“%1$s” will be deleted, with the files in its folder. This cannot be undone.</string>
     <string name="save">Save</string>
     <string name="cancel">Cancel</string>
     <string name="chat_today">Today</string>

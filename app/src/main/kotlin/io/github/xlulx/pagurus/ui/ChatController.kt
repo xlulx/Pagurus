@@ -21,6 +21,7 @@ import io.github.xlulx.pagurus.agent.GuestShell
 import io.github.xlulx.pagurus.agent.SessionSummary
 import io.github.xlulx.pagurus.agent.Transcripts
 import io.github.xlulx.pagurus.agent.UsageWindow
+import io.github.xlulx.pagurus.runtime.FileTrees
 import io.github.xlulx.pagurus.runtime.GuestUser
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -75,7 +76,12 @@ class ChatController private constructor(private val context: Context) {
 
     /** The last choices of model, effort and permission mode, and what the agent is told about the environment. */
     private fun chatOptions(): ChatOptions =
-        AppSettings.chatOptions(context).copy(appendSystemPrompt = EnvironmentPrompt.text(environmentInfo(environment.sharedStorageAvailable(), environment.guestUser())))
+        environment.guestUser().let { user ->
+            AppSettings.chatOptions(context).copy(
+                appendSystemPrompt = EnvironmentPrompt.text(environmentInfo(environment.sharedStorageAvailable(), user)),
+                home = user.home,
+            )
+        }
 
     /** The conversation on screen. */
     var state by mutableStateOf(conversations.state)
@@ -144,7 +150,7 @@ class ChatController private constructor(private val context: Context) {
     private fun open(id: String) {
         if (conversations.switchTo(id)) return
         io.execute {
-            val history = Transcripts.load(transcripts(), id) ?: return@execute
+            val history = load(id) ?: return@execute
             main.post { conversations.open(history) }
         }
     }
@@ -152,7 +158,7 @@ class ChatController private constructor(private val context: Context) {
     /** Reads the conversation list again, e.g. when the side menu opens. */
     private fun refreshList() {
         io.execute {
-            val items = Transcripts.list(transcripts())
+            val items = Transcripts.listAll(rootfs(), home())
             main.post { conversationList = ConversationList(items, conversations.statuses()) }
         }
     }
@@ -160,7 +166,7 @@ class ChatController private constructor(private val context: Context) {
     private fun rename(id: String, title: String) {
         if (conversations.isWorking(id)) return
         io.execute {
-            Transcripts.rename(transcripts(), id, title)
+            Transcripts.directoryOf(rootfs(), home(), id)?.let { Transcripts.rename(it, id, title) }
             refreshList()
         }
     }
@@ -171,7 +177,7 @@ class ChatController private constructor(private val context: Context) {
         drafts.remove(id)
         if (prefs.getString(KEY_LAST, null) == id) prefs.edit { remove(KEY_LAST) }
         io.execute {
-            Transcripts.delete(transcripts(), id)
+            deleteFiles(id)
             refreshList()
         }
     }
@@ -180,14 +186,36 @@ class ChatController private constructor(private val context: Context) {
     private fun restoreLast() {
         val id = prefs.getString(KEY_LAST, null) ?: return
         io.execute {
-            val history = Transcripts.load(transcripts(), id) ?: return@execute
+            val history = load(id) ?: return@execute
             main.post {
                 if (state.sessionId == null && state.items.isEmpty()) conversations.open(history)
             }
         }
     }
 
-    private fun transcripts(): File = Transcripts.directory(environment.installer.rootfsDir, environment.guestUser().home)
+    private fun rootfs(): File = environment.installer.rootfsDir
+
+    private fun home(): String = environment.guestUser().home
+
+    /** Conversation [id] from its transcript, to continue where it ran. */
+    private fun load(id: String): ChatState? {
+        val rootfs = rootfs()
+        val home = home()
+        val directory = Transcripts.directoryOf(rootfs, home, id) ?: return null
+        return Transcripts.load(directory, id)?.copy(cwd = Transcripts.cwdOf(rootfs, home, id))
+    }
+
+    /** Deletes [id]'s transcript and its folder, with everything in it (links are removed, not followed). */
+    private fun deleteFiles(id: String) {
+        if (!Transcripts.isSessionId(id)) return
+        val rootfs = rootfs()
+        val home = home()
+        Transcripts.directoryOf(rootfs, home, id)?.let { directory ->
+            Transcripts.delete(directory, id)
+            if (directory.list()?.isEmpty() == true) directory.delete()
+        }
+        FileTrees.deleteRecursively(File(rootfs, Transcripts.folder(home, id).removePrefix("/")))
+    }
 
     /** Changes the conversation on screen; what changed is also what new conversations start with. */
     private fun changeOptions(next: ChatOptions) {

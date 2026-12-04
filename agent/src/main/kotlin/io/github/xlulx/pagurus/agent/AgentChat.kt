@@ -29,6 +29,9 @@ class AgentChat(
     var options: ChatOptions = options
         private set
 
+    /** The id a new conversation starts with, kept until Claude Code reports it (a failed start reuses it). */
+    private var newSessionId: String? = null
+
     /** Set when the effort changed while Claude Code ran: it takes effect when Claude Code starts again. */
     @Volatile
     private var restartForEffort = false
@@ -97,6 +100,7 @@ class AgentChat(
     private fun replace(next: ChatState) {
         val old = synchronized(lock) {
             generation++
+            newSessionId = null
             session.also { session = null }
         }
         update { next }
@@ -123,10 +127,9 @@ class AgentChat(
     /** Starts Claude Code, resuming the conversation if there is one. Runs on [io]. */
     private fun start(): AgentSession? {
         val myGeneration = synchronized(lock) { generation }
-        val resume = state.sessionId
         restartForEffort = false
         return try {
-            val started = AgentSession.start(shell, options.copy(resume = resume)) { event ->
+            val started = AgentSession.start(shell, startOptions()) { event ->
                 if (event is AgentEvent.RateLimit && event.windows.isNotEmpty()) onUsage(event.windows)
                 update(myGeneration) { it.reduce(event) }
             }
@@ -141,6 +144,23 @@ class AgentChat(
         } catch (e: Exception) {
             update(myGeneration) { it.failed("Could not start Claude Code: ${e.message ?: e.javaClass.simpleName}") }
             null
+        }
+    }
+
+    /**
+     * How to start Claude Code: resuming the conversation where it ran, or, with a home, a new one in its own
+     * folder.
+     */
+    private fun startOptions(): ChatOptions {
+        val home = options.home
+        val resume = state.sessionId
+        return when {
+            resume != null -> options.copy(resume = resume, cwd = if (home != null) state.cwd ?: home else null)
+            home == null -> options
+            else -> {
+                val id = newSessionId ?: java.util.UUID.randomUUID().toString().also { newSessionId = it }
+                options.copy(sessionId = id, cwd = Transcripts.folder(home, id))
+            }
         }
     }
 

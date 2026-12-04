@@ -208,4 +208,61 @@ class AgentChatTest {
             received.delete()
         }
     }
+
+    /** Records the commands; Claude Code never starts. */
+    private class NoClaude : GuestShell {
+        val commands = CopyOnWriteArrayList<List<String>>()
+        override fun start(command: List<String>): Process {
+            commands += command
+            throw java.io.IOException("no")
+        }
+    }
+
+    @Test
+    fun `with a home, a new conversation starts in its own folder with its id, kept until Claude Code starts`() {
+        val shell = NoClaude()
+        val chat = AgentChat(shell, ChatOptions(home = "/home/pagurus"))
+        chat.send("one")
+        chat.send("two")
+        chat.drain()
+
+        val (first, second) = shell.commands
+        val id = first[first.indexOf("--session-id") + 1]
+        assertEquals(id, java.util.UUID.fromString(id).toString())
+        assertEquals(ClaudeCode.IN_FOLDER + "/home/pagurus/agents/$id", first.take(ClaudeCode.IN_FOLDER.size + 1))
+        assertFalse(first.contains("--resume"))
+        assertEquals(first, second)
+
+        chat.newChat()
+        chat.send("three")
+        chat.drain()
+        assertFalse(shell.commands[2].contains(id))
+    }
+
+    @Test
+    fun `with a home, a conversation resumes where it ran, or in the home`() {
+        val shell = NoClaude()
+        val chat = AgentChat(shell, ChatOptions(home = "/home/pagurus"))
+        val history = Transcripts.read(sequenceOf("""{"type":"user","message":{"role":"user","content":"earlier"}}"""), "earlier-session")
+        chat.open(history.copy(cwd = "/home/pagurus/agents/earlier-session"))
+        chat.send("again")
+        chat.drain()
+        chat.open(history)
+        chat.send("again")
+        chat.drain()
+
+        val (inFolder, inHome) = shell.commands
+        assertEquals(ClaudeCode.IN_FOLDER + "/home/pagurus/agents/earlier-session", inFolder.take(ClaudeCode.IN_FOLDER.size + 1))
+        assertTrue(inFolder.containsAll(listOf("--resume", "earlier-session")))
+        assertFalse(inFolder.contains("--session-id"))
+        assertEquals(ClaudeCode.IN_FOLDER + "/home/pagurus", inHome.take(ClaudeCode.IN_FOLDER.size + 1))
+    }
+
+    @Test
+    fun `without a home, Claude Code runs where the guest starts it`() {
+        val shell = NoClaude()
+        AgentChat(shell).apply { send("hi"); drain() }
+        assertEquals("/usr/bin/env", shell.commands.single().first())
+        assertFalse(shell.commands.single().contains("--session-id"))
+    }
 }
