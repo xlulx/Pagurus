@@ -4,11 +4,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.github.xlulx.pagurus.agent.AgentEvent
 import io.github.xlulx.pagurus.agent.ChatOptions
@@ -54,6 +60,37 @@ class ChatOptionsTest {
         compose.onNodeWithText("Extra high").performClick()
         compose.onNodeWithText("Plan only").performClick()
         assertEquals(ChatOptions(model = "opus", effort = "xhigh", permissionMode = PermissionMode.PLAN), options)
+    }
+
+    @Test
+    fun `accept everything shows only where it is allowed, and asks first the first time`() {
+        var options by mutableStateOf(ChatOptions(effort = "high"))
+        compose.setContent {
+            PagurusTheme {
+                Surface { ChatPane(ChatState(), ChatActions(setOptions = { options = it }), options = options, warnBeforeBypass = true) }
+            }
+        }
+        compose.onNodeWithText("High · Ask first").performClick()
+        compose.onAllNodesWithText("Accept everything").assertCountEquals(0)
+
+        options = options.copy(bypassAllowed = true)
+        compose.onNodeWithText("Accept everything").performScrollTo().performClick()
+        compose.onNodeWithText("Accept everything?").assertExists()
+        assertEquals(PermissionMode.MANUAL, options.permissionMode)
+        compose.onNode(hasText("Accept everything") and hasAnyAncestor(isDialog())).performClick()
+        assertEquals(PermissionMode.BYPASS, options.permissionMode)
+    }
+
+    @Test
+    fun `accept everything is chosen at once once the user was warned`() {
+        var options by mutableStateOf(ChatOptions(effort = "high", bypassAllowed = true))
+        compose.setContent {
+            PagurusTheme { Surface { ChatPane(ChatState(), ChatActions(setOptions = { options = it }), options = options) } }
+        }
+        compose.onNodeWithText("High · Ask first").performClick()
+        compose.onNodeWithText("Accept everything").performScrollTo().performClick()
+        compose.onAllNodesWithText("Accept everything?").assertCountEquals(0)
+        assertEquals(PermissionMode.BYPASS, options.permissionMode)
     }
 
     @Test

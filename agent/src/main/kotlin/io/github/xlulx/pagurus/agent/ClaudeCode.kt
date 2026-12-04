@@ -65,7 +65,10 @@ object ClaudeCode {
         add("--include-partial-messages")
         // Tells when Claude Code hands a message to the agent, so a queued one can show as such.
         add("--replay-user-messages")
-        add("--permission-mode"); add(options.permissionMode.cliName)
+        val mode = options.permissionMode.takeIf { it != PermissionMode.BYPASS || options.bypassAllowed } ?: PermissionMode.MANUAL
+        add("--permission-mode"); add(mode.cliName)
+        // Lets set_permission_mode switch to bypass later in the session. As root Claude Code exits with it.
+        if (options.bypassAllowed) add("--allow-dangerously-skip-permissions")
         add("--permission-prompt-tool"); add("stdio")
         options.model?.let { add("--model"); add(it) }
         options.effort?.let { add("--effort"); add(it) }

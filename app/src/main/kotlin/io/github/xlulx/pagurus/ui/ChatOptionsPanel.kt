@@ -8,12 +8,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -26,10 +32,11 @@ import io.github.xlulx.pagurus.agent.PermissionMode
 
 /**
  * What the header's panel shows: the conversation's model, effort and permission mode; effort applies from the
- * next message.
+ * next message. "Accept everything" shows only where it is allowed, and with [warnBeforeBypass] asks first.
  */
 @Composable
-fun ChatOptionsPanel(options: ChatOptions, onChange: (ChatOptions) -> Unit) {
+fun ChatOptionsPanel(options: ChatOptions, onChange: (ChatOptions) -> Unit, warnBeforeBypass: Boolean = false) {
+    var confirmingBypass by remember { mutableStateOf(false) }
     Column(Modifier.width(PANEL_WIDTH).padding(vertical = 8.dp)) {
         PanelHeading(stringResource(R.string.chat_options_model), stringResource(R.string.chat_options_model_hint))
         val chosen = modelChoice(options.model)
@@ -54,11 +61,29 @@ fun ChatOptionsPanel(options: ChatOptions, onChange: (ChatOptions) -> Unit) {
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
         PanelHeading(stringResource(R.string.chat_options_permissions), hint = null)
-        for (mode in AppSettings.AGENT_MODES) {
+        for (mode in AppSettings.AGENT_MODES.filter { it != PermissionMode.BYPASS || options.bypassAllowed }) {
             RadioRow(modeName(mode), modeHint(mode), selected = mode == options.permissionMode) {
-                onChange(options.copy(permissionMode = mode))
+                if (mode == PermissionMode.BYPASS && warnBeforeBypass && options.permissionMode != mode) {
+                    confirmingBypass = true
+                } else {
+                    onChange(options.copy(permissionMode = mode))
+                }
             }
         }
+    }
+    if (confirmingBypass) {
+        AlertDialog(
+            onDismissRequest = { confirmingBypass = false },
+            title = { Text(stringResource(R.string.mode_bypass_title)) },
+            text = { Text(stringResource(R.string.mode_bypass_warning)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmingBypass = false
+                    onChange(options.copy(permissionMode = PermissionMode.BYPASS))
+                }) { Text(stringResource(R.string.mode_bypass)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmingBypass = false }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
 }
 
@@ -134,6 +159,7 @@ internal fun modeName(mode: PermissionMode): String = stringResource(
         PermissionMode.ACCEPT_EDITS -> R.string.mode_accept_edits
         PermissionMode.PLAN -> R.string.mode_plan
         PermissionMode.AUTO -> R.string.mode_auto
+        PermissionMode.BYPASS -> R.string.mode_bypass
         else -> R.string.mode_manual
     },
 )
@@ -144,6 +170,7 @@ internal fun modeHint(mode: PermissionMode): String = stringResource(
         PermissionMode.ACCEPT_EDITS -> R.string.mode_accept_edits_hint
         PermissionMode.PLAN -> R.string.mode_plan_hint
         PermissionMode.AUTO -> R.string.mode_auto_hint
+        PermissionMode.BYPASS -> R.string.mode_bypass_hint
         else -> R.string.mode_manual_hint
     },
 )

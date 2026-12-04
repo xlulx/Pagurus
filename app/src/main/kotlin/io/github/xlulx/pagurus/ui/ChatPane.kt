@@ -120,6 +120,8 @@ fun ChatPane(
     atLimit: Boolean = false,
     options: ChatOptions = ChatOptions(),
     usage: AccountUsage? = null,
+    /** Whether choosing "Accept everything" asks first (the first time). */
+    warnBeforeBypass: Boolean = false,
 ) {
     var listing by rememberSaveable { mutableStateOf(false) }
     var optionsOpen by rememberSaveable { mutableStateOf(false) }
@@ -148,7 +150,7 @@ fun ChatPane(
                     ChatHeading(state, options, Modifier.fillMaxWidth()) { optionsOpen = true }
                     if (optionsOpen) {
                         HeaderPanel(headingHeight, Alignment.TopStart, onDismiss = { optionsOpen = false }) {
-                            ChatOptionsPanel(options, actions.setOptions)
+                            ChatOptionsPanel(options, actions.setOptions, warnBeforeBypass)
                         }
                     }
                 }

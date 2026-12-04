@@ -104,8 +104,9 @@ class Conversations(
             defaults.copy(
                 model = history.model ?: defaults.model,
                 effort = history.effort ?: defaults.effort,
-                // Claude Code refuses bypass mode as root, which it is in the guest.
-                permissionMode = history.permissionMode?.takeIf { it != PermissionMode.BYPASS } ?: defaults.permissionMode,
+                // Claude Code refuses bypass mode as root.
+                permissionMode = history.permissionMode?.takeIf { it != PermissionMode.BYPASS || defaults.bypassAllowed }
+                    ?: defaults.permissionMode,
             ),
         )
         chat.open(history)
