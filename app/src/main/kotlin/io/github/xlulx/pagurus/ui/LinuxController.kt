@@ -151,12 +151,18 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
         "Installed rootfs ${installed.version} (${installed.sha256.take(12)}…)"
     }
 
+    /** Runs `pagurus-selftest`; the output says whether every check passed, or shows the ones that failed. */
     fun runTest() = work(Busy.Running) {
-        val process = environment.start(listOf("/bin/bash", "-c", TEST_SCRIPT.trimIndent()))
-        val output = process.inputStream.bufferedReader().readText()
-        val finished = process.waitFor(60, TimeUnit.SECONDS)
+        val process = environment.start(listOf(SelftestReport.COMMAND))
+        process.outputStream.close()
+        val output = StringBuilder()
+        val reader = Thread({ output.append(process.inputStream.bufferedReader().readText()) }, "selftest")
+        reader.isDaemon = true
+        reader.start()
+        val finished = process.waitFor(SelftestReport.TIMEOUT_SECONDS, TimeUnit.SECONDS)
         if (!finished) process.destroyForcibly()
-        "$output\n[exit: ${if (finished) process.exitValue() else "timeout"}]"
+        reader.join(2_000)
+        SelftestReport.summary(output.toString(), if (finished) process.exitValue() else null)
     }
 
     fun remove() = work(Busy.Removing) {
@@ -183,16 +189,6 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
             )
             setUpUser()
         }
-    }
-
-    private companion object {
-        const val TEST_SCRIPT = """
-echo "\$ uname -a"; uname -a
-echo; echo "\$ head -2 /etc/os-release"; head -2 /etc/os-release
-echo; echo "\$ id"; id
-echo; echo "\$ apt-get --version | head -1"; apt-get --version | head -1
-echo; echo "\$ getent hosts deb.debian.org"; getent hosts deb.debian.org || echo "(no DNS answer)"
-"""
     }
 }
 
