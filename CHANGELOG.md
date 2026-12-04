@@ -5,6 +5,39 @@ open a pull request that sets `pagurus.version` in `gradle.properties`, adds
 its section here and has the `release` label; merging it builds and publishes
 the signed APK.
 
+## 0.2.2 — 2026-12-04
+
+A simpler chat header and a lower bottom bar.
+
+**This is still an alpha.** Expect rough edges, and back up anything important in the Linux environment.
+
+### What's new
+
+- **⋮ menu** — the side menu is gone. ⋮ at the top right opens New chat and Conversations. Conversations shows your earlier conversations in place of the chat; ✕ or back returns. Long press a conversation to rename or delete it, as before.
+- **Panels below the header** — tap the model name for model, effort and permissions, or the ring for usage; each opens in a panel right below it.
+- **Lower bottom bar** — on phones the bottom bar is shorter and shows icons only, leaving more room for the chat and terminal.
+
+### Fixes
+
+- Model, effort and permission choices could stop responding after the options were dragged fully open; they now open in a panel that always takes taps.
+- A new model or effort now shows at once; before, the next choice could undo it.
+- Usage no longer shows numbers from an earlier window: a limit whose reset time has passed reads 0% until your next message, and the "Updated" line is gone.
+
+### Install
+
+Download `Pagurus-0.2.2.apk` below and open it on the device; it installs over 0.2.1 and keeps your Linux environment and conversations. Android 8 or later, 64-bit ARM only. `SHA256SUMS.txt` lets you check the download; the signing certificate's fingerprint is in the [README](https://github.com/xlulx/Pagurus#install).
+
+### Known limits
+
+- Starting programs is still slower than in native Linux; the fast path speeds up file access, not program start.
+- No attachments in the chat yet.
+- The task list relies on a Claude Code option that is not documented; if an update removes it, the list just does not show.
+- No desktop yet.
+
+### Privacy
+
+Pagurus sends nothing by itself. When you use the agent, your conversations go to Anthropic; see the [privacy policy](https://github.com/xlulx/Pagurus/blob/main/PRIVACY.md). Pagurus is not affiliated with or endorsed by Anthropic.
+
 ## 0.2.1 — 2026-12-03
 
 Faster file access in Linux, updates of the Linux environment from Settings, and your phone's files at /sdcard.
