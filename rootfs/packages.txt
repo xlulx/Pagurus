@@ -20,6 +20,10 @@ unzip
 git
 openssh-client
 
+# The user terminals and the agent run as, with sudo for root
+passwd
+sudo
+
 # Developer tools that most tasks need first: Python with pip and venv, a C
 # toolchain (gcc, make) for native builds, Node.js with npm, and wget
 python3

@@ -37,7 +37,15 @@ PAGURUS_ROOTFS_VERSION=$version
 DEBIAN_SUITE=trixie
 EOF
 
-chmod 0755 /usr/local/bin/sudo
+# The user terminals and the agent run as. sudo needs no password: there is
+# no real root under proot, only proot's fake one.
+useradd --create-home --uid 1000 --user-group --shell /bin/bash --comment Pagurus pagurus
+cat > /etc/sudoers.d/pagurus <<'EOF2'
+pagurus ALL=(ALL:ALL) NOPASSWD: ALL
+Defaults env_keep += "PAGURUS_*"
+EOF2
+chmod 0440 /etc/sudoers.d/pagurus
+visudo -c -q
 
 apt-get clean
 rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /var/log/apt/* /var/log/dpkg.log \
