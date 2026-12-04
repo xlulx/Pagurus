@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -36,6 +34,8 @@ import androidx.core.content.ContextCompat
 import io.github.xlulx.pagurus.runtime.NativeInfo
 import io.github.xlulx.pagurus.terminal.TerminalTabs
 import io.github.xlulx.pagurus.ui.AppSettings
+import io.github.xlulx.pagurus.ui.BottomBar
+import io.github.xlulx.pagurus.ui.BottomBarItem
 import io.github.xlulx.pagurus.ui.AgentRoute
 import io.github.xlulx.pagurus.ui.LinuxController
 import io.github.xlulx.pagurus.ui.SettingsRoute
@@ -123,20 +123,15 @@ private fun PagurusApp(settings: AppSettings) {
     } else {
         Scaffold(
             bottomBar = {
-                NavigationBar {
-                    for ((target, icon, label) in listOf(
+                BottomBar(
+                    listOf(
                         Triple(Destination.CHAT, "✦", R.string.nav_chat),
                         Triple(Destination.TERMINAL, ">_", R.string.nav_terminal),
                         Triple(Destination.SETTINGS, "⚙", R.string.nav_settings),
-                    )) {
-                        NavigationBarItem(
-                            selected = destination == target,
-                            onClick = { destination = target },
-                            icon = { Text(icon) },
-                            label = { Text(stringResource(label)) },
-                        )
-                    }
-                }
+                    ).map { (target, icon, label) ->
+                        BottomBarItem(icon, stringResource(label), selected = destination == target) { destination = target }
+                    },
+                )
             },
         ) { padding ->
             // Consumed, so that the chat's imePadding adds only what the keyboard covers beyond the bottom bar.

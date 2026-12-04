@@ -82,6 +82,8 @@
     <string name="agent_code_submit">Send</string>
     <string name="chat_new">New chat</string>
     <string name="chat_conversations">Conversations</string>
+    <string name="chat_menu">More</string>
+    <string name="chat_close_conversations">Close conversations</string>
     <string name="chat_options">Model, effort and permissions</string>
     <string name="chat_options_model">Model</string>
     <string name="chat_options_model_hint">Which models you can use depends on your Claude plan.</string>
@@ -102,7 +104,6 @@
     <string name="usage_resets">Resets %1$s</string>
     <string name="usage_conversation">This conversation</string>
     <string name="usage_of_context">of the context window</string>
-    <string name="usage_updated">Updated %1$s</string>
     <string name="chat_no_conversations">No conversations yet</string>
     <string name="chat_conversation_menu">Rename or delete</string>
     <string name="chat_rename">Rename</string>

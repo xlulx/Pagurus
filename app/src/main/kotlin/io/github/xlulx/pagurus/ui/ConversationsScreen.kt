@@ -4,6 +4,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,10 +21,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,7 +37,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -53,7 +51,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** How the side menu groups conversations by their last activity. */
+/** How the conversation list groups conversations by their last activity. */
 enum class DateGroup { TODAY, YESTERDAY, PREVIOUS_7_DAYS, OLDER }
 
 /** [items] (most recent first) in date groups, in order; empty groups are left out. */
@@ -76,15 +74,15 @@ internal fun conversationGroups(
 }
 
 /**
- * The side menu: New chat, then conversations by date with their status; long press to rename or delete unless
+ * Earlier conversations by date with their status, in place of the chat; long press to rename or delete unless
  * working.
  */
 @Composable
-fun ConversationDrawer(
+fun ConversationsScreen(
     list: ConversationList,
     openId: String?,
-    onNewChat: () -> Unit,
     onOpen: (String) -> Unit,
+    modifier: Modifier = Modifier,
     onRename: (String, String) -> Unit = { _, _ -> },
     onDelete: (String) -> Unit = {},
 ) {
@@ -110,14 +108,7 @@ fun ConversationDrawer(
             dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
-    ModalDrawerSheet(Modifier.padding(end = 48.dp)) {
-        NavigationDrawerItem(
-            icon = { Icon(painterResource(R.drawable.ic_edit_square), contentDescription = null) },
-            label = { Text(stringResource(R.string.chat_new)) },
-            selected = false,
-            onClick = onNewChat,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-        )
+    Column(modifier) {
         if (list.items.isEmpty()) {
             Text(
                 stringResource(R.string.chat_no_conversations),
@@ -126,7 +117,7 @@ fun ConversationDrawer(
                 modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp),
             )
         }
-        LazyColumn(Modifier.fillMaxWidth()) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 8.dp)) {
             for ((group, items) in conversationGroups(list.items)) {
                 item(key = group.name) {
                     Text(
@@ -151,7 +142,7 @@ fun ConversationDrawer(
     }
 }
 
-/** A conversation in the menu, like a drawer item, with a menu on long press. */
+/** A conversation in the list, with a menu on long press. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ConversationRow(

@@ -71,7 +71,25 @@ class ChatOptionsTest {
         compose.onNodeWithText("Weekly limit").assertIsDisplayed()
         compose.onNodeWithText("This conversation").assertIsDisplayed()
         compose.onNodeWithText("31%").assertIsDisplayed()
-        compose.onNodeWithText("Updated 2 minutes ago").assertIsDisplayed()
+        compose.onNodeWithText("Updated", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a window whose reset time passed is empty until the next report`() {
+        val now = 1_800_000_000_000L
+        val usage = AccountUsage(
+            listOf(
+                UsageWindow("five_hour", 1.0, now / 1000 - 60, "rejected"),
+                UsageWindow("seven_day", 0.4, now / 1000 + 86400, "allowed"),
+            ),
+            now - 6 * 3_600_000L,
+        )
+        assertTrue(usage.limited)
+        val current = usage.at(now)
+        assertEquals(UsageWindow("five_hour", 0.0, null, null), current.windows[0])
+        assertEquals(usage.windows[1], current.windows[1])
+        assertFalse(current.limited)
+        assertEquals(0.4, current.fullest, 0.0)
     }
 
     @Test

@@ -12,7 +12,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import io.github.xlulx.pagurus.agent.ConversationStatus
 import io.github.xlulx.pagurus.agent.SessionSummary
-import io.github.xlulx.pagurus.ui.ConversationDrawer
+import io.github.xlulx.pagurus.ui.ConversationsScreen
 import io.github.xlulx.pagurus.ui.ConversationList
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
 import org.junit.Assert.assertEquals
@@ -44,7 +44,7 @@ class ConversationMenuTest {
         compose.setContent {
             PagurusTheme {
                 Surface {
-                    ConversationDrawer(list, openId = "a", onNewChat = {}, onOpen = {}, onRename = { id, title -> renamed += id to title }, onDelete = { deleted += it })
+                    ConversationsScreen(list, openId = "a", onOpen = {}, onRename = { id, title -> renamed += id to title }, onDelete = { deleted += it })
                 }
             }
         }

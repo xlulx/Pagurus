@@ -17,6 +17,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -189,7 +190,7 @@ class ChatPaneTest {
     }
 
     @Test
-    fun `the side menu lists conversations by date and opens one`() {
+    fun `the menu lists conversations by date in place of the chat and opens one`() {
         val now = System.currentTimeMillis()
         val day = 24 * 60 * 60 * 1000L
         val list = ConversationList(
@@ -207,18 +208,46 @@ class ChatPaneTest {
             ChatActions(openConversation = { opened += it }, refreshConversations = { refreshed++ }, newChat = { newChats++ }),
             list,
         )
+        compose.onNodeWithContentDescription("More").performClick()
         compose.onNodeWithContentDescription("Conversations").performClick()
         compose.waitForIdle()
         assertEquals(1, refreshed)
+        // The list replaces the chat; ✕ stands where ⋮ was.
+        compose.onNodeWithText("What should we work on?").assertDoesNotExist()
+        compose.onNodeWithContentDescription("More").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Close conversations").assertIsDisplayed()
         compose.onNodeWithText("Today").assertIsDisplayed()
         compose.onNodeWithText("Older").assertIsDisplayed()
         compose.onNodeWithContentDescription("Working").assertIsDisplayed()
         compose.onNodeWithText("Set up Python").performClick()
         assertEquals(listOf("b"), opened)
+        compose.onNodeWithText("Today").assertDoesNotExist()
+        compose.onNodeWithContentDescription("More").assertIsDisplayed()
 
+        compose.onNodeWithContentDescription("More").performClick()
         compose.onNodeWithContentDescription("Conversations").performClick()
-        compose.onAllNodesWithText("New chat")[0].performClick()
+        compose.onNodeWithContentDescription("Close conversations").performClick()
+        compose.onNodeWithText("Today").assertDoesNotExist()
+        compose.onNodeWithText("What should we work on?").assertIsDisplayed()
+        assertTrue(newChats == 0)
+    }
+
+    @Test
+    fun `the menu starts a new chat once there is one to leave`() {
+        var newChats = 0
+        var state by mutableStateOf(ChatState())
+        compose.setContent { PagurusTheme { Surface { ChatPane(state, ChatActions(newChat = { newChats++ })) } } }
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithContentDescription("New chat").assertIsNotEnabled()
+        // ⋮ inside the open menu closes it.
+        compose.onAllNodesWithContentDescription("More").onLast().performClick()
+        compose.onNodeWithContentDescription("New chat").assertDoesNotExist()
+
+        state = ChatState().userSent("hello")
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithContentDescription("New chat").performClick()
         assertEquals(1, newChats)
+        compose.onNodeWithContentDescription("New chat").assertDoesNotExist()
     }
 
     @Test

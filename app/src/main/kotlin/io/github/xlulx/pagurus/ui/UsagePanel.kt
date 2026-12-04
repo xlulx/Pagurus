@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -17,10 +16,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -41,10 +43,21 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** The account's usage windows as last reported, and when ([updatedAt], ms since the epoch). */
+/** The account's usage windows as last reported, and when ([updatedAt], ms since the epoch); see [at]. */
 data class AccountUsage(val windows: List<UsageWindow>, val updatedAt: Long) {
     /** The fuller window, for the ring: 0 to 1. */
     val fullest: Double get() = windows.mapNotNull { it.utilization }.maxOrNull() ?: 0.0
+
+    /**
+     * As it is at [now]: a window whose reset time has passed is empty again, though nothing reported it yet
+     * (reports come only with a turn).
+     */
+    fun at(now: Long): AccountUsage = copy(
+        windows = windows.map { window ->
+            val resetsAt = window.resetsAtEpochSeconds
+            if (resetsAt != null && resetsAt * 1000 <= now) window.copy(utilization = 0.0, resetsAtEpochSeconds = null, status = null) else window
+        },
+    )
 
     /** True when a limit is reached. */
     val limited: Boolean get() = windows.any { (it.status != null && it.status != "allowed") || (it.utilization ?: 0.0) >= 1.0 }
@@ -92,12 +105,16 @@ data class AccountUsage(val windows: List<UsageWindow>, val updatedAt: Long) {
 fun UsageButton(usage: AccountUsage?, context: ContextUsage?, now: Long = System.currentTimeMillis()) {
     var open by remember { mutableStateOf(false) }
     val description = stringResource(R.string.usage_title)
-    Box {
+    val current = usage?.at(now)
+    var height by remember { mutableIntStateOf(0) }
+    Box(Modifier.onSizeChanged { height = it.height }) {
         IconButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = description }) {
-            UsageRing(usage)
+            UsageRing(current)
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            UsagePanel(usage, context, now)
+        if (open) {
+            HeaderPanel(height, Alignment.TopEnd, onDismiss = { open = false }) {
+                UsagePanel(current, context, now)
+            }
         }
     }
 }
@@ -129,7 +146,7 @@ private fun warningColor(): Color =
 
 @Composable
 private fun UsagePanel(usage: AccountUsage?, context: ContextUsage?, now: Long) {
-    Column(Modifier.width(280.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.width(280.dp).padding(horizontal = 20.dp, vertical = 12.dp)) {
         Text(stringResource(R.string.usage_title), style = MaterialTheme.typography.titleSmall)
         if (usage == null || usage.windows.isEmpty()) {
             Text(
@@ -154,17 +171,6 @@ private fun UsagePanel(usage: AccountUsage?, context: ContextUsage?, now: Long) 
                 label = stringResource(R.string.usage_conversation),
                 fraction = context.tokens.toDouble() / window,
                 caption = stringResource(R.string.usage_of_context),
-            )
-        }
-        if (usage != null && usage.windows.isNotEmpty()) {
-            Text(
-                stringResource(
-                    R.string.usage_updated,
-                    DateUtils.getRelativeTimeSpanString(usage.updatedAt, now, DateUtils.MINUTE_IN_MILLIS).toString(),
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp),
             )
         }
     }

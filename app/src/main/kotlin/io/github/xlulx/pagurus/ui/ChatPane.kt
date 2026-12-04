@@ -1,6 +1,7 @@
 package io.github.xlulx.pagurus.ui
 
 import android.view.InputDevice
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -38,25 +39,23 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -108,8 +107,8 @@ import java.text.DateFormat
 import java.util.Date
 
 /**
- * The chat pane: header, entries, and the message box or the oldest permission card. ≡ opens the side menu over
- * this pane only.
+ * The chat pane: header, entries, and the message box or the oldest permission card. The header's ⋮ opens a menu
+ * with New chat and Conversations; Conversations lists earlier conversations in place of the chat until ✕ or back.
  */
 @Composable
 fun ChatPane(
@@ -122,55 +121,58 @@ fun ChatPane(
     options: ChatOptions = ChatOptions(),
     usage: AccountUsage? = null,
 ) {
-    val drawer = rememberDrawerState(DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(drawer.targetValue) {
-        if (drawer.targetValue == DrawerValue.Open) actions.refreshConversations()
+    var listing by rememberSaveable { mutableStateOf(false) }
+    var optionsOpen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(listing) {
+        if (listing) actions.refreshConversations()
     }
-    ModalNavigationDrawer(
-        drawerState = drawer,
-        modifier = modifier,
-        drawerContent = {
-            ConversationDrawer(
-                conversations,
-                openId = state.sessionId,
-                onNewChat = { actions.newChat(); scope.launch { drawer.close() } },
-                onOpen = { actions.openConversation(it); scope.launch { drawer.close() } },
-                onRename = actions.renameConversation,
-                onDelete = actions.deleteConversation,
-            )
-        },
-    ) {
-        ChatContent(state, actions, draft, atLimit, options, usage, openMenu = { scope.launch { drawer.open() } })
-    }
-}
-
-@Composable
-private fun ChatContent(
-    state: ChatState,
-    actions: ChatActions,
-    draft: String,
-    atLimit: Boolean,
-    options: ChatOptions,
-    usage: AccountUsage?,
-    openMenu: () -> Unit,
-) {
-    var sheet by rememberSaveable { mutableStateOf(false) }
-    if (sheet) ChatOptionsSheet(options, actions.setOptions, onDismiss = { sheet = false })
+    BackHandler(enabled = listing) { listing = false }
     val items = state.topLevel
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).imePadding()) {
+    Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).imePadding()) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp),
+            Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = openMenu) {
-                Icon(painterResource(R.drawable.ic_menu), contentDescription = stringResource(R.string.chat_conversations))
+            if (listing) {
+                Text(
+                    stringResource(R.string.chat_conversations),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                )
+                IconButton(onClick = { listing = false }) {
+                    Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.chat_close_conversations))
+                }
+            } else {
+                var headingHeight by remember { mutableIntStateOf(0) }
+                Box(Modifier.weight(1f).onSizeChanged { headingHeight = it.height }) {
+                    ChatHeading(state, options, Modifier.fillMaxWidth()) { optionsOpen = true }
+                    if (optionsOpen) {
+                        HeaderPanel(headingHeight, Alignment.TopStart, onDismiss = { optionsOpen = false }) {
+                            ChatOptionsPanel(options, actions.setOptions)
+                        }
+                    }
+                }
+                UsageButton(usage, state.context)
+                ChatMenu(
+                    newChatEnabled = items.isNotEmpty(),
+                    onNewChat = actions.newChat,
+                    onConversations = { listing = true },
+                )
             }
-            ChatHeading(state, options, Modifier.weight(1f)) { sheet = true }
-            UsageButton(usage, state.context)
-            IconButton(onClick = actions.newChat, enabled = items.isNotEmpty()) {
-                Icon(painterResource(R.drawable.ic_edit_square), contentDescription = stringResource(R.string.chat_new))
-            }
+        }
+        if (listing) {
+            ConversationsScreen(
+                conversations,
+                openId = state.sessionId,
+                onOpen = {
+                    listing = false
+                    actions.openConversation(it)
+                },
+                onRename = actions.renameConversation,
+                onDelete = actions.deleteConversation,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+            return@Column
         }
         if (items.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {

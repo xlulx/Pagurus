@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Rule
@@ -24,16 +25,18 @@ class MainActivityLayoutTest {
     @Test
     @Config(qualifiers = "w411dp-h891dp")
     fun `phone shows bottom tabs, one pane at a time`() {
-        compose.onNodeWithText("Chat").assertIsDisplayed()
-        compose.onNodeWithText("Settings").assertIsDisplayed()
+        // Icons only: the names are for screen readers.
+        compose.onNodeWithContentDescription("Chat").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
+        compose.onNodeWithText("Chat").assertDoesNotExist()
         // Opens on the terminal pane, which offers to install Linux.
         compose.onNodeWithText("Install Linux").assertIsDisplayed()
 
-        compose.onNodeWithText("Chat").performClick()
+        compose.onNodeWithContentDescription("Chat").performClick()
         // Without Linux, the agent pane says it needs it first.
         compose.onNodeWithText("The agent runs in Linux").assertIsDisplayed()
 
-        compose.onNodeWithText("Settings").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Material You").assertIsDisplayed()
         compose.onNodeWithText("Linux environment").assertIsDisplayed()
     }

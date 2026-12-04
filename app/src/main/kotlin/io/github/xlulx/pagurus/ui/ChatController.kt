@@ -192,6 +192,8 @@ class ChatController private constructor(private val context: Context) {
     private fun changeOptions(next: ChatOptions) {
         AppSettings.saveChatChoices(context, conversations.currentOptions, next)
         conversations.setOptions(next)
+        // Model and effort do not change the chat's state, so nothing else publishes them.
+        options = conversations.currentOptions
     }
 
     private fun usageReported(windows: List<UsageWindow>) {

@@ -106,8 +106,8 @@ class AgentScreenshotTest {
         File(dir, "agent-7-empty.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    /** The side menu over the chat, with a working and an unseen conversation. */
-    @Test fun sideMenu() {
+    /** The ⋮ menu, then the conversation list in place of the chat, with a working and an unseen conversation. */
+    @Test fun conversations() {
         assumeTrue(dir != null)
         val now = System.currentTimeMillis()
         val day = 24 * 60 * 60 * 1000L
@@ -122,10 +122,12 @@ class AgentScreenshotTest {
             mapOf("s2" to ConversationStatus.WORKING, "s3" to ConversationStatus.UNSEEN),
         )
         compose.setContent { PagurusTheme { Surface { ChatPane(sampleChat(), ChatActions(), conversations = list) } } }
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.waitForIdle()
+        save("agent-8-menu")
         compose.onNodeWithContentDescription("Conversations").performClick()
         compose.waitForIdle()
-        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
-        File(dir, "agent-8-side-menu.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        save("agent-8-conversations")
     }
 
     private fun save(name: String) {
@@ -197,7 +199,7 @@ class AgentScreenshotTest {
         save("agent-15-tasks-open")
     }
 
-    /** A long press on a conversation in the side menu, then deleting it. */
+    /** A long press on a conversation in the list, then deleting it. */
     @Test fun conversationMenu() {
         assumeTrue(dir != null)
         val now = System.currentTimeMillis()
@@ -210,6 +212,7 @@ class AgentScreenshotTest {
             mapOf("s2" to ConversationStatus.WORKING),
         )
         compose.setContent { PagurusTheme { Surface { ChatPane(ChatState(), ChatActions(), conversations = list) } } }
+        compose.onNodeWithContentDescription("More").performClick()
         compose.onNodeWithContentDescription("Conversations").performClick()
         compose.onNodeWithText("Write a web server in Go").performTouchInput { longClick() }
         compose.waitForIdle()
