@@ -104,6 +104,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.agent.AgentEvent
+import io.github.xlulx.pagurus.agent.AppTools
 import io.github.xlulx.pagurus.agent.Attachments
 import io.github.xlulx.pagurus.agent.Block
 import io.github.xlulx.pagurus.agent.ChatItem
@@ -519,7 +520,7 @@ private fun ToolCard(item: ChatItem.ToolCall) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(if (details.isEmpty()) " " else if (open) "▾" else "▸", style = MaterialTheme.typography.labelMedium)
-            Text(item.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(ToolSummary.title(item.name), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             Text(
                 ToolSummary.target(item.name, item.input).orEmpty(),
                 style = MaterialTheme.typography.bodySmall,
@@ -590,7 +591,7 @@ private fun PermissionCard(request: AgentEvent.PermissionRequest, waiting: Int, 
                 Text(stringResource(R.string.chat_permission_title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 if (waiting > 0) Text(pluralStringResource(R.plurals.chat_permission_more, waiting, waiting), style = MaterialTheme.typography.labelSmall)
             }
-            Text(request.toolName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(ToolSummary.title(request.toolName), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             request.description?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             val preview = remember(request.requestId) { permissionPreview(request.toolName, request.input) }
             if (preview.isNotEmpty()) {
@@ -621,7 +622,7 @@ private fun PermissionCard(request: AgentEvent.PermissionRequest, waiting: Int, 
 }
 
 internal fun permissionPreview(toolName: String, input: JSONObject): List<DetailLine> = when (toolName) {
-    "Bash" -> input.optString("command").lines().map { DetailLine("$ $it", DetailLine.Kind.COMMAND) }
+    "Bash", AppTools.qualifiedName(DeviceTool.NAME) -> input.optString("command").lines().map { DetailLine("$ $it", DetailLine.Kind.COMMAND) }
     "Edit", "MultiEdit", "Write" -> buildList {
         input.optString("file_path").takeIf { it.isNotEmpty() }?.let { add(DetailLine(it, DetailLine.Kind.PLAIN)) }
         addAll(ToolSummary.details(toolName, input, null).take(PREVIEW_LINES))

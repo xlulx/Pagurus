@@ -51,6 +51,16 @@ object AgentInput {
     fun setModel(requestId: String, model: String?): String =
         controlRequest(requestId, JSONObject().put("subtype", "set_model").put("model", model ?: "default"))
 
+    /** Starts the control channel; [mcpServers] are the app's own MCP servers ([AppTool]). */
+    fun initialize(requestId: String, mcpServers: List<String>): String = controlRequest(
+        requestId,
+        JSONObject().put("subtype", "initialize").put("sdkMcpServers", JSONArray(mcpServers)),
+    )
+
+    /** Answers a [AgentEvent.McpMessage] with the server's JSON-RPC [reply]. */
+    fun mcpResponse(requestId: String, reply: JSONObject): String =
+        controlResponse(requestId, JSONObject().put("mcp_response", reply))
+
     const val DENIED = "The user denied this tool call."
 
     private fun controlResponse(requestId: String, answer: JSONObject): String = JSONObject()

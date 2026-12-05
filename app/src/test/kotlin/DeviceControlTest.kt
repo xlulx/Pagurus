@@ -3,9 +3,11 @@ package io.github.xlulx.pagurus
 import io.github.xlulx.pagurus.adb.Device
 import io.github.xlulx.pagurus.adb.Endpoint
 import io.github.xlulx.pagurus.adb.ShellResult
+import io.github.xlulx.pagurus.agent.AppToolResult
 import io.github.xlulx.pagurus.ui.DeviceControl
 import io.github.xlulx.pagurus.ui.DeviceLink
 import io.github.xlulx.pagurus.ui.DeviceMessage
+import io.github.xlulx.pagurus.ui.DeviceTool
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -29,7 +31,11 @@ class DeviceControlTest {
             pairError?.let { throw it }
         }
 
+        var failing = false
+        var failingPort = -1
+
         override suspend fun run(endpoint: Endpoint, command: String): ShellResult {
+            if (failing && (failingPort < 0 || endpoint.port == failingPort)) throw IOException("connection refused")
             commands += command
             return output
         }
@@ -103,6 +109,43 @@ class DeviceControlTest {
         control.setEnabled(false)
         assertFalse(control.state.value.enabled)
         assertEquals(listOf(Device.WIRELESS_DEBUGGING_OFF), link.commands)
+    }
+
+    @Test
+    fun `the agent's commands run only while device control is on and paired`() = runBlocking {
+        val off = control(paired = true).runForAgent("pm list packages")
+        assertTrue(off.isError)
+        assertTrue(off.text, off.text.startsWith("Device control is off"))
+
+        val unpaired = control().apply { setEnabled(true) }.runForAgent("pm list packages")
+        assertTrue(unpaired.text, unpaired.text.startsWith("This device is not paired"))
+
+        val control = control(paired = true)
+        control.setEnabled(true)
+        assertEquals(AppToolResult("package:android\npackage:com.example\n"), control.runForAgent("pm list packages"))
+
+        link.endpoint = null
+        link.failing = true
+        val gone = control.runForAgent("pm list packages")
+        assertTrue(gone.text, gone.text.startsWith("Wireless debugging is off"))
+    }
+
+    @Test
+    fun `a stale port is found again`() = runBlocking {
+        val control = control(paired = true)
+        control.setEnabled(true)
+        control.runForAgent("true")
+        link.failing = true
+        link.endpoint = Endpoint("192.168.1.20", 41000)
+        link.failingPort = 40000
+        assertEquals(AppToolResult("package:android\npackage:com.example\n"), control.runForAgent("true"))
+    }
+
+    @Test
+    fun `the tool reports the exit code and cuts long output`() {
+        assertEquals("(no output)", DeviceTool.output(ShellResult("", 0)))
+        assertEquals("not found\n(exit code 127)", DeviceTool.output(ShellResult("not found", 127)))
+        assertTrue(DeviceTool.output(ShellResult("x".repeat(60_000), 0)).endsWith("10000 more characters"))
     }
 
     @Test

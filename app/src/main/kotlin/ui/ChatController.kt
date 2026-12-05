@@ -8,6 +8,7 @@ import android.content.Intent
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.widget.Toast
 import android.os.Handler
@@ -21,6 +22,7 @@ import io.github.xlulx.pagurus.BuildConfig
 import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.SessionService
 import io.github.xlulx.pagurus.agent.AgentEvent
+import io.github.xlulx.pagurus.agent.AppTools
 import io.github.xlulx.pagurus.agent.Attachments
 import io.github.xlulx.pagurus.agent.FileLinks
 import io.github.xlulx.pagurus.agent.ChatOptions
@@ -82,6 +84,9 @@ class ChatController private constructor(private val context: Context) {
     private val environment by lazy { linuxEnvironment(context) }
     private val harness = defaultAgent
 
+    // Before conversations, which asks for chat options as it starts.
+    private val deviceTool by lazy { DeviceTool(DeviceControl.get(context)) }
+
     private val conversations = Conversations(
         GuestShell { environment.start(it) },
         options = ::chatOptions,
@@ -94,8 +99,11 @@ class ChatController private constructor(private val context: Context) {
         environment.guestUser().let { user ->
             val saved = AppSettings.chatOptions(context)
             val bypassAllowed = !user.isRoot
+            // Always there where it can work, so that turning device control on later reaches open conversations.
+            val device = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
             saved.copy(
-                appendSystemPrompt = EnvironmentPrompt.text(environmentInfo(environment.sharedStorageAvailable(), user)),
+                appendSystemPrompt = EnvironmentPrompt.text(environmentInfo(environment.sharedStorageAvailable(), user, device)),
+                appTools = if (device) listOf(deviceTool) else emptyList(),
                 home = user.home,
                 bypassAllowed = bypassAllowed,
                 permissionMode = saved.permissionMode.takeIf { it != PermissionMode.BYPASS || bypassAllowed } ?: PermissionMode.MANUAL,
@@ -389,12 +397,13 @@ class ChatController private constructor(private val context: Context) {
             MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
                 ?: "application/octet-stream"
 
-        private fun environmentInfo(sharedStorage: Boolean, user: GuestUser) = EnvironmentPrompt.Info(
+        private fun environmentInfo(sharedStorage: Boolean, user: GuestUser, deviceTool: Boolean) = EnvironmentPrompt.Info(
             appVersion = BuildConfig.VERSION_NAME,
             androidVersion = "${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})",
             sharedStorage = sharedStorage,
             user = user.name,
             home = user.home,
+            deviceTool = if (deviceTool) AppTools.qualifiedName(DeviceTool.NAME) else null,
         )
 
         // Holds the application context only, which lives as long as the process.

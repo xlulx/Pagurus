@@ -26,6 +26,7 @@ TOOLS = {"Task", "AskUserQuestion", "Bash", "Edit", "Glob", "Grep", "NotebookEdi
          "TaskList", "TaskUpdate", "WebFetch", "WebSearch", "Write"}
 COMMANDS = {"clear", "compact", "context", "model", "init", "review", "security-review"}
 AGENTS = {"general-purpose", "Explore", "Plan"}
+INITIALIZE_FIELDS = {"claude_code_version", "current_permission_mode"}
 
 
 def user(text):
@@ -64,7 +65,7 @@ SLEEPS = "Use the Bash tool three times, one call at a time: run `sleep 2` each 
 QUEUED = "Also: end your final reply with the word BANANA."
 
 
-# name: (steps, answer to permission requests); a step is (line to send, when to send the next one)
+# name: (steps, answer to permission requests[, extra arguments]); a step is (line to send, when to send the next one)
 SESSIONS = {
     "hello": ([(user("Reply with exactly the word: hello"), is_result)], None),
     "read-file": ([(user("Use the Read tool to read notes.txt in the current directory, then reply with its first word only."), is_result)], None),
@@ -78,6 +79,11 @@ SESSIONS = {
     "tasks": ([(user("Use the TaskCreate tool to create three tasks with the subjects Read, Fix and Test. "
                      "Then use TaskUpdate to mark each one in_progress and then completed, one after another. "
                      "Then reply with: done."), is_result)], "allow"),
+    # A tool the app serves itself: an MCP server named in initialize, reached over the control channel.
+    "app-tool": ([({"type": "control_request", "request_id": "pagurus-init", "request": {"subtype": "initialize", "sdkMcpServers": ["pagurus"]}},
+                   lambda o: kind(o) == "control_response"),
+                  (user("Use the adb_shell tool to run: pm list packages -3. Then reply with the number of packages it printed, digits only."), is_result)],
+                 "allow"),
     # A message sent while the agent works: Claude Code hands it over at the next tool step.
     "queued": lambda: ([(user(SLEEPS), tool_result), (user(QUEUED), after_replays(1))], "allow"),
     # The same, then an interrupt: Claude Code starts a new turn with the queued message ("Send now").
@@ -86,15 +92,34 @@ SESSIONS = {
 }
 
 
+ADB_SHELL = {"name": "adb_shell", "description": "Runs a shell command on this Android device as the shell user.",
+             "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}
+
+
+def mcp_reply(message):
+    """The app's MCP server: one tool, adb_shell, that prints two packages."""
+    method = message.get("method")
+    if method == "initialize":
+        result = {"protocolVersion": message["params"]["protocolVersion"], "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "pagurus", "version": "1"}}
+    elif method == "tools/list":
+        result = {"tools": [ADB_SHELL]}
+    elif method == "tools/call":
+        result = {"content": [{"type": "text", "text": "package:com.example.one\npackage:com.example.two\n"}]}
+    else:
+        result = {}
+    return {"jsonrpc": "2.0", "id": message.get("id", 0), "result": result}
+
+
 def record(name, model, out_dir):
     session = SESSIONS[name]
-    steps, answer = session() if callable(session) else session
+    steps, answer, *extra = session() if callable(session) else session
     work = tempfile.mkdtemp(prefix="pagurus-fixture-")
     with open(os.path.join(work, "notes.txt"), "w") as f:
         f.write("pagurus is a hermit crab\n")
     command = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                "--include-partial-messages", "--permission-mode", "manual", "--permission-prompt-tool", "stdio",
-               "--replay-user-messages", "--model", model]
+               "--replay-user-messages", "--model", model] + (extra[0] if extra else [])
     # As the app runs it: the task list tools (TaskCreate, TaskUpdate, ...) are off in -p mode without this.
     env = dict(os.environ, CLAUDE_CODE_ENABLE_TODO_TOOLS="1")
     process = subprocess.Popen(command, cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -121,6 +146,9 @@ def record(name, model, out_dir):
             else:
                 response = {"behavior": "deny", "message": "The user denied this tool call."}
             send({"type": "control_response", "response": {"subtype": "success", "request_id": o["request_id"], "response": response}})
+        if kind(o) == "control_request" and o["request"].get("subtype") == "mcp_message":
+            reply = mcp_reply(o["request"]["message"])
+            send({"type": "control_response", "response": {"subtype": "success", "request_id": o["request_id"], "response": {"mcp_response": reply}}})
         if steps[step][1](o):
             step += 1
             if step == len(steps):
@@ -166,12 +194,15 @@ def scrub(lines, work):
         o = json.loads(line)
         if kind(o) == "system" and o.get("subtype") == "init":
             o.pop("messaging_socket_path", None)
-            o["tools"] = [t for t in o.get("tools", []) if t in TOOLS]
+            o["tools"] = [t for t in o.get("tools", []) if t in TOOLS or t.startswith("mcp__pagurus__")]
             o["slash_commands"] = [c for c in o.get("slash_commands", []) if c in COMMANDS]
             o["agents"] = [a for a in o.get("agents", []) if a in AGENTS]
             o["skills"] = []
             o["plugins"] = []
-            o["mcp_servers"] = []
+            o["mcp_servers"] = [m for m in o.get("mcp_servers", []) if m.get("name") == "pagurus"]
+        elif kind(o) == "control_response" and isinstance(o["response"].get("response"), dict) and "commands" in o["response"]["response"]:
+            # The answer to initialize lists the machine's commands, models and account.
+            o["response"]["response"] = {k: v for k, v in o["response"]["response"].items() if k in INITIALIZE_FIELDS}
         out.append(json.dumps(o, ensure_ascii=False, separators=(",", ":")))
     return out
 

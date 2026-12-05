@@ -69,6 +69,9 @@ sealed interface AgentEvent {
         val suggestions: JSONArray?,
     ) : AgentEvent
 
+    /** A JSON-RPC message for an MCP server the app serves ([AppTool]); [AgentSession] answers it. */
+    data class McpMessage(val requestId: String, val server: String, val message: JSONObject) : AgentEvent
+
     /** Claude Code no longer waits for the answer to [requestId], e.g. after an interrupt. */
     data class PermissionCancelled(val requestId: String) : AgentEvent
 
@@ -159,15 +162,22 @@ sealed interface AgentEvent {
                 }
                 "control_request" -> {
                     val request = json.getJSONObject("request")
-                    if (request.optString("subtype") != "can_use_tool") return Ignored("control_request")
-                    PermissionRequest(
-                        requestId = json.getString("request_id"),
-                        toolName = request.getString("tool_name"),
-                        toolUseId = request.optStringOrNull("tool_use_id"),
-                        input = request.optJSONObject("input") ?: JSONObject(),
-                        description = request.optStringOrNull("description"),
-                        suggestions = request.optJSONArray("permission_suggestions"),
-                    )
+                    when (request.optString("subtype")) {
+                        "can_use_tool" -> PermissionRequest(
+                            requestId = json.getString("request_id"),
+                            toolName = request.getString("tool_name"),
+                            toolUseId = request.optStringOrNull("tool_use_id"),
+                            input = request.optJSONObject("input") ?: JSONObject(),
+                            description = request.optStringOrNull("description"),
+                            suggestions = request.optJSONArray("permission_suggestions"),
+                        )
+                        "mcp_message" -> McpMessage(
+                            requestId = json.getString("request_id"),
+                            server = request.getString("server_name"),
+                            message = request.getJSONObject("message"),
+                        )
+                        else -> Ignored("control_request")
+                    }
                 }
                 "control_cancel_request" -> PermissionCancelled(json.getString("request_id"))
                 "control_response" -> {

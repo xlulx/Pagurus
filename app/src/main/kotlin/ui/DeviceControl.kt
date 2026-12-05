@@ -7,6 +7,7 @@ import io.github.xlulx.pagurus.adb.Device
 import io.github.xlulx.pagurus.adb.Endpoint
 import io.github.xlulx.pagurus.adb.ShellResult
 import io.github.xlulx.pagurus.adb.WirelessDebugging
+import io.github.xlulx.pagurus.agent.AppToolResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -110,7 +111,34 @@ class DeviceControl(
         }
     }
 
+    /** The last port found, tried first: discovery takes seconds. */
+    @Volatile private var endpoint: Endpoint? = null
+
+    /** For the agent's [DeviceTool]: the output, or why the command could not run. */
+    suspend fun runForAgent(command: String): AppToolResult {
+        val current = state.value
+        if (!current.enabled) return AppToolResult(OFF, isError = true)
+        if (!current.paired) return AppToolResult(NOT_PAIRED, isError = true)
+        return try {
+            val result = try {
+                link.run(endpoint ?: connect() ?: return AppToolResult(WIRELESS_OFF, isError = true), command)
+            } catch (e: Exception) {
+                // The port changes when wireless debugging restarts, e.g. after the Wi-Fi network changed.
+                if (endpoint == null) throw e
+                endpoint = null
+                link.run(connect() ?: return AppToolResult(WIRELESS_OFF, isError = true), command)
+            }
+            AppToolResult(DeviceTool.output(result))
+        } catch (e: Exception) {
+            endpoint = null
+            AppToolResult(reason(e), isError = true)
+        }
+    }
+
+    private suspend fun connect(): Endpoint? = link.findConnect().also { endpoint = it }
+
     fun forget() {
+        endpoint = null
         link.forget()
         savePaired(false)
         mutableState.update { it.copy(paired = false, message = null) }
@@ -119,6 +147,10 @@ class DeviceControl(
     private fun reason(e: Throwable) = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
 
     companion object {
+        private const val OFF = "Device control is off. The user can turn it on in Pagurus' Settings, Agent tab."
+        private const val NOT_PAIRED = "This device is not paired yet. The user pairs it in Pagurus' Settings, Agent tab."
+        private const val WIRELESS_OFF =
+            "Wireless debugging is off, or the device is not on Wi-Fi. Ask the user to turn on Wireless debugging in Developer options."
         private const val PREFS = "device_control"
         private const val KEY_PAIRED = "paired"
 

@@ -182,6 +182,7 @@ data class ChatState(
         is AgentEvent.Status,
         is AgentEvent.Output,
         is AgentEvent.Ignored,
+        is AgentEvent.McpMessage,
         -> this
     }
 

@@ -23,6 +23,18 @@ class ToolSummaryTest {
     }
 
     @Test
+    fun `the device shell shows its command`() {
+        val name = AppTools.qualifiedName("adb_shell")
+        assertEquals("Device shell", ToolSummary.title(name))
+        assertEquals("Bash", ToolSummary.title("Bash"))
+        assertEquals("pm list packages", ToolSummary.target(name, json("command" to "pm list packages")))
+        assertEquals(
+            listOf(DetailLine("package:android", DetailLine.Kind.PLAIN)),
+            ToolSummary.details(name, json("command" to "pm list packages"), "package:android"),
+        )
+    }
+
+    @Test
     fun `the recorded tools`() {
         val read = Fixtures.events("read-file").filterIsInstance<AgentEvent.AssistantMessage>().flatMap { it.blocks }.filterIsInstance<Block.ToolUse>().single()
         assertEquals("/root/project/notes.txt", ToolSummary.target(read.name, read.input))

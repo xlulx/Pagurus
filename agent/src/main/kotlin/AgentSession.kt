@@ -21,6 +21,8 @@ data class ChatOptions(
     val sessionId: String? = null,
     /** Where Claude Code runs, made if missing; null for the guest's default. */
     val cwd: String? = null,
+    /** Served by the app; Claude Code asks the user before each call as for its own tools. */
+    val appTools: List<AppTool> = emptyList(),
 )
 
 /**
@@ -30,9 +32,11 @@ data class ChatOptions(
 internal class AgentSession private constructor(
     private val process: Process,
     private val onEvent: (AgentEvent) -> Unit,
+    appTools: List<AppTool> = emptyList(),
 ) : AgentConnection {
     private val writer = process.outputStream.bufferedWriter()
     private val requestIds = AtomicInteger()
+    private val toolServer = appTools.takeIf { it.isNotEmpty() }?.let(::AppToolServer)
 
     /** Non-JSON lines, kept to explain an unexpected exit. */
     private val lastOutput = ArrayDeque<String>()
@@ -48,7 +52,7 @@ internal class AgentSession private constructor(
                         while (lastOutput.size > KEPT_LINES) lastOutput.removeFirst()
                     }
                 }
-                onEvent(event)
+                if (event is AgentEvent.McpMessage) serve(event) else onEvent(event)
             }
         } catch (e: IOException) {
             // The process ended or was stopped; its exit code says which.
@@ -58,6 +62,7 @@ internal class AgentSession private constructor(
     }, "agent-session")
 
     init {
+        if (toolServer != null) write(AgentInput.initialize(nextRequestId(), listOf(AppTools.SERVER)))
         reader.isDaemon = true
         reader.start()
     }
@@ -94,6 +99,22 @@ internal class AgentSession private constructor(
 
     private fun nextRequestId() = "pagurus-${requestIds.incrementAndGet()}"
 
+    /** Answers on a thread of its own, since a tool may take a while. Claude Code has asked the user already. */
+    private fun serve(event: AgentEvent.McpMessage) {
+        val server = toolServer?.takeIf { event.server == AppTools.SERVER } ?: AppToolServer(emptyList())
+        Thread({
+            val reply = server.toolCall(event.message)?.let { (tool, arguments) ->
+                val result = if (tool == null) {
+                    AppToolResult("No such tool.", isError = true)
+                } else {
+                    runCatching { tool.call(arguments) }.getOrElse { AppToolResult(it.message ?: it.javaClass.simpleName, isError = true) }
+                }
+                server.result(event.message, result)
+            } ?: server.answer(event.message)
+            runCatching { write(AgentInput.mcpResponse(event.requestId, reply)) }
+        }, "agent-app-tool").apply { isDaemon = true }.start()
+    }
+
     /** Writes one line. Throws IOException when Claude Code has exited. */
     private fun write(line: String) {
         synchronized(writer) {
@@ -108,6 +129,6 @@ internal class AgentSession private constructor(
         private const val CLOSE_GRACE_MS = 5_000L
 
         fun start(shell: GuestShell, options: ChatOptions, onEvent: (AgentEvent) -> Unit): AgentSession =
-            AgentSession(shell.start(ClaudeCode.chatCommand(options)), onEvent)
+            AgentSession(shell.start(ClaudeCode.chatCommand(options)), onEvent, options.appTools)
     }
 }

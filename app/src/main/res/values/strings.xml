@@ -182,7 +182,7 @@
     <string name="agent_check">Check again</string>
     <string name="device_title">Device control</string>
     <string name="device_switch">The agent may control this device</string>
-    <string name="device_hint">Over wireless debugging, as Android\'s shell user. The agent can then install and remove apps, change settings, read notifications and take screenshots. It asks you before each command, except in Accept everything mode. Turns off when the app restarts.</string>
+    <string name="device_hint">Over wireless debugging, as Android\'s shell user. The agent can then install and remove apps, change settings, read notifications and take screenshots. Each command goes through the agent\'s permission card, like its other tools. Turns off when the app restarts.</string>
     <string name="device_needs_android_11">Needs Android 11 or later.</string>
     <string name="device_needs_notifications">Pagurus needs to show notifications for this: you type the pairing code into one.</string>
     <string name="device_xiaomi">On Xiaomi devices, also turn on \"USB debugging (Security settings)\" in Developer options.</string>

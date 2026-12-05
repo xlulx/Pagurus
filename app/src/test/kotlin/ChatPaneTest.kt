@@ -33,6 +33,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import io.github.xlulx.pagurus.agent.AgentEvent
+import io.github.xlulx.pagurus.agent.AppTools
 import io.github.xlulx.pagurus.agent.AgentTask
 import io.github.xlulx.pagurus.agent.Block
 import io.github.xlulx.pagurus.agent.ChatItem
@@ -98,6 +99,17 @@ class ChatPaneTest {
         compose.onNodeWithText("Why not, or what to do instead (optional)").performTextInput("run only one test")
         compose.onNodeWithText("Deny").performClick()
         assertEquals(listOf("allow r1", "session r1", "deny r1 run only one test"), answers)
+    }
+
+    @Test
+    fun `a device command shows its command`() {
+        val request = AgentEvent.PermissionRequest(
+            "pagurus-tool-1", AppTools.qualifiedName("adb_shell"), "t9", JSONObject().put("command", "pm list packages -3"), null, null,
+        )
+        show(ChatState().userSent("List my apps").reduce(request), ChatActions())
+        compose.onNodeWithText("Device shell").assertIsDisplayed()
+        compose.onNodeWithText("$ pm list packages -3").assertIsDisplayed()
+        compose.onNodeWithText("Allow").assertIsDisplayed()
     }
 
     @Test

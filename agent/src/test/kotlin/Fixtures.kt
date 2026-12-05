@@ -3,7 +3,7 @@ package io.github.xlulx.pagurus.agent
 import java.io.File
 
 /**
- * Sessions recorded from Claude Code 2.1.333 (Haiku): NAME.in.jsonl (stdin), NAME.out.jsonl (stdout),
+ * Sessions recorded from Claude Code 2.1.333 and later (Haiku): NAME.in.jsonl (stdin), NAME.out.jsonl (stdout),
  * NAME.transcript.jsonl (user, assistant and title lines). Paths rewritten to /root/project.
  */
 object Fixtures {

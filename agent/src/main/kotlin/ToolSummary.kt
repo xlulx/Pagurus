@@ -3,6 +3,9 @@ package io.github.xlulx.pagurus.agent
 import org.json.JSONObject
 
 object ToolSummary {
+    /** How the chat names a tool. */
+    fun title(name: String): String = TITLES[name] ?: name
+
     fun target(name: String, input: JSONObject?): String? {
         if (input == null) return null
         val key = TARGET_KEYS[name] ?: TARGET_KEYS.values.firstOrNull { input.has(it) }
@@ -24,7 +27,7 @@ object ToolSummary {
                 }
             }
             "Write" -> input?.optString("content")?.lines()?.forEach { add(DetailLine("+ $it", DetailLine.Kind.ADDED)) }
-            "Bash" -> {
+            "Bash", DEVICE_SHELL -> {
                 val command = input?.optString("command").orEmpty()
                 if (command.contains('\n')) command.lines().forEach { add(DetailLine("$ $it", DetailLine.Kind.COMMAND)) }
                 output?.takeIf { it.isNotEmpty() }?.lines()?.forEach { add(DetailLine(it, DetailLine.Kind.PLAIN)) }
@@ -45,8 +48,13 @@ object ToolSummary {
     /** Lines past this are cut, so a long output does not slow the chat down. */
     const val MAX_LINES = 400
 
+    private val DEVICE_SHELL = AppTools.qualifiedName("adb_shell")
+
+    private val TITLES = mapOf(DEVICE_SHELL to "Device shell")
+
     private val TARGET_KEYS = mapOf(
         "Bash" to "command",
+        DEVICE_SHELL to "command",
         "Read" to "file_path",
         "Edit" to "file_path",
         "MultiEdit" to "file_path",
