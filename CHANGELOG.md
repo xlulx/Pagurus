@@ -5,6 +5,27 @@ open a pull request that sets `pagurus.version` in `gradle.properties`, adds
 its section here and has the `release` label; merging it builds and publishes
 the signed APK.
 
+## 0.4.0 — 2026-12-05
+
+Attach files in the chat, get files back from the agent, and, if you allow it, let the agent work on the device itself.
+
+**This is still an alpha.** Expect rough edges, and back up anything important in the Linux environment.
+
+### What's new
+
+- **Attach files** — the paper clip in the message box adds files from your device. They are copied into the conversation's folder, and the message shows them as a block. The agent gets their paths.
+- **Files from the agent** — when the agent links a file it made, the chat shows a card with its size: open it in another app, share it, or save it to your device.
+- **Device control** (Android 11 and later, off by default) — in Settings, Agent tab, pair Pagurus with Wireless debugging once: tap Pair and type the code into Pagurus' notification. The agent can then run adb commands on the device, such as listing or installing apps, with a permission card like its other tools. Pagurus keeps the pairing key to itself; the Linux environment never gets it. The switch is off again after the app restarts, and turning it off also turns Wireless debugging off. Read the [threat model](https://github.com/xlulx/Pagurus/blob/main/docs/threat-model.md) before turning it on.
+- **Thinking summaries** — the agent's thinking shows as short summaries instead of empty blocks.
+- **Settings in tabs** — General, Linux environment and Agent.
+- **A new bottom bar** — Agent, Terminal and Settings in one rounded strip. On phones, swipe to move between them.
+- **A new app icon** — a hermit crab's shell.
+
+### Fixes
+
+- After swiping to another place, the keyboard stayed open and kept typing into the page left behind.
+- After opening a file or another app from the chat, the keyboard came back by itself.
+
 ## 0.3.0 — 2026-12-04
 
 You and the agent now work as a regular user with sudo, each conversation gets its own folder, and the agent can work without asking.
