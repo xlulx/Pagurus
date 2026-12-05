@@ -9,7 +9,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,7 +29,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -45,10 +43,12 @@ import io.github.xlulx.pagurus.ui.AgentRoute
 import io.github.xlulx.pagurus.ui.AppSettings
 import io.github.xlulx.pagurus.ui.BottomBar
 import io.github.xlulx.pagurus.ui.LinuxController
+import io.github.xlulx.pagurus.ui.ReleaseFocusOnPageChange
 import io.github.xlulx.pagurus.ui.Segment
 import io.github.xlulx.pagurus.ui.SettingsRoute
 import io.github.xlulx.pagurus.ui.SplitPanes
 import io.github.xlulx.pagurus.ui.TerminalPane
+import io.github.xlulx.pagurus.ui.pagerPageFocus
 import io.github.xlulx.pagurus.ui.rememberAgentController
 import io.github.xlulx.pagurus.ui.rememberLinuxController
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
@@ -134,6 +134,7 @@ private fun PagurusApp(settings: AppSettings) {
         val pager = rememberPagerState(destination.ordinal) { pages.size }
         val scope = rememberCoroutineScope()
         LaunchedEffect(pager.settledPage) { destination = pages[pager.settledPage] }
+        ReleaseFocusOnPageChange(pager)
         Scaffold(
             bottomBar = {
                 BottomBar(
@@ -153,10 +154,7 @@ private fun PagurusApp(settings: AppSettings) {
                 Modifier.padding(padding).consumeWindowInsets(padding),
                 beyondViewportPageCount = pages.size - 1,
             ) { page ->
-                // Pages off screen stay composed; focus must not enter them, or the pager scrolls to show it.
-                val offScreen = Modifier
-                    .focusProperties { onEnter = { if (page != pager.currentPage) cancelFocusChange() } }
-                    .focusGroup()
+                val offScreen = Modifier.pagerPageFocus(pager, page)
                 when (pages[page]) {
                     Destination.CHAT -> chat(offScreen)
                     Destination.TERMINAL -> terminal(offScreen)
