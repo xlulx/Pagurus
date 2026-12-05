@@ -20,7 +20,6 @@ import io.github.xlulx.pagurus.agent.EnvironmentPrompt
 import io.github.xlulx.pagurus.agent.GuestShell
 import io.github.xlulx.pagurus.agent.PermissionMode
 import io.github.xlulx.pagurus.agent.SessionSummary
-import io.github.xlulx.pagurus.agent.Transcripts
 import io.github.xlulx.pagurus.agent.UsageWindow
 import io.github.xlulx.pagurus.runtime.FileTrees
 import io.github.xlulx.pagurus.runtime.GuestUser
@@ -60,10 +59,12 @@ class ChatController private constructor(private val context: Context) {
     private val prefs = context.getSharedPreferences("chat", Context.MODE_PRIVATE)
 
     private val environment by lazy { linuxEnvironment(context) }
+    private val harness = defaultAgent
 
     private val conversations = Conversations(
         GuestShell { environment.start(it) },
         options = ::chatOptions,
+        harness = harness,
         onUsage = { windows -> main.post { usageReported(windows) } },
         onChange = { main.post { publish() } },
     )
@@ -149,7 +150,7 @@ class ChatController private constructor(private val context: Context) {
 
     private fun refreshList() {
         io.execute {
-            val items = Transcripts.listAll(rootfs(), home())
+            val items = harness.conversations(rootfs(), home())
             main.post { conversationList = ConversationList(items, conversations.statuses()) }
         }
     }
@@ -157,7 +158,7 @@ class ChatController private constructor(private val context: Context) {
     private fun rename(id: String, title: String) {
         if (conversations.isWorking(id)) return
         io.execute {
-            Transcripts.directoryOf(rootfs(), home(), id)?.let { Transcripts.rename(it, id, title) }
+            harness.renameConversation(rootfs(), home(), id, title)
             refreshList()
         }
     }
@@ -186,23 +187,15 @@ class ChatController private constructor(private val context: Context) {
 
     private fun home(): String = environment.guestUser().home
 
-    private fun load(id: String): ChatState? {
-        val rootfs = rootfs()
-        val home = home()
-        val directory = Transcripts.directoryOf(rootfs, home, id) ?: return null
-        return Transcripts.load(directory, id)?.copy(cwd = Transcripts.cwdOf(rootfs, home, id))
-    }
+    private fun load(id: String): ChatState? = harness.loadConversation(rootfs(), home(), id)
 
     /** Links inside are removed, not followed. */
     private fun deleteFiles(id: String) {
-        if (!Transcripts.isSessionId(id)) return
+        if (!harness.isConversationId(id)) return
         val rootfs = rootfs()
         val home = home()
-        Transcripts.directoryOf(rootfs, home, id)?.let { directory ->
-            Transcripts.delete(directory, id)
-            if (directory.list()?.isEmpty() == true) directory.delete()
-        }
-        FileTrees.deleteRecursively(File(rootfs, Transcripts.folder(home, id).removePrefix("/")))
+        harness.deleteConversation(rootfs, home, id)
+        FileTrees.deleteRecursively(File(rootfs, harness.conversationFolder(home, id).removePrefix("/")))
     }
 
     /** Changes the conversation on screen; what changed is also what new conversations start with. */

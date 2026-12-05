@@ -4,7 +4,11 @@ import org.json.JSONObject
 import java.io.File
 
 /** Claude Code in the guest: paths and commands (checked against 2.1). */
-object ClaudeCode {
+object ClaudeCode : AgentHarness {
+    override val name = "Claude Code"
+
+    override val efforts = listOf("low", "medium", "high", "xhigh", "max")
+
     /** Where the official installer puts it: ~/.local/bin of the guest user (root's or pagurus'), for a shell. */
     const val BINARY = "\$HOME/.local/bin/claude"
 
@@ -15,12 +19,10 @@ object ClaudeCode {
     /** The installer downloads here silently (~200 MB), in the home; the app shows the size as progress. */
     const val DOWNLOADS_DIR = ".claude/downloads"
 
-    fun downloadedBytes(rootfs: File, home: String): Long =
+    override fun downloadedBytes(rootfs: File, home: String): Long =
         File(rootfs, "${home.removePrefix("/")}/$DOWNLOADS_DIR").listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0
 
     const val TODO_TOOLS_VARIABLE = "CLAUDE_CODE_ENABLE_TODO_TOOLS"
-
-    val EFFORTS = listOf("low", "medium", "high", "xhigh", "max")
 
     /** The official installer. Updates are left to Claude Code itself. */
     const val INSTALL_URL = "https://claude.ai/install.sh"
@@ -40,6 +42,40 @@ object ClaudeCode {
     val signInCommand: List<String> = LAUNCH + listOf("auth", "login", "--claudeai")
 
     val signOutCommand: List<String> = LAUNCH + listOf("auth", "logout")
+
+    override fun status(shell: GuestShell): AgentStatus = AgentSetup(shell).status()
+
+    override fun install(shell: GuestShell, onLine: (String) -> Unit): Int = AgentSetup(shell).install(onLine)
+
+    override fun signIn(shell: GuestShell, onUrl: (String) -> Unit, onLine: (String) -> Unit): AgentSignIn =
+        AgentSetup(shell).signIn(onUrl, onLine)
+
+    override fun signOut(shell: GuestShell, onLine: (String) -> Unit): Int = AgentSetup(shell).signOut(onLine)
+
+    override fun startChat(shell: GuestShell, options: ChatOptions, onEvent: (AgentEvent) -> Unit): AgentConnection =
+        AgentSession.start(shell, options, onEvent)
+
+    override fun isConversationId(id: String): Boolean = Transcripts.isSessionId(id)
+
+    override fun conversationFolder(home: String, id: String): String = Transcripts.folder(home, id)
+
+    override fun conversations(rootfs: File, home: String): List<SessionSummary> = Transcripts.listAll(rootfs, home)
+
+    override fun loadConversation(rootfs: File, home: String, id: String): ChatState? {
+        val directory = Transcripts.directoryOf(rootfs, home, id) ?: return null
+        return Transcripts.load(directory, id)?.copy(cwd = Transcripts.cwdOf(rootfs, home, id))
+    }
+
+    override fun renameConversation(rootfs: File, home: String, id: String, title: String): Boolean =
+        Transcripts.directoryOf(rootfs, home, id)?.let { Transcripts.rename(it, id, title) } ?: false
+
+    override fun deleteConversation(rootfs: File, home: String, id: String) {
+        if (!Transcripts.isSessionId(id)) return
+        Transcripts.directoryOf(rootfs, home, id)?.let { directory ->
+            Transcripts.delete(directory, id)
+            if (directory.list()?.isEmpty() == true) directory.delete()
+        }
+    }
 
     /**
      * Chat over stream-json. Permission requests come through `--permission-prompt-tool stdio` (used by the

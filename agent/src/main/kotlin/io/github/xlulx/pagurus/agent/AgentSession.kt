@@ -7,7 +7,7 @@ data class ChatOptions(
     /** A model alias such as "sonnet", or a full model name; null for Claude Code's default. */
     val model: String? = null,
     val permissionMode: PermissionMode = PermissionMode.MANUAL,
-    /** One of [ClaudeCode.EFFORTS]; null for the model's default. Only taken at start. */
+    /** One of [AgentHarness.efforts]; null for the model's default. Only taken at start. */
     val effort: String? = null,
     val resume: String? = null,
     val appendSystemPrompt: String? = null,
@@ -16,7 +16,7 @@ data class ChatOptions(
      * user. Otherwise bypass starts as [PermissionMode.MANUAL].
      */
     val bypassAllowed: Boolean = false,
-    /** The guest user's home; with it, each conversation runs in its own folder ([Transcripts.folder]). */
+    /** The guest user's home; with it, each conversation runs in its own folder ([AgentHarness.conversationFolder]). */
     val home: String? = null,
     val sessionId: String? = null,
     /** Where Claude Code runs, made if missing; null for the guest's default. */
@@ -27,10 +27,10 @@ data class ChatOptions(
  * A running Claude Code: writes [AgentInput] lines and parses its output on a reader thread; the last event is
  * always [AgentEvent.Exited].
  */
-class AgentSession private constructor(
+internal class AgentSession private constructor(
     private val process: Process,
     private val onEvent: (AgentEvent) -> Unit,
-) {
+) : AgentConnection {
     private val writer = process.outputStream.bufferedWriter()
     private val requestIds = AtomicInteger()
 
@@ -62,28 +62,26 @@ class AgentSession private constructor(
         reader.start()
     }
 
-    val isRunning: Boolean get() = process.isAlive
+    override val isRunning: Boolean get() = process.isAlive
 
-    fun send(text: String) = write(AgentInput.userMessage(text))
+    override fun send(text: String) = write(AgentInput.userMessage(text))
 
-    fun allow(request: AgentEvent.PermissionRequest, forSession: Boolean = false) = write(
+    override fun allow(request: AgentEvent.PermissionRequest, forSession: Boolean) = write(
         AgentInput.allow(request.requestId, request.input, if (forSession) AgentInput.sessionRules(request.suggestions) else null),
     )
 
-    /** Refuses the tool call; [reason] goes to the model, so it can do something else. */
-    fun deny(request: AgentEvent.PermissionRequest, reason: String? = null) = write(
+    override fun deny(request: AgentEvent.PermissionRequest, reason: String?) = write(
         AgentInput.deny(request.requestId, reason?.trim()?.takeIf { it.isNotEmpty() }?.let { "${AgentInput.DENIED} $it" } ?: AgentInput.DENIED),
     )
 
-    /** Stops the current turn; the session stays open for the next message. */
-    fun interrupt() = write(AgentInput.interrupt(nextRequestId()))
+    override fun interrupt() = write(AgentInput.interrupt(nextRequestId()))
 
-    fun setPermissionMode(mode: PermissionMode) = write(AgentInput.setPermissionMode(nextRequestId(), mode))
+    override fun setPermissionMode(mode: PermissionMode) = write(AgentInput.setPermissionMode(nextRequestId(), mode))
 
-    fun setModel(model: String?) = write(AgentInput.setModel(nextRequestId(), model))
+    override fun setModel(model: String?) = write(AgentInput.setModel(nextRequestId(), model))
 
     /** Ends the session: closes stdin, which makes Claude Code exit, and stops it if it does not. */
-    fun close() {
+    override fun close() {
         runCatching { synchronized(writer) { writer.close() } }
         if (!reader.isAlive) return
         Thread({
@@ -92,7 +90,7 @@ class AgentSession private constructor(
         }, "agent-session-close").apply { isDaemon = true }.start()
     }
 
-    internal fun join(timeoutMs: Long) = reader.join(timeoutMs)
+    override fun awaitExit(timeoutMs: Long) = reader.join(timeoutMs)
 
     private fun nextRequestId() = "pagurus-${requestIds.incrementAndGet()}"
 

@@ -16,7 +16,7 @@ data class SessionSummary(
  * Conversations from Claude Code's transcripts (`~/.claude/projects/<cwd>/<id>.jsonl`); the app keeps no copy.
  * Undocumented format, read leniently, in file order (rewound branches show too).
  */
-object Transcripts {
+internal object Transcripts {
     fun directory(rootfs: File, home: String, cwd: String = home): File =
         File(rootfs, "${home.removePrefix("/")}/.claude/projects/${projectKey(cwd)}")
 

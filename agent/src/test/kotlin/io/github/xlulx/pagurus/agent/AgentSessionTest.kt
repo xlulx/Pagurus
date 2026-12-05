@@ -51,7 +51,7 @@ class AgentSessionTest {
         val events = CopyOnWriteArrayList<AgentEvent>()
         val shell = GuestShell { ProcessBuilder("sh", "-c", "echo 'Error: something broke'; exit 3").start() }
         val session = AgentSession.start(shell, ChatOptions()) { events += it }
-        session.join(10_000)
+        session.awaitExit(10_000)
         assertEquals(AgentEvent.Exited(3, listOf("Error: something broke")), events.last())
     }
 
@@ -61,7 +61,7 @@ class AgentSessionTest {
         val shell = GuestShell { ProcessBuilder("sh", "-c", "cat > /dev/null").start() }
         val session = AgentSession.start(shell, ChatOptions()) { events += it }
         session.close()
-        session.join(10_000)
+        session.awaitExit(10_000)
         assertEquals(AgentEvent.Exited(0, emptyList()), events.single())
     }
 }

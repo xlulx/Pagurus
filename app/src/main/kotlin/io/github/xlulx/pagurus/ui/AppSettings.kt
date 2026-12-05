@@ -7,7 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import io.github.xlulx.pagurus.agent.ChatOptions
-import io.github.xlulx.pagurus.agent.ClaudeCode
 import io.github.xlulx.pagurus.agent.PermissionMode
 import io.github.xlulx.pagurus.terminal.FontSize
 
@@ -76,7 +75,7 @@ class AppSettings(context: Context) {
                 model = prefs.getString(KEY_AGENT_MODEL, null)?.takeIf { it in AGENT_MODELS },
                 permissionMode = prefs.getString(KEY_AGENT_MODE, null)?.let(PermissionMode::fromName)?.takeIf { it in AGENT_MODES }
                     ?: PermissionMode.MANUAL,
-                effort = prefs.getString(KEY_AGENT_EFFORT, null)?.takeIf { it in ClaudeCode.EFFORTS },
+                effort = prefs.getString(KEY_AGENT_EFFORT, null)?.takeIf { it in defaultAgent.efforts },
             )
         }
 

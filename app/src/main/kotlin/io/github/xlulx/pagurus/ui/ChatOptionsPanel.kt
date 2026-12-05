@@ -27,7 +27,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.agent.ChatOptions
-import io.github.xlulx.pagurus.agent.ClaudeCode
 import io.github.xlulx.pagurus.agent.PermissionMode
 
 /** Effort applies from the next message; with [warnBeforeBypass], "Accept everything" asks first. */
@@ -47,7 +46,7 @@ fun ChatOptionsPanel(options: ChatOptions, onChange: (ChatOptions) -> Unit, warn
             Modifier.fillMaxWidth().padding(horizontal = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            for (effort in listOf(null) + ClaudeCode.EFFORTS) {
+            for (effort in listOf(null) + defaultAgent.efforts) {
                 FilterChip(
                     selected = options.effort == effort,
                     onClick = { onChange(options.copy(effort = effort)) },
