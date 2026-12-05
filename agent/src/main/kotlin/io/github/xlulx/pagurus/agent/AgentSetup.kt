@@ -3,14 +3,12 @@ package io.github.xlulx.pagurus.agent
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** Starts a command inside the Linux environment, with stdout and stderr merged. */
+/** stdout and stderr merged. */
 fun interface GuestShell {
     fun start(command: List<String>): Process
 }
 
-/** Installs Claude Code and signs it in and out. Blocking. */
 class AgentSetup(private val shell: GuestShell) {
-    /** Whether Claude Code is installed, its version and whether it is signed in. */
     fun status(): AgentStatus {
         val process = shell.start(ClaudeCode.statusCommand)
         process.outputStream.close()
@@ -26,7 +24,6 @@ class AgentSetup(private val shell: GuestShell) {
         return AgentStatus.parse(output.toString())
     }
 
-    /** Runs the official installer, passing each line of its output to [onLine]. Returns its exit code. */
     fun install(onLine: (String) -> Unit): Int = run(ClaudeCode.installCommand, onLine)
 
     fun signOut(onLine: (String) -> Unit = {}): Int = run(ClaudeCode.signOutCommand, onLine)
@@ -45,7 +42,6 @@ class AgentSetup(private val shell: GuestShell) {
         return process.waitFor()
     }
 
-    /** A sign-in in progress. */
     class SignIn internal constructor(
         private val process: Process,
         onUrl: (String) -> Unit,
@@ -84,7 +80,6 @@ class AgentSetup(private val shell: GuestShell) {
             process.destroy()
         }
 
-        /** Waits for the sign-in to end; 0 when it worked. */
         fun await(): Int {
             val exit = process.waitFor()
             reader.join(2_000)

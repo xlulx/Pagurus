@@ -2,15 +2,9 @@ package io.github.xlulx.pagurus.agent
 
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** How a conversation shows in the list besides its title. */
 enum class ConversationStatus {
-    /** The agent is working in it. */
     WORKING,
-
-    /** The agent waits for the user to answer a permission request. */
     WAITING,
-
-    /** It finished in the background and has not been opened since. */
     UNSEEN,
 }
 
@@ -21,10 +15,8 @@ enum class ConversationStatus {
  */
 class Conversations(
     private val shell: GuestShell,
-    /** The options of a new conversation: the user's last choices. */
     private val options: () -> ChatOptions = { ChatOptions() },
     private val maxWorking: Int = MAX_WORKING,
-    /** The account's usage windows, whenever any conversation reports them. */
     private val onUsage: (List<UsageWindow>) -> Unit = {},
     private val onChange: () -> Unit = {},
 ) {
@@ -35,32 +27,24 @@ class Conversations(
     /** Held while the conversation on screen changes; never while [changed] runs. */
     private val switching = Any()
 
-    /** Conversations off screen that are working, or finished and not seen yet. */
     private val background = CopyOnWriteArrayList<AgentChat>()
     private val unseen = CopyOnWriteArrayList<AgentChat>()
 
-    /** The conversation on screen. */
     val state: ChatState get() = current.state
 
-    /** The options of the conversation on screen. */
     val currentOptions: ChatOptions get() = current.options
 
-    /** Changes the options of the conversation on screen; see [AgentChat.setOptions]. */
     fun setOptions(next: ChatOptions) {
         current.setOptions(next)
         onChange()
     }
 
-    /** True while any conversation is working, e.g. to keep the app alive. */
     val anyWorking: Boolean get() = all().any { it.state.working }
 
-    /** True while any conversation waits for a permission answer. */
     val anyWaiting: Boolean get() = all().any { it.state.permissions.isNotEmpty() }
 
-    /** True when the conversation on screen cannot start a turn, because [maxWorking] others work. */
     val atLimit: Boolean get() = !current.state.working && all().count { it.state.working } >= maxWorking
 
-    /** The status of each conversation that has one, by session id. */
     fun statuses(): Map<String, ConversationStatus> = buildMap {
         for (chat in all()) {
             val state = chat.state
@@ -73,14 +57,13 @@ class Conversations(
         }
     }
 
-    /** Sends [text] in the conversation on screen; false when it would start a turn past the limit. */
+    /** False when it would start a turn past the limit. */
     fun send(text: String): Boolean {
         if (atLimit) return false
         current.send(text)
         return true
     }
 
-    /** Starts an empty conversation; the one on screen keeps working in the background if it works. */
     fun newChat() = synchronized(switching) {
         leave(newAgentChat())
     }
@@ -95,7 +78,6 @@ class Conversations(
         return true
     }
 
-    /** Opens a conversation read from its transcript, with its last model, effort and mode. */
     fun open(history: ChatState) = synchronized(switching) {
         val id = history.sessionId ?: return
         if (switchTo(id)) return
@@ -113,7 +95,6 @@ class Conversations(
         leave(chat)
     }
 
-    /** True while the agent works in conversation [sessionId] (or waits for a permission answer there). */
     fun isWorking(sessionId: String): Boolean = all().any { it.state.sessionId == sessionId && it.state.working }
 
     /** Releases [sessionId] before it is deleted (a new chat replaces it on screen). False while it works. */
@@ -131,7 +112,6 @@ class Conversations(
         true
     }
 
-    /** Stops every turn and ends every Claude Code process, e.g. when the user exits the app. */
     fun closeAll() {
         for (chat in all()) {
             chat.interrupt()
@@ -141,7 +121,6 @@ class Conversations(
 
     private fun all(): List<AgentChat> = listOf(current) + background
 
-    /** Puts [next] on screen; the conversation that was there goes to the background or is closed. */
     private fun leave(next: AgentChat) {
         val previous = current
         current = next

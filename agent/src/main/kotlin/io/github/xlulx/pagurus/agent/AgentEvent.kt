@@ -18,7 +18,6 @@ sealed interface AgentEvent {
         val version: String?,
     ) : AgentEvent
 
-    /** A content block of an assistant message began streaming. */
     data class BlockStarted(
         val messageId: String,
         val index: Int,
@@ -26,7 +25,6 @@ sealed interface AgentEvent {
         val parentToolUseId: String?,
     ) : AgentEvent
 
-    /** More text, or thinking, for the block at [index] of [messageId]. */
     data class Delta(
         val messageId: String,
         val index: Int,
@@ -65,9 +63,7 @@ sealed interface AgentEvent {
         val requestId: String,
         val toolName: String,
         val toolUseId: String?,
-        /** The tool's input as JSON; [AgentInput.allow] sends it back. */
         val input: JSONObject,
-        /** Claude Code's one-line summary of the call, when it gives one. */
         val description: String?,
         /** Rules Claude Code proposes to stop asking, as JSON; see [AgentInput.allow]. */
         val suggestions: JSONArray?,
@@ -76,7 +72,6 @@ sealed interface AgentEvent {
     /** Claude Code no longer waits for the answer to [requestId], e.g. after an interrupt. */
     data class PermissionCancelled(val requestId: String) : AgentEvent
 
-    /** Claude Code answered a request the app sent, e.g. an interrupt. */
     data class ControlResponse(val requestId: String, val error: String?) : AgentEvent
 
     /** e.g. "requesting" while waiting for the model. */
@@ -93,7 +88,6 @@ sealed interface AgentEvent {
         val windows: List<UsageWindow> = emptyList(),
     ) : AgentEvent
 
-    /** A turn ended; Claude Code waits for the next message. */
     data class TurnEnded(
         /** "success", or an error such as "error_during_execution" or "error_max_turns". */
         val subtype: String,
@@ -103,21 +97,19 @@ sealed interface AgentEvent {
         val durationMs: Long?,
         /** Tokens in the context after the turn's last request, when reported. */
         val contextTokens: Long? = null,
-        /** The context window of each model used, by model name. */
         val contextWindows: Map<String, Long> = emptyMap(),
     ) : AgentEvent
 
     /** A line that is not JSON, e.g. an error Claude Code printed before starting. */
     data class Output(val line: String) : AgentEvent
 
-    /** A message the chat does not show. */
     data class Ignored(val type: String) : AgentEvent
 
     /** The Claude Code process ended. Sent by [AgentSession], not Claude Code. */
     data class Exited(val code: Int, val lastOutput: List<String>) : AgentEvent
 
     companion object {
-        /** Parses one line of Claude Code's output. Never throws. */
+        /** Never throws. */
         fun parse(line: String): AgentEvent {
             val text = line.trim()
             if (!text.startsWith("{")) return Output(line)
@@ -306,10 +298,8 @@ data class UsageWindow(
     val status: String?,
 )
 
-/** How full a conversation's context window is. */
 data class ContextUsage(val tokens: Long, val window: Long?)
 
-/** A block of an assistant message. */
 sealed interface Block {
     enum class Kind { TEXT, THINKING }
 
@@ -337,7 +327,6 @@ sealed interface Block {
 
 /** Permission modes: [cliName] for `--permission-mode`, [protocolName] as reported and in control requests. */
 enum class PermissionMode(val cliName: String, val protocolName: String = cliName) {
-    /** Asks before edits and commands (Claude Code's default). */
     MANUAL("manual", "default"),
     ACCEPT_EDITS("acceptEdits"),
     PLAN("plan"),
@@ -347,7 +336,6 @@ enum class PermissionMode(val cliName: String, val protocolName: String = cliNam
     ;
 
     companion object {
-        /** Reads a mode by either name. */
         fun fromName(name: String): PermissionMode? =
             entries.firstOrNull { it.protocolName == name || it.cliName == name }
     }
