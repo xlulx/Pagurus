@@ -8,8 +8,8 @@ For larger changes, open an issue first so we can agree on the approach.
 
 - Code, comments, commit messages and documentation are in English.
 - Follow the official Kotlin style guide. In Compose, hoist state.
-- Every feature comes with unit tests. Tests that need a device live in
-  `tools/device-tests/` and run over adb.
+- Every feature comes with unit tests.
+- Keep comments short: explain why, not what the code already says.
 - Keep commits small and focused.
 - Never commit secrets: keystores (other than the public dev key), API keys,
   adb keys.
