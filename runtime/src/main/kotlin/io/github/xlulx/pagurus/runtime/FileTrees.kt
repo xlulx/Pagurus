@@ -52,7 +52,6 @@ object FileTrees {
         })
     }
 
-    /** Lower-case hex SHA-256 of everything [input] yields. */
     fun sha256(input: InputStream): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(1 shl 16)

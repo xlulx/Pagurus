@@ -130,7 +130,6 @@ class RootfsInstaller(private val baseDir: File) {
         }
     }
 
-    /** Removes the installed rootfs, its home folders included, and anything a cut-short install left behind. */
     fun uninstall() {
         marker.delete()
         FileTrees.deleteRecursively(keepDir)
@@ -168,7 +167,6 @@ class RootfsInstaller(private val baseDir: File) {
         /** The rootfs layout this app expects; raise it with a step in [MIGRATIONS]. */
         const val FORMAT = 1
 
-        /** Steps that bring a rootfs to a format, by that format (none yet). */
         val MIGRATIONS: Map<Int, (File) -> Unit> = emptyMap()
     }
 }

@@ -15,7 +15,6 @@ data class Component(
     val url: String,
     val sha256: String,
     val size: Long,
-    /** The oldest app (versionCode) that can use this version. */
     val minAppVersionCode: Long = 1,
 ) {
     val fileName: String get() = url.substringAfterLast('/')
@@ -41,7 +40,6 @@ object ComponentCatalog {
         size = 156_271_032,
     )
 
-    /** Components that [appVersionCode] can use, by name. Malformed entries are skipped. */
     fun parse(json: String, appVersionCode: Long): Map<String, Component> {
         val root = JSONObject(json)
         val schema = root.optInt("schema", -1)
@@ -64,7 +62,6 @@ object ComponentCatalog {
         return result
     }
 
-    /** Downloads and parses the catalog. Blocking: call it off the main thread. */
     fun fetch(appVersionCode: Long, url: String = URL): Map<String, Component> {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {

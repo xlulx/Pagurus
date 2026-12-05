@@ -7,7 +7,6 @@ import android.os.Build
 import android.os.Environment
 import java.io.File
 
-/** The device's shared storage, at /sdcard in the guest when the user turned it on and allowed access. */
 object SharedStorage {
     const val GUEST_PATH = "/sdcard"
 
@@ -20,10 +19,8 @@ object SharedStorage {
             context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
         }
 
-    /** e.g. /storage/emulated/0. */
     fun directory(): File = Environment.getExternalStorageDirectory()
 
-    /** The proot bind (`HOST:GUEST`) for [dir], or null unless it is [enabled] and [granted]. */
     fun bind(enabled: Boolean, granted: Boolean, dir: File): String? =
         if (enabled && granted) "${dir.path}:$GUEST_PATH" else null
 }

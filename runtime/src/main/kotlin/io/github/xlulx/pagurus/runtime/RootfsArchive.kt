@@ -11,7 +11,6 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 
-/** Unpacks a rootfs `.tar.xz` (as rootfs/build.sh writes it) into a directory. */
 object RootfsArchive {
     /** What [extract] did. [skipped] lists entries it refused or could not create, with why. */
     data class Result(val entries: Int, val skipped: List<String>)
@@ -27,7 +26,6 @@ object RootfsArchive {
 
     private val ANDROID_CHMOD = Chmod { path, mode -> android.system.Os.chmod(path, mode) }
 
-    /** S_ISUID and S_ISGID. */
     private const val SET_ID_BITS = 0b110_000_000_000
     private const val MODE_BITS = 0b111_111_111_111
 
@@ -119,7 +117,6 @@ object RootfsArchive {
         return Result(entries, skipped)
     }
 
-    /** [name] resolved under [root], or null when it would leave it. */
     internal fun inside(root: Path, name: String): Path? {
         val relative = name.trimStart('/').removePrefix("./").trimEnd('/')
         if (relative.isEmpty() || relative == ".") return null

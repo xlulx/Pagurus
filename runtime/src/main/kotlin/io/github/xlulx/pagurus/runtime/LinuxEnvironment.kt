@@ -9,24 +9,18 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * The app's Linux environment: where it lives, installing it, starting processes in it. The user's choices:
- * [sharedStorageEnabled], shared storage at /sdcard (it also needs the permission); [fastPathEnabled], the fast path
- * where its check passes (see [FastPath]).
- */
+/** [sharedStorageEnabled] also needs the permission; [fastPathEnabled] applies only where its check passes. */
 class LinuxEnvironment(
     private val context: Context,
     private val sharedStorageEnabled: () -> Boolean = { false },
     private val fastPathEnabled: () -> Boolean = { false },
 ) {
-    /** A command line, the environment and the host directory to start it in, e.g. in a PTY. */
     data class Launch(val argv: List<String>, val env: Map<String, String>, val cwd: String)
 
     private val baseDir = File(context.filesDir, "linux")
     val installer = RootfsInstaller(baseDir)
     private val fastPathCheck = FastPathCheck(File(baseDir, "fastpath.properties"))
 
-    /** The fast path library from the app's assets; null if this build has none. */
     private val fastPathLibrary: ByteArray? by lazy {
         try {
             context.assets.open(FastPath.ASSET).use { it.readBytes() }
@@ -38,7 +32,7 @@ class LinuxEnvironment(
     /** Read when proot starts, not when this is created (it can be unset in tests). */
     private val nativeLibDir: File get() = File(context.applicationInfo.nativeLibraryDir)
 
-    /** The proot command for this device; [terminal] adds the /dev/std* binds. */
+    /** [terminal] adds the /dev/std* binds. */
     fun command(
         terminal: Boolean = false,
         backend: RuntimeBackend = RuntimeBackend.PROOT,
@@ -73,10 +67,8 @@ class LinuxEnvironment(
         return user
     }
 
-    /** Whether new processes see shared storage at /sdcard. */
     fun sharedStorageAvailable(): Boolean = sharedStorageEnabled() && SharedStorage.granted(context)
 
-    /** What tools in the guest (e.g. pagurus-bench, pagurus-selftest) may report about the device. */
     private fun deviceEnv(backend: RuntimeBackend): Map<String, String> = mapOf(
         "PAGURUS_BACKEND" to backend.id,
         "PAGURUS_FASTPATH" to fastPathStatus().id,
@@ -98,23 +90,15 @@ class LinuxEnvironment(
         "unknown"
     }
 
-    /**
-     * The rootfs to install: from the components catalog when it can be read, otherwise the one this app was
-     * built with.
-     */
+    /** From the catalog when it can be read, otherwise the one this app was built with. */
     fun rootfsComponent(): Component = latestRootfs() ?: ComponentCatalog.BUILT_IN_ROOTFS
 
-    /** The catalog's rootfs for this app, or null when the catalog cannot be read. Blocking. */
     fun latestRootfs(): Component? = try {
         ComponentCatalog.fetch(appVersionCode())["rootfs"]
     } catch (e: Exception) {
         null
     }
 
-    /**
-     * Downloads [rootfs] (resuming an earlier partial download) and installs it; see [RootfsInstaller.install] for
-     * [beforeReplace].
-     */
     fun downloadAndInstall(
         rootfs: Component,
         download: Downloader.Progress? = null,
@@ -134,7 +118,6 @@ class LinuxEnvironment(
         }
     }
 
-    /** Installs the rootfs from a document the user picked (e.g. the release asset downloaded in a browser). */
     fun installFromDocument(
         uri: Uri,
         expected: Component,
@@ -151,7 +134,6 @@ class LinuxEnvironment(
         }
     }
 
-    /** Starts [command] in the rootfs with stdout and stderr merged into a pipe. */
     fun start(command: List<String>): Process {
         val launch = prepare(command, terminal = false)
         val builder = ProcessBuilder(launch.argv).redirectErrorStream(true).directory(File(launch.cwd))
@@ -161,7 +143,6 @@ class LinuxEnvironment(
         return builder.start()
     }
 
-    /** What a terminal tab runs: a login shell in the user's home, for a PTY. */
     fun terminalLaunch(shell: List<String> = listOf("/bin/bash", "--login")): Launch =
         prepare(shell, terminal = true)
 
@@ -177,14 +158,12 @@ class LinuxEnvironment(
         return Launch(proot.argv(command), proot.hostEnv(System.getenv()), proot.hostCwd.path)
     }
 
-    /** Whether the fast path is used, without waiting for its check. */
     fun fastPathStatus(): FastPathStatus {
         if (!fastPathEnabled()) return FastPathStatus.Off
         val result = fastPathCheckId()?.let(fastPathCheck::resultFor) ?: return FastPathStatus.Checking
         return status(result)
     }
 
-    /** Like [fastPathStatus], but first runs the check if it has not run for this app and rootfs. Blocking. */
     fun checkFastPath(): FastPathStatus = synchronized(CHECK_LOCK) {
         if (!fastPathEnabled()) return FastPathStatus.Off
         val id = fastPathCheckId() ?: return FastPathStatus.Failed("the Linux environment is not installed")
@@ -192,7 +171,6 @@ class LinuxEnvironment(
         status(result)
     }
 
-    /** Forgets the check's result, so that the fast path is checked again. */
     fun recheckFastPath() = synchronized(CHECK_LOCK) { fastPathCheck.forget() }
 
     private fun status(result: FastPathCheck.Result) =
@@ -231,7 +209,6 @@ class LinuxEnvironment(
         return if (use) RuntimeBackend.PROOT_FASTPATH else RuntimeBackend.PROOT
     }
 
-    /** Runs [FastPath.CHECK_COMMAND] under the fast path, with the library preloaded only for it. */
     private fun runFastPathCheck(id: String): FastPathCheck.Result {
         val library = fastPathLibrary ?: return FastPathCheck.Result(id, false, "this build has no fast path library")
         GuestFiles.writeFile(installer.rootfsDir, FastPath.GUEST_LIBRARY, library)
@@ -260,17 +237,13 @@ class LinuxEnvironment(
     }
 
     companion object {
-        /**
-         * Whether [latest] from the catalog is a newer rootfs than [installed]. Versions are numbers; a rootfs
-         * whose version is not one is never offered as an update.
-         */
+        /** Versions are numbers; a rootfs whose version is not one is never offered as an update. */
         fun updateAvailable(installed: RootfsInstaller.Installed, latest: Component): Boolean {
             val from = installed.version.toIntOrNull() ?: return false
             val to = latest.version.toIntOrNull() ?: return false
             return to > from && latest.sha256 != installed.sha256
         }
 
-        /** Scripts from bench/guest, packaged as assets. */
         private val GUEST_TOOLS = listOf("pagurus-bench", "pagurus-selftest")
 
         private const val CHECK_SECONDS = 30L
