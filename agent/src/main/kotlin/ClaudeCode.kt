@@ -1,5 +1,6 @@
 package io.github.xlulx.pagurus.agent
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -97,8 +98,7 @@ object ClaudeCode : AgentHarness {
         add("--include-partial-messages")
         // Tells when Claude Code hands a message to the agent, so a queued one can show as such.
         add("--replay-user-messages")
-        val mode = options.permissionMode.takeIf { it != PermissionMode.BYPASS || options.bypassAllowed } ?: PermissionMode.MANUAL
-        add("--permission-mode"); add(mode.cliName)
+        add("--permission-mode"); add(startMode(options).cliName)
         // Lets set_permission_mode switch to bypass later in the session. As root Claude Code exits with it.
         if (options.bypassAllowed) add("--allow-dangerously-skip-permissions")
         add("--permission-prompt-tool"); add("stdio")
@@ -109,7 +109,17 @@ object ClaudeCode : AgentHarness {
         options.appendSystemPrompt?.let { add("--append-system-prompt"); add(it) }
         // Newer models send thinking empty unless summaries are asked for. A setting, not the hidden
         // --thinking-display flag: a version without it ignores the setting instead of refusing to start.
-        add("--settings"); add(SETTINGS)
+        add("--settings"); add(settings(options))
+    }
+
+    fun startMode(options: ChatOptions): PermissionMode =
+        options.permissionMode.takeIf { it != PermissionMode.BYPASS || options.bypassAllowed } ?: PermissionMode.MANUAL
+
+    /** The app asks the user before each [AppTool] call itself, so Claude Code is told not to ask too. */
+    fun settings(options: ChatOptions): String {
+        if (options.appTools.isEmpty()) return SETTINGS
+        val allow = JSONArray(options.appTools.map { AppTools.qualifiedName(it.name) })
+        return JSONObject(SETTINGS).put("permissions", JSONObject().put("allow", allow)).toString()
     }
 }
 
