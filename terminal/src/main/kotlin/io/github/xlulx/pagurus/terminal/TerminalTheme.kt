@@ -8,25 +8,20 @@ import androidx.compose.ui.graphics.toArgb
 import com.termux.terminal.TerminalColors
 import java.util.Properties
 
-/**
- * The terminal's colours, from the app's theme (light, dark or Material You). The tab row, the screen and the extra
- * keys share [background], so the terminal reads as one block.
- */
+/** The tab row, the screen and the extra keys share [background], so the terminal reads as one block. */
 @Immutable
 data class TerminalPalette(
     val background: Color,
     val foreground: Color,
     val dimForeground: Color,
-    /** Keys. */
     val key: Color,
-    /** The selected tab and keys that are on (CTRL, ALT). */
     val selected: Color,
     val onSelected: Color,
     val cursor: Color,
 ) {
     val dark: Boolean get() = background.luminance() < 0.5f
 
-    /** ANSI colours 0-15 for [background]: normal, then bright. They keep their hues with Material You. */
+    /** 0-15, normal then bright; they keep their hues with Material You. */
     val ansi: List<Int> get() = if (dark) TerminalTheme.ANSI_DARK else TerminalTheme.ANSI_LIGHT
 
     companion object {
@@ -53,7 +48,6 @@ object TerminalTheme {
         0x57606A, 0xD0433A, 0x3E8E41, 0xA67700, 0x2F7DA8, 0xA657C2, 0x00838F, 0x8C959F,
     )
 
-    /** What Termux's color scheme takes: foreground, background, cursor and color0..15. */
     internal fun properties(palette: TerminalPalette): Properties = Properties().apply {
         setProperty("foreground", hex(palette.foreground))
         setProperty("background", hex(palette.background))
@@ -63,10 +57,7 @@ object TerminalTheme {
 
     private var applied: TerminalPalette? = null
 
-    /**
-     * Makes [palette] Termux's colours, for new sessions and the open ones (colours a program set are reset).
-     * Returns whether anything changed. Main thread.
-     */
+    /** Also for open sessions (colours a program set are reset). Main thread. */
     fun apply(palette: TerminalPalette, open: List<TerminalTab>): Boolean {
         if (palette == applied) return false
         TerminalColors.COLOR_SCHEME.updateWith(properties(palette))

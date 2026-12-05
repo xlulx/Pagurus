@@ -12,34 +12,26 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-/** One terminal tab: a shell in the Linux environment, in its own PTY. */
 class TerminalTab internal constructor(val id: Int, val session: TerminalSession) {
     val title: String get() = session.title?.takeIf { it.isNotBlank() } ?: "bash"
 }
 
-/**
- * The terminal tabs for the whole process (they outlive the activity; the service keeps them alive). Main thread
- * only.
- */
+/** Outlive the activity; the service keeps them alive. Main thread only. */
 object TerminalTabs {
     private val _tabs = MutableStateFlow<List<TerminalTab>>(emptyList())
     val tabs: StateFlow<List<TerminalTab>> = _tabs.asStateFlow()
 
     private val _selected = MutableStateFlow(0)
-    /** Index into [tabs] of the tab on screen. */
     val selected: StateFlow<Int> = _selected.asStateFlow()
 
-    /** Bumped on every output, title or exit change, so the screen redraws. */
     private val _revision = MutableStateFlow(0L)
     val revision: StateFlow<Long> = _revision.asStateFlow()
 
-    /** Called with a session whose screen changed; the terminal view redraws it. */
     internal var onScreenChanged: ((TerminalSession) -> Unit)? = null
 
     private var nextId = 1
     private var clipboard: ClipboardManager? = null
 
-    /** Opens a tab running [launch] (from [LinuxEnvironment.terminalLaunch]) and selects it. */
     fun open(context: Context, launch: LinuxEnvironment.Launch): TerminalTab {
         clipboard = context.applicationContext.getSystemService(ClipboardManager::class.java)
         val env = launch.env.map { (k, v) -> "$k=$v" }.toTypedArray()
@@ -60,7 +52,6 @@ object TerminalTabs {
 
     fun selectNext(step: Int) = select(_selected.value + step)
 
-    /** Ends the tab's shell (and everything it started) and removes it. */
     fun close(tab: TerminalTab) {
         tab.session.finishIfRunning()
         remove(tab.session)
