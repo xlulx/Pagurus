@@ -9,11 +9,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -203,6 +206,33 @@ class ChatPaneTest {
             listOf("open /home/pagurus/report.pdf", "share /home/pagurus/report.pdf", "save /home/pagurus/report.pdf"),
             calls,
         )
+    }
+
+    @Test
+    fun `a message's files show as a block, not as text`() {
+        val opened = mutableListOf<String>()
+        val message = "Fix this\n\nAttached files:\n/home/pagurus/agents/x/attachments/crash.log"
+        compose.setContent {
+            PagurusTheme { Surface { ChatPane(ChatState().userSent(message), ChatActions(openFile = { opened += it })) } }
+        }
+        compose.onNodeWithText("Fix this").assertIsDisplayed()
+        compose.onNodeWithText("Attached files", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("crash.log").performClick()
+        assertEquals(listOf("/home/pagurus/agents/x/attachments/crash.log"), opened)
+    }
+
+    @Test
+    fun `touching the chat leaves the message box`() {
+        var draft by mutableStateOf("")
+        compose.setContent {
+            PagurusTheme {
+                Surface { ChatPane(ChatState().userSent("hello"), ChatActions(editDraft = { draft = it }), draft = draft) }
+            }
+        }
+        compose.onNodeWithText("Message the agent").performClick()
+        compose.onNode(hasSetTextAction()).assertIsFocused()
+        compose.onNodeWithText("hello").performClick()
+        compose.onNode(hasSetTextAction()).assertIsNotFocused()
     }
 
     @Test

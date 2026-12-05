@@ -9,6 +9,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -80,9 +82,12 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.painterResource
@@ -99,6 +104,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.agent.AgentEvent
+import io.github.xlulx.pagurus.agent.Attachments
 import io.github.xlulx.pagurus.agent.Block
 import io.github.xlulx.pagurus.agent.ChatItem
 import io.github.xlulx.pagurus.agent.ChatOptions
@@ -306,9 +312,16 @@ private fun ChatList(state: ChatState, items: List<ChatItem>, actions: ChatActio
                 list.animateScrollToItem(index)
             }
         }
+        val focus = LocalFocusManager.current
         LazyColumn(
             state = list,
-            modifier = Modifier.fillMaxSize(),
+            // A touch on the chat leaves the message box, so the keyboard does not come back after another app.
+            modifier = Modifier.fillMaxSize().pointerInput(focus) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    focus.clearFocus()
+                }
+            },
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = LIST_PADDING),
             verticalArrangement = Arrangement.spacedBy(ENTRY_SPACING),
         ) {
@@ -423,14 +436,22 @@ internal fun turnCopies(items: List<ChatItem>, working: Boolean): Map<String, St
 private fun ChatEntry(item: ChatItem, actions: ChatActions, sendNow: (() -> Unit)? = null, copy: String? = null) {
     when (item) {
         is ChatItem.UserMessage -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.widthIn(max = 560.dp).padding(start = 40.dp).alpha(if (item.queued) 0.55f else 1f),
-            ) {
-                SelectionContainer {
-                    Text(item.text, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
+            val (text, files) = remember(item.text) { Attachments.split(item.text) }
+            val faded = Modifier.alpha(if (item.queued) 0.55f else 1f)
+            if (text.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.widthIn(max = 560.dp).padding(start = 40.dp).then(faded),
+                ) {
+                    SelectionContainer {
+                        Text(text, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
+            }
+            if (files.isNotEmpty()) {
+                if (text.isNotBlank()) Spacer(Modifier.height(4.dp))
+                AttachedFiles(files, actions, Modifier.padding(start = 40.dp).then(faded))
             }
             if (item.queued) QueuedLine(sendNow)
         }
@@ -723,6 +744,37 @@ private fun MessageBox(
                             modifier = Modifier.size(20.dp),
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+/** The files a message came with, each opening on a tap. */
+@Composable
+private fun AttachedFiles(paths: List<String>, actions: ChatActions, modifier: Modifier = Modifier) {
+    FlowRow(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for (path in paths) {
+            Surface(
+                onClick = { actions.openFile(path) },
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_draft), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        path.substringAfterLast('/'),
+                        Modifier.widthIn(max = 220.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

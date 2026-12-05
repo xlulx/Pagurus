@@ -102,7 +102,8 @@ class AgentScreenshotTest {
     }
 
     @Test fun fileFromAgent() {
-        var state = ChatState().userSent("Make a PDF of the test results.")
+        val sent = "Make a PDF of the test results.\n\nAttached files:\n/home/pagurus/agents/x/attachments/results.xml"
+        var state = ChatState().userSent(sent)
         val reply = "Done. The report is ready: [test-report.pdf](/home/pagurus/agents/x/test-report.pdf)"
         state = state.reduce(AgentEvent.AssistantMessage("m1", listOf(Block.Text(reply)), null))
         val actions = ChatActions(fileSize = { 48_213L })
