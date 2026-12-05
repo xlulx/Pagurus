@@ -133,6 +133,16 @@
     <string name="chat_hint">Message the agent</string>
     <string name="chat_send">Send</string>
     <string name="chat_stop">Stop</string>
+    <string name="chat_attach">Attach files</string>
+    <string name="chat_attachment_remove">Remove %1$s</string>
+    <string name="chat_attach_failed">Could not attach %1$s: %2$s</string>
+    <string name="file_open">Open</string>
+    <string name="file_share">Share</string>
+    <string name="file_save">Save to device</string>
+    <string name="file_missing">Not found</string>
+    <string name="file_unreadable">Could not read %1$s</string>
+    <string name="file_no_app">No app can open %1$s</string>
+    <string name="file_saved">Saved %1$s</string>
     <string name="chat_queued">Queued</string>
     <string name="chat_greeting">What should we work on?</string>
     <string name="chat_suggestion_python">Set up a Python project</string>

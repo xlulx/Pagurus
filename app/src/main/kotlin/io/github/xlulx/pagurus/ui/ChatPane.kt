@@ -1,5 +1,6 @@
 package io.github.xlulx.pagurus.ui
 
+import android.text.format.Formatter
 import android.view.InputDevice
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
@@ -8,6 +9,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +46,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -52,12 +56,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -76,8 +82,14 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -92,19 +104,23 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.agent.AgentEvent
+import io.github.xlulx.pagurus.agent.Attachments
 import io.github.xlulx.pagurus.agent.Block
 import io.github.xlulx.pagurus.agent.ChatItem
 import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.ChatState
 import io.github.xlulx.pagurus.agent.Conversations
 import io.github.xlulx.pagurus.agent.DetailLine
+import io.github.xlulx.pagurus.agent.FileLinks
 import io.github.xlulx.pagurus.agent.ToolState
 import io.github.xlulx.pagurus.agent.ToolSummary
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
-import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ChatPane(
@@ -112,6 +128,8 @@ fun ChatPane(
     actions: ChatActions,
     modifier: Modifier = Modifier,
     draft: String = "",
+    attachments: List<String> = emptyList(),
+    attaching: Boolean = false,
     conversations: ConversationList = ConversationList(),
     atLimit: Boolean = false,
     options: ChatOptions = ChatOptions(),
@@ -204,7 +222,7 @@ fun ChatPane(
         if (request != null) {
             PermissionCard(request, waiting = state.permissions.size - 1, actions = actions)
         } else {
-            MessageBox(draft, working = state.working, canStart = !atLimit, actions = actions)
+            MessageBox(draft, attachments, attaching, working = state.working, canStart = !atLimit, actions = actions)
         }
     }
 }
@@ -294,9 +312,16 @@ private fun ChatList(state: ChatState, items: List<ChatItem>, actions: ChatActio
                 list.animateScrollToItem(index)
             }
         }
+        val focus = LocalFocusManager.current
         LazyColumn(
             state = list,
-            modifier = Modifier.fillMaxSize(),
+            // A touch on the chat leaves the message box, so the keyboard does not come back after another app.
+            modifier = Modifier.fillMaxSize().pointerInput(focus) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    focus.clearFocus()
+                }
+            },
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = LIST_PADDING),
             verticalArrangement = Arrangement.spacedBy(ENTRY_SPACING),
         ) {
@@ -309,7 +334,7 @@ private fun ChatList(state: ChatState, items: List<ChatItem>, actions: ChatActio
                         .animateItem(fadeInSpec = tween(ENTRY_FADE_MS), placementSpec = null, fadeOutSpec = null)
                         .onSizeChanged { heights[item.key] = it.height },
                 ) {
-                    ChatEntry(item, sendNow = if (item.key == lastQueued) actions.sendNow else null, copy = copies[item.key])
+                    ChatEntry(item, actions, sendNow = if (item.key == lastQueued) actions.sendNow else null, copy = copies[item.key])
                 }
             }
             item(key = ROOM_KEY, contentType = ROOM_KEY) {
@@ -408,23 +433,45 @@ internal fun turnCopies(items: List<ChatItem>, working: Boolean): Map<String, St
 }
 
 @Composable
-private fun ChatEntry(item: ChatItem, sendNow: (() -> Unit)? = null, copy: String? = null) {
+private fun ChatEntry(item: ChatItem, actions: ChatActions, sendNow: (() -> Unit)? = null, copy: String? = null) {
     when (item) {
         is ChatItem.UserMessage -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.widthIn(max = 560.dp).padding(start = 40.dp).alpha(if (item.queued) 0.55f else 1f),
-            ) {
-                SelectionContainer {
-                    Text(item.text, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
+            val (text, files) = remember(item.text) { Attachments.split(item.text) }
+            val faded = Modifier.alpha(if (item.queued) 0.55f else 1f)
+            if (text.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.widthIn(max = 560.dp).padding(start = 40.dp).then(faded),
+                ) {
+                    SelectionContainer {
+                        Text(text, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
+            }
+            if (files.isNotEmpty()) {
+                if (text.isNotBlank()) Spacer(Modifier.height(4.dp))
+                AttachedFiles(files, actions, Modifier.padding(start = 40.dp).then(faded))
             }
             if (item.queued) QueuedLine(sendNow)
         }
         is ChatItem.AssistantText -> Column(Modifier.fillMaxWidth()) {
-            SelectionContainer {
-                MarkdownReply(item.text, item.streaming, Modifier.fillMaxWidth().padding(horizontal = 4.dp))
+            val links = LocalUriHandler.current
+            val files = remember(links, actions) {
+                object : UriHandler {
+                    override fun openUri(uri: String) {
+                        val path = FileLinks.guestPath(uri)
+                        if (path != null) actions.openFile(path) else links.openUri(uri)
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalUriHandler provides files) {
+                SelectionContainer {
+                    MarkdownReply(item.text, item.streaming, Modifier.fillMaxWidth().padding(horizontal = 4.dp))
+                }
+            }
+            if (!item.streaming) {
+                for (path in remember(item.text) { FileLinks.paths(item.text) }) FileCard(path, actions)
             }
             if (copy != null) CopyButton(copy)
         }
@@ -607,10 +654,18 @@ private fun QueuedLine(sendNow: (() -> Unit)?) {
 }
 
 @Composable
-private fun MessageBox(text: String, working: Boolean, canStart: Boolean, actions: ChatActions) {
-    val stop = working && text.isBlank()
+private fun MessageBox(
+    text: String,
+    attachments: List<String>,
+    attaching: Boolean,
+    working: Boolean,
+    canStart: Boolean,
+    actions: ChatActions,
+) {
+    val empty = text.isBlank() && attachments.isEmpty()
+    val stop = working && empty && !attaching
     // A working conversation takes queued messages even at the limit.
-    val canSend = text.isNotBlank() && (working || canStart)
+    val canSend = !empty && !attaching && (working || canStart)
     val send = {
         if (canSend) {
             actions.send(text)
@@ -622,45 +677,140 @@ private fun MessageBox(text: String, working: Boolean, canStart: Boolean, action
         shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        Row(Modifier.padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
-            BasicTextField(
-                value = text,
-                onValueChange = actions.editDraft,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                maxLines = 6,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 10.dp)
-                    .onPreviewKeyEvent { event ->
-                        val enter = event.type == KeyEventType.KeyDown && event.key == Key.Enter
-                        if (enter && sendsOnEnter(event.isShiftPressed, isPhysicalKeyboard(event.nativeKeyEvent))) {
-                            send()
-                            true
-                        } else {
-                            false
+        Column {
+            if (attachments.isNotEmpty()) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    attachments.forEachIndexed { index, name ->
+                        val remove = stringResource(R.string.chat_attachment_remove, name)
+                        InputChip(
+                            selected = false,
+                            onClick = { actions.removeAttachment(index) },
+                            enabled = !attaching,
+                            label = {
+                                Text(name, Modifier.widthIn(max = 200.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
+                            trailingIcon = { Icon(painterResource(R.drawable.ic_close), remove, Modifier.size(18.dp)) },
+                        )
+                    }
+                }
+            }
+            Row(Modifier.padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
+                IconButton(onClick = actions.attach, enabled = !attaching, modifier = Modifier.size(40.dp)) {
+                    Icon(painterResource(R.drawable.ic_attach_file), stringResource(R.string.chat_attach), Modifier.size(22.dp))
+                }
+                Spacer(Modifier.width(4.dp))
+                BasicTextField(
+                    value = text,
+                    onValueChange = actions.editDraft,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    maxLines = 6,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 10.dp)
+                        .onPreviewKeyEvent { event ->
+                            val enter = event.type == KeyEventType.KeyDown && event.key == Key.Enter
+                            if (enter && sendsOnEnter(event.isShiftPressed, isPhysicalKeyboard(event.nativeKeyEvent))) {
+                                send()
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                    decorationBox = { field ->
+                        Box {
+                            if (text.isEmpty()) {
+                                Text(stringResource(R.string.chat_hint), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            field()
                         }
                     },
-                decorationBox = { field ->
-                    Box {
-                        if (text.isEmpty()) {
-                            Text(stringResource(R.string.chat_hint), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        field()
-                    }
-                },
-            )
-            Spacer(Modifier.width(8.dp))
-            FilledIconButton(
-                onClick = if (stop) actions.stop else send,
-                enabled = stop || canSend,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Icon(
-                    painterResource(if (stop) R.drawable.ic_stop else R.drawable.ic_arrow_upward),
-                    contentDescription = stringResource(if (stop) R.string.chat_stop else R.string.chat_send),
-                    modifier = Modifier.size(20.dp),
                 )
+                Spacer(Modifier.width(8.dp))
+                FilledIconButton(
+                    onClick = if (stop) actions.stop else send,
+                    enabled = stop || canSend,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    if (attaching) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            painterResource(if (stop) R.drawable.ic_stop else R.drawable.ic_arrow_upward),
+                            contentDescription = stringResource(if (stop) R.string.chat_stop else R.string.chat_send),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The files a message came with, each opening on a tap. */
+@Composable
+private fun AttachedFiles(paths: List<String>, actions: ChatActions, modifier: Modifier = Modifier) {
+    FlowRow(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for (path in paths) {
+            Surface(
+                onClick = { actions.openFile(path) },
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_draft), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        path.substringAfterLast('/'),
+                        Modifier.widthIn(max = 220.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A file the agent linked: its name and size, and buttons to open, share or save it. */
+@Composable
+private fun FileCard(path: String, actions: ChatActions) {
+    val size by produceState<Long?>(null, path) { value = withContext(Dispatchers.IO) { actions.fileSize(path) } }
+    val name = path.substringAfterLast('/')
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    ) {
+        Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_draft), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    size?.let { Formatter.formatShortFileSize(LocalContext.current, it) } ?: stringResource(R.string.file_missing),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            val enabled = size != null
+            IconButton(onClick = { actions.openFile(path) }, enabled = enabled) {
+                Icon(painterResource(R.drawable.ic_open_in_new), stringResource(R.string.file_open), Modifier.size(20.dp))
+            }
+            IconButton(onClick = { actions.shareFile(path) }, enabled = enabled) {
+                Icon(painterResource(R.drawable.ic_share), stringResource(R.string.file_share), Modifier.size(20.dp))
+            }
+            IconButton(onClick = { actions.saveFile(path) }, enabled = enabled) {
+                Icon(painterResource(R.drawable.ic_download), stringResource(R.string.file_save), Modifier.size(20.dp))
             }
         }
     }

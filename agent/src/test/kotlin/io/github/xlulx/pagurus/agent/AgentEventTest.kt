@@ -203,6 +203,14 @@ class AgentEventTest {
         assertEquals(prompt, command[index + 1])
     }
 
+    @Test
+    fun `chat asks for thinking summaries through a setting`() {
+        val command = ClaudeCode.chatCommand(ChatOptions())
+        val settings = JSONObject(command[command.indexOf("--settings") + 1])
+        assertEquals(true, settings.getBoolean("showThinkingSummaries"))
+        assertFalse(command.contains("--thinking-display"))
+    }
+
     private fun assertJsonEquals(expected: JSONObject, actual: JSONObject) = assertEquals(canonical(expected), canonical(actual))
 
     /** JSON with sorted keys, to compare objects whatever their key order. */

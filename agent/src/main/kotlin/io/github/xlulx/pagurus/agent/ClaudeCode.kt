@@ -22,6 +22,8 @@ object ClaudeCode : AgentHarness {
     override fun downloadedBytes(rootfs: File, home: String): Long =
         File(rootfs, "${home.removePrefix("/")}/$DOWNLOADS_DIR").listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0
 
+    const val SETTINGS = """{"showThinkingSummaries":true}"""
+
     const val TODO_TOOLS_VARIABLE = "CLAUDE_CODE_ENABLE_TODO_TOOLS"
 
     /** The official installer. Updates are left to Claude Code itself. */
@@ -105,6 +107,9 @@ object ClaudeCode : AgentHarness {
         options.resume?.let { add("--resume"); add(it) }
         options.sessionId?.let { add("--session-id"); add(it) }
         options.appendSystemPrompt?.let { add("--append-system-prompt"); add(it) }
+        // Newer models send thinking empty unless summaries are asked for. A setting, not the hidden
+        // --thinking-display flag: a version without it ignores the setting instead of refusing to start.
+        add("--settings"); add(SETTINGS)
     }
 }
 

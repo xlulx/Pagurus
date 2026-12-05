@@ -1,5 +1,7 @@
 package io.github.xlulx.pagurus.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,11 +52,28 @@ fun AgentRoute(linux: LinuxController, agent: AgentController, modifier: Modifie
     val status = agent.state.status
     if (linux.state.installedVersion != null && status != null && status.installed && status.signedIn) {
         val chat = remember { ChatController.get(context) }
+        val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+            chat.addAttachments(it)
+        }
+        var saving by rememberSaveable { mutableStateOf<String?>(null) }
+        val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+            val path = saving
+            if (uri != null && path != null) chat.saveFile(path, uri)
+            saving = null
+        }
+        val actions = remember(chat) {
+            chat.actions.copy(
+                attach = { picker.launch(arrayOf("*/*")) },
+                saveFile = { path -> saving = path; saver.launch(path.substringAfterLast('/')) },
+            )
+        }
         ChatPane(
             chat.state,
-            chat.actions,
+            actions,
             modifier,
             draft = chat.draft,
+            attachments = chat.pendingAttachments.map { it.name },
+            attaching = chat.attaching,
             conversations = chat.conversationList,
             atLimit = chat.atLimit,
             options = chat.options,

@@ -9,14 +9,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -123,6 +128,111 @@ class ChatPaneTest {
         compose.onNodeWithContentDescription("Send").performClick()
         compose.onNodeWithText("Queued").assertIsDisplayed()
         assertEquals(listOf("list the files", "stop", "and count them"), sent)
+    }
+
+    @Test
+    fun `attached files show above the box, can be removed, and send without text`() {
+        val calls = mutableListOf<String>()
+        var attachments by mutableStateOf(listOf("notes.txt", "photo.png"))
+        compose.setContent {
+            PagurusTheme {
+                Surface {
+                    ChatPane(
+                        ChatState(),
+                        ChatActions(
+                            send = { calls += "send '$it'" },
+                            attach = { calls += "attach" },
+                            removeAttachment = { calls += "remove $it"; attachments = attachments - attachments[it] },
+                        ),
+                        attachments = attachments,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Attach files").performClick()
+        compose.onNodeWithText("notes.txt").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Remove photo.png").performClick()
+        compose.onNodeWithText("photo.png").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Send").performClick()
+        assertEquals(listOf("attach", "remove 1", "send ''"), calls)
+    }
+
+    @Test
+    fun `while files are copied nothing more can be sent or attached`() {
+        compose.setContent {
+            PagurusTheme {
+                Surface {
+                    ChatPane(ChatState(), ChatActions(), draft = "look", attachments = listOf("notes.txt"), attaching = true)
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Attach files").assertIsNotEnabled()
+        compose.onNodeWithText("notes.txt").assertIsNotEnabled()
+        compose.onAllNodesWithContentDescription("Send").assertCountEquals(0)
+    }
+
+    @Test
+    fun `files the agent links show as cards to open, share or save`() {
+        val calls = mutableListOf<String>()
+        var state = ChatState().userSent("make a report")
+        val reply = "Here: [report](/home/pagurus/report.pdf), [gone](/home/pagurus/gone.txt) and `[code](/not/a/file)`."
+        state = state.reduce(AgentEvent.AssistantMessage("m1", listOf(Block.Text(reply)), null))
+        state = state.reduce(AgentEvent.TurnEnded("success", false, null, null, null))
+        compose.setContent {
+            PagurusTheme {
+                Surface {
+                    ChatPane(
+                        state,
+                        ChatActions(
+                            fileSize = { if (it.endsWith("report.pdf")) 2048L else null },
+                            openFile = { calls += "open $it" },
+                            shareFile = { calls += "share $it" },
+                            saveFile = { calls += "save $it" },
+                        ),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("report.pdf").assertIsDisplayed()
+        compose.onNodeWithText("2.0 kB").assertIsDisplayed()
+        compose.onNodeWithText("Not found").assertIsDisplayed()
+        compose.onNodeWithText("file").assertDoesNotExist()
+        compose.onAllNodesWithContentDescription("Open").onFirst().performClick()
+        compose.onAllNodesWithContentDescription("Share").onFirst().performClick()
+        compose.onAllNodesWithContentDescription("Save to device").onFirst().performClick()
+        compose.onAllNodesWithContentDescription("Open").onLast().assertIsNotEnabled()
+        assertEquals(
+            listOf("open /home/pagurus/report.pdf", "share /home/pagurus/report.pdf", "save /home/pagurus/report.pdf"),
+            calls,
+        )
+    }
+
+    @Test
+    fun `a message's files show as a block, not as text`() {
+        val opened = mutableListOf<String>()
+        val message = "Fix this\n\nAttached files:\n/home/pagurus/agents/x/attachments/crash.log"
+        compose.setContent {
+            PagurusTheme { Surface { ChatPane(ChatState().userSent(message), ChatActions(openFile = { opened += it })) } }
+        }
+        compose.onNodeWithText("Fix this").assertIsDisplayed()
+        compose.onNodeWithText("Attached files", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("crash.log").performClick()
+        assertEquals(listOf("/home/pagurus/agents/x/attachments/crash.log"), opened)
+    }
+
+    @Test
+    fun `touching the chat leaves the message box`() {
+        var draft by mutableStateOf("")
+        compose.setContent {
+            PagurusTheme {
+                Surface { ChatPane(ChatState().userSent("hello"), ChatActions(editDraft = { draft = it }), draft = draft) }
+            }
+        }
+        compose.onNodeWithText("Message the agent").performClick()
+        compose.onNode(hasSetTextAction()).assertIsFocused()
+        compose.onNodeWithText("hello").performClick()
+        compose.onNode(hasSetTextAction()).assertIsNotFocused()
     }
 
     @Test
