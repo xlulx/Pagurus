@@ -80,6 +80,12 @@ class AgentChat(
         }
     }
 
+    /** Where the conversation runs; null without a home. A new conversation gets its id here. */
+    fun folder(): String? = synchronized(lock) {
+        val home = options.home ?: return null
+        if (state.sessionId != null) state.cwd ?: home else harness.conversationFolder(home, newId())
+    }
+
     fun interrupt() {
         io.execute { write { session?.interrupt() } }
     }
@@ -150,11 +156,13 @@ class AgentChat(
             resume != null -> options.copy(resume = resume, cwd = if (home != null) state.cwd ?: home else null)
             home == null -> options
             else -> {
-                val id = newSessionId ?: java.util.UUID.randomUUID().toString().also { newSessionId = it }
+                val id = synchronized(lock) { newId() }
                 options.copy(sessionId = id, cwd = harness.conversationFolder(home, id))
             }
         }
     }
+
+    private fun newId(): String = newSessionId ?: java.util.UUID.randomUUID().toString().also { newSessionId = it }
 
     /** Writes to Claude Code; a write to a process that has exited is reported by its Exited event. */
     private inline fun write(block: () -> Unit) {

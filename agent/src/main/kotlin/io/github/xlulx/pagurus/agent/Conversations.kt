@@ -59,6 +59,8 @@ class Conversations(
     }
 
     /** False when it would start a turn past the limit. */
+    fun currentFolder(): String? = current.folder()
+
     fun send(text: String): Boolean {
         if (atLimit) return false
         current.send(text)
