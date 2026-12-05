@@ -21,6 +21,7 @@ import io.github.xlulx.pagurus.BuildConfig
 import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.SessionService
 import io.github.xlulx.pagurus.agent.AgentEvent
+import io.github.xlulx.pagurus.agent.AppTools
 import io.github.xlulx.pagurus.agent.Attachments
 import io.github.xlulx.pagurus.agent.FileLinks
 import io.github.xlulx.pagurus.agent.ChatOptions
@@ -90,12 +91,16 @@ class ChatController private constructor(private val context: Context) {
         onChange = { main.post { publish() } },
     )
 
+    private val deviceTool by lazy { DeviceTool(DeviceControl.get(context)) }
+
     private fun chatOptions(): ChatOptions =
         environment.guestUser().let { user ->
             val saved = AppSettings.chatOptions(context)
             val bypassAllowed = !user.isRoot
+            val device = DeviceControl.get(context).state.value.let { it.enabled && it.paired }
             saved.copy(
-                appendSystemPrompt = EnvironmentPrompt.text(environmentInfo(environment.sharedStorageAvailable(), user)),
+                appendSystemPrompt = EnvironmentPrompt.text(environmentInfo(environment.sharedStorageAvailable(), user, device)),
+                appTools = if (device) listOf(deviceTool) else emptyList(),
                 home = user.home,
                 bypassAllowed = bypassAllowed,
                 permissionMode = saved.permissionMode.takeIf { it != PermissionMode.BYPASS || bypassAllowed } ?: PermissionMode.MANUAL,
@@ -389,12 +394,13 @@ class ChatController private constructor(private val context: Context) {
             MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
                 ?: "application/octet-stream"
 
-        private fun environmentInfo(sharedStorage: Boolean, user: GuestUser) = EnvironmentPrompt.Info(
+        private fun environmentInfo(sharedStorage: Boolean, user: GuestUser, deviceControl: Boolean) = EnvironmentPrompt.Info(
             appVersion = BuildConfig.VERSION_NAME,
             androidVersion = "${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})",
             sharedStorage = sharedStorage,
             user = user.name,
             home = user.home,
+            deviceTool = if (deviceControl) AppTools.qualifiedName(DeviceTool.NAME) else null,
         )
 
         // Holds the application context only, which lives as long as the process.
