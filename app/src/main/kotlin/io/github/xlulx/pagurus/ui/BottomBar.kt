@@ -1,76 +1,90 @@
 package io.github.xlulx.pagurus.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBarDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.dp
 
-/** One place in [BottomBar]: its [icon] and the [label] that screen readers say. */
-data class BottomBarItem(val icon: String, val label: String, val selected: Boolean, val onClick: () -> Unit)
-
-/** The phone's bottom bar: icons only, lower than Material's navigation bar. */
+/** The phone's bottom bar: a rounded strip of places, icon over label; past [MAX_VISIBLE] places it scrolls. */
 @Composable
-fun BottomBar(items: List<BottomBarItem>, modifier: Modifier = Modifier) {
-    Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainer) {
+fun BottomBar(segments: List<Segment>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val outer = RoundedCornerShape(BOTTOM_BAR_HEIGHT / 2)
+    BoxWithConstraints(
+        modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val width = maxWidth.coerceAtMost(560.dp)
+        val item = (width - STRIP_PADDING * 2) / segments.size.coerceAtMost(MAX_VISIBLE)
         Row(
             Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(NavigationBarDefaults.windowInsets)
+                .width(width)
                 .height(BOTTOM_BAR_HEIGHT)
+                .clip(outer)
+                .background(colors.surfaceContainer)
+                .border(1.dp, colors.outlineVariant, outer)
+                .horizontalScroll(rememberScrollState())
+                .padding(STRIP_PADDING)
                 .selectableGroup(),
         ) {
-            for (item in items) {
-                Box(
+            segments.forEachIndexed { i, segment ->
+                val on = i == selected
+                val content = if (on) colors.onSecondaryContainer else colors.onSurfaceVariant
+                Column(
                     Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .selectable(selected = item.selected, role = Role.Tab, onClick = item.onClick)
-                        .semantics { contentDescription = item.label },
-                    contentAlignment = Alignment.Center,
+                        .width(item)
+                        .height(BOTTOM_BAR_HEIGHT - STRIP_PADDING * 2)
+                        .clip(RoundedCornerShape(BOTTOM_BAR_HEIGHT / 2))
+                        .background(if (on) colors.secondaryContainer else Color.Transparent)
+                        .selectable(selected = on, role = Role.Tab, onClick = { onSelect(i) }),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                 ) {
-                    Box(
-                        Modifier
-                            .size(INDICATOR)
-                            .clip(CircleShape)
-                            .background(if (item.selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            item.icon,
-                            color = if (item.selected) {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    }
+                    segment.icon?.let { Icon(painterResource(it), contentDescription = null, tint = content, modifier = Modifier.size(24.dp)) }
+                    Text(
+                        segment.label,
+                        color = content,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
                 }
             }
         }
     }
 }
 
-/** Material's navigation bar is 80 dp with labels; without them this is enough for the indicator. */
-internal val BOTTOM_BAR_HEIGHT = 56.dp
-private val INDICATOR = DpSize(64.dp, 32.dp)
+internal val BOTTOM_BAR_HEIGHT = 64.dp
+private val STRIP_PADDING = 4.dp
+private const val MAX_VISIBLE = 5

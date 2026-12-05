@@ -56,7 +56,7 @@ import io.github.xlulx.pagurus.runtime.SharedStorage
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
 import io.github.xlulx.pagurus.ui.theme.materialYouAvailable
 
-/** Settings: the Linux environment, appearance, Android's limits, about. */
+/** Settings in tabs: general, the Linux environment, the agent. */
 @Composable
 fun SettingsRoute(
     linux: LinuxController,
@@ -152,70 +152,95 @@ fun SettingsScreen(
     onOpenDeveloperOptions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        val width = Modifier.fillMaxWidth().widthIn(max = 720.dp)
-        Text(stringResource(R.string.nav_settings), style = MaterialTheme.typography.headlineMedium, modifier = width)
-
-        Section(stringResource(R.string.settings_linux), width) {
-            LinuxSection(linux, onInstall, onInstallFromFile, onRunTest, onRemove)
-            linux.update?.let { RootfsUpdateRow(it, enabled = linux.busy == null, onUpdate = onUpdate) }
-            if (linux.installedVersion != null) {
-                SharedStorageRow(sharedStorage, sharedStorageGranted, onSharedStorage, onAllowSharedStorage)
-                FastPathRow(fastPath, linux.fastPath, onFastPath)
-            }
+    var tab by rememberSaveable { mutableStateOf(SettingsTab.GENERAL) }
+    // fillMaxWidth after widthIn, so that wide screens get at most 720 dp, centred.
+    val width = Modifier.widthIn(max = 720.dp).fillMaxWidth()
+    Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(width.padding(start = 16.dp, top = 16.dp, end = 16.dp)) {
+            Text(stringResource(R.string.nav_settings), style = MaterialTheme.typography.headlineMedium)
+            SegmentedTabs(
+                SettingsTab.entries.map { Segment(stringResource(it.title)) },
+                tab.ordinal,
+                { tab = SettingsTab.entries[it] },
+                Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()),
+            )
         }
-
-        if (linux.installedVersion != null) {
-            Section(stringResource(R.string.settings_agent), width) {
-                AgentSection(agent, onSignOut, onCheckAgent)
-            }
-        }
-
-        Section(stringResource(R.string.settings_appearance), width) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.settings_material_you), style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        stringResource(
-                            if (materialYouAvailable) R.string.settings_material_you_hint else R.string.settings_material_you_unavailable,
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            when (tab) {
+                SettingsTab.GENERAL -> {
+                    Section(stringResource(R.string.settings_appearance), width) {
+                        MaterialYouRow(materialYou, onMaterialYou)
+                    }
+                    if (phantom == PhantomProcesses.Status.ACTIVE) {
+                        Section(stringResource(R.string.phantom_title), width) { PhantomSection(onOpenDeveloperOptions) }
+                    }
+                    Section(stringResource(R.string.settings_about), width) {
+                        Text("${stringResource(R.string.app_name)} $version", style = MaterialTheme.typography.bodyMedium)
+                        Text(nativeInfo, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
-                Switch(checked = materialYou, onCheckedChange = onMaterialYou, enabled = materialYouAvailable)
-            }
-        }
-
-        if (phantom == PhantomProcesses.Status.ACTIVE) {
-            Section(stringResource(R.string.phantom_title), width) {
-                Text(stringResource(R.string.phantom_body), style = MaterialTheme.typography.bodyMedium)
-                if (PhantomProcesses.hasDeveloperOption()) {
-                    Text(stringResource(R.string.phantom_steps_14), style = MaterialTheme.typography.bodyMedium)
-                    Button(onClick = onOpenDeveloperOptions) { Text(stringResource(R.string.phantom_open_developer)) }
-                } else {
-                    Text(stringResource(R.string.phantom_steps_12), style = MaterialTheme.typography.bodyMedium)
-                    SelectionContainer {
-                        Text(
-                            PhantomProcesses.ADB_COMMANDS.joinToString("\n"),
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        )
+                SettingsTab.LINUX -> Section(stringResource(R.string.settings_linux), width) {
+                    LinuxSection(linux, onInstall, onInstallFromFile, onRunTest, onRemove)
+                    linux.update?.let { RootfsUpdateRow(it, enabled = linux.busy == null, onUpdate = onUpdate) }
+                    if (linux.installedVersion != null) {
+                        SharedStorageRow(sharedStorage, sharedStorageGranted, onSharedStorage, onAllowSharedStorage)
+                        FastPathRow(fastPath, linux.fastPath, onFastPath)
+                    }
+                }
+                SettingsTab.AGENT -> Section(stringResource(R.string.settings_agent), width) {
+                    if (linux.installedVersion != null) {
+                        AgentSection(agent, onSignOut, onCheckAgent)
+                    } else {
+                        Text(stringResource(R.string.settings_agent_needs_linux), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
         }
+    }
+}
 
-        Section(stringResource(R.string.settings_about), width) {
-            Text("${stringResource(R.string.app_name)} $version", style = MaterialTheme.typography.bodyMedium)
-            Text(nativeInfo, style = MaterialTheme.typography.bodySmall)
+/** The settings' tabs, in order. */
+enum class SettingsTab(val title: Int) {
+    GENERAL(R.string.settings_general),
+    LINUX(R.string.settings_linux),
+    AGENT(R.string.settings_agent),
+}
+
+@Composable
+private fun MaterialYouRow(materialYou: Boolean, onMaterialYou: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.settings_material_you), style = MaterialTheme.typography.bodyLarge)
+            Text(
+                stringResource(
+                    if (materialYouAvailable) R.string.settings_material_you_hint else R.string.settings_material_you_unavailable,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Switch(checked = materialYou, onCheckedChange = onMaterialYou, enabled = materialYouAvailable)
+    }
+}
+
+@Composable
+private fun PhantomSection(onOpenDeveloperOptions: () -> Unit) {
+    Text(stringResource(R.string.phantom_body), style = MaterialTheme.typography.bodyMedium)
+    if (PhantomProcesses.hasDeveloperOption()) {
+        Text(stringResource(R.string.phantom_steps_14), style = MaterialTheme.typography.bodyMedium)
+        Button(onClick = onOpenDeveloperOptions) { Text(stringResource(R.string.phantom_open_developer)) }
+    } else {
+        Text(stringResource(R.string.phantom_steps_12), style = MaterialTheme.typography.bodyMedium)
+        SelectionContainer {
+            Text(
+                PhantomProcesses.ADB_COMMANDS.joinToString("\n"),
+                fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            )
         }
     }
 }

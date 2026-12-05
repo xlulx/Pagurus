@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -22,28 +25,34 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import io.github.xlulx.pagurus.runtime.NativeInfo
+import io.github.xlulx.pagurus.terminal.R as TerminalR
 import io.github.xlulx.pagurus.terminal.TerminalTabs
+import io.github.xlulx.pagurus.ui.AgentRoute
 import io.github.xlulx.pagurus.ui.AppSettings
 import io.github.xlulx.pagurus.ui.BottomBar
-import io.github.xlulx.pagurus.ui.BottomBarItem
-import io.github.xlulx.pagurus.ui.AgentRoute
 import io.github.xlulx.pagurus.ui.LinuxController
+import io.github.xlulx.pagurus.ui.ReleaseFocusOnPageChange
+import io.github.xlulx.pagurus.ui.Segment
 import io.github.xlulx.pagurus.ui.SettingsRoute
 import io.github.xlulx.pagurus.ui.SplitPanes
 import io.github.xlulx.pagurus.ui.TerminalPane
+import io.github.xlulx.pagurus.ui.pagerPageFocus
 import io.github.xlulx.pagurus.ui.rememberAgentController
 import io.github.xlulx.pagurus.ui.rememberLinuxController
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -103,13 +112,13 @@ private fun PagurusApp(settings: AppSettings) {
                     NavigationRailItem(
                         selected = destination != Destination.SETTINGS,
                         onClick = { destination = Destination.TERMINAL },
-                        icon = { Text(">_") },
+                        icon = { Icon(painterResource(TerminalR.drawable.ic_terminal), contentDescription = null) },
                         label = { Text(stringResource(R.string.nav_workspace)) },
                     )
                     NavigationRailItem(
                         selected = destination == Destination.SETTINGS,
                         onClick = { destination = Destination.SETTINGS },
-                        icon = { Text("⚙") },
+                        icon = { Icon(painterResource(R.drawable.ic_settings), contentDescription = null) },
                         label = { Text(stringResource(R.string.nav_settings)) },
                     )
                 }
@@ -121,25 +130,36 @@ private fun PagurusApp(settings: AppSettings) {
             }
         }
     } else {
+        val pages = Destination.entries
+        val pager = rememberPagerState(destination.ordinal) { pages.size }
+        val scope = rememberCoroutineScope()
+        LaunchedEffect(pager.settledPage) { destination = pages[pager.settledPage] }
+        ReleaseFocusOnPageChange(pager)
         Scaffold(
             bottomBar = {
                 BottomBar(
                     listOf(
-                        Triple(Destination.CHAT, "✦", R.string.nav_chat),
-                        Triple(Destination.TERMINAL, ">_", R.string.nav_terminal),
-                        Triple(Destination.SETTINGS, "⚙", R.string.nav_settings),
-                    ).map { (target, icon, label) ->
-                        BottomBarItem(icon, stringResource(label), selected = destination == target) { destination = target }
-                    },
+                        Segment(stringResource(R.string.nav_chat), R.drawable.ic_smart_toy),
+                        Segment(stringResource(R.string.nav_terminal), TerminalR.drawable.ic_terminal),
+                        Segment(stringResource(R.string.nav_settings), R.drawable.ic_settings),
+                    ),
+                    selected = pager.targetPage,
+                    onSelect = { scope.launch { pager.animateScrollToPage(it) } },
                 )
             },
         ) { padding ->
             // Consumed, so that the chat's imePadding adds only what the keyboard covers beyond the bottom bar.
-            val modifier = Modifier.padding(padding).consumeWindowInsets(padding)
-            when (destination) {
-                Destination.CHAT -> chat(modifier)
-                Destination.TERMINAL -> terminal(modifier)
-                Destination.SETTINGS -> settingsPane(modifier)
+            HorizontalPager(
+                pager,
+                Modifier.padding(padding).consumeWindowInsets(padding),
+                beyondViewportPageCount = pages.size - 1,
+            ) { page ->
+                val offScreen = Modifier.pagerPageFocus(pager, page)
+                when (pages[page]) {
+                    Destination.CHAT -> chat(offScreen)
+                    Destination.TERMINAL -> terminal(offScreen)
+                    Destination.SETTINGS -> settingsPane(offScreen)
+                }
             }
         }
     }
