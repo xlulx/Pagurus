@@ -18,6 +18,7 @@ How taken code is stored:
 |---|---|---|---|---|
 | DroidDeck | `tools/proot` (proot patches, fast path, build script, benchmarks) | `72c8b8426d10` (2026-11-30) | GPL-3.0 | `patches/droiddeck/` |
 | Termux | `terminal-emulator/src/main`, `terminal-view/src/main` (built from `libs/`) | `8629e632fcb9` (2026-09-26) | Apache-2.0 (Termux's LICENSE.md exception for these two libraries) | none |
+| SPAKE2-Java | `src/main/java`, `LICENSE` (release 1.1.1, built from `libs/spake2-java`) | `809ad7aa731f` (2026-06-06) | GPL-3.0 | none |
 
 DroidDeck's fast path library (`tools/proot/fastpath/fastpath.c`) is built
 with a glibc cross compiler (`aarch64-linux-gnu-gcc`) and packaged as an
@@ -49,6 +50,11 @@ renderer uses):
 | XZ for Java (`org.tukaani:xz`) | Decompressing the rootfs `.tar.xz` | 0BSD |
 | Multiplatform Markdown Renderer (`com.mikepenz:multiplatform-markdown-renderer-m3`, `-code`) | Showing the agent's replies as Markdown | Apache-2.0 |
 | Highlights (`dev.snipme:highlights`) | Syntax highlighting in code blocks (through the renderer's `-code` module) | Apache-2.0 |
+| Kadb (`com.flyfishxu:kadb-android`) | Device control: wireless debugging pairing and adb commands. Its SPAKE2 dependency is published only on JitPack, so it is excluded and built from `third_party/spake2-java` instead | Apache-2.0 |
+| Okio (`com.squareup.okio:okio`) | Kadb's I/O | Apache-2.0 |
+| Bouncy Castle (`org.bouncycastle:bcprov-jdk18on`, `bcpkix-jdk18on`, `bcutil-jdk18on`) | Kadb's key and certificate handling | Bouncy Castle Licence (MIT) |
+| HiddenApiBypass (`org.lsposed.hiddenapibypass:hiddenapibypass`) | Kadb reaches Android's built-in Conscrypt for the pairing TLS exporter | Apache-2.0 |
+| curve25519-elisabeth, ed25519-elisabeth (`cafe.cryptography`) | Curve arithmetic for SPAKE2 | MIT |
 
 ## Icons
 
@@ -61,6 +67,5 @@ renderer uses):
 | Project | Source | License | What |
 |---|---|---|---|
 | DroidDeck | https://github.com/Droid-Deck/DroidDeck | GPL-3.0 | The native hook and the Wayland compositor. Its Kotlin agent and runtime code is a reference only |
-| Kadb | `com.flyfishxu:kadb-android` (Maven) | verify | Wireless debugging pairing |
 
 Last synced DroidDeck commit: see `third_party/droiddeck/UPSTREAM`.
