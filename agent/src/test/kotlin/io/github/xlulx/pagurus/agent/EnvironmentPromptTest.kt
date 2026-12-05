@@ -21,6 +21,13 @@ class EnvironmentPromptTest {
     }
 
     @Test
+    fun `tells the agent how to give the user a file`() {
+        val user = EnvironmentPrompt.text(EnvironmentPrompt.Info("0.2.0", "14 (API 34)", user = "pagurus", home = "/home/pagurus"))
+        assertTrue(user, user.contains("[report.pdf](/home/pagurus/report.pdf)"))
+        assertTrue(user, user.contains("Files the user attached are listed by path"))
+    }
+
+    @Test
     fun `says who the agent runs as`() {
         assertTrue(text, text.contains("You are root (uid 0) only inside proot"))
         val user = EnvironmentPrompt.text(EnvironmentPrompt.Info("0.2.0", "14 (API 34)", user = "pagurus", home = "/home/pagurus"))

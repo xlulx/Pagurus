@@ -1,5 +1,6 @@
 package io.github.xlulx.pagurus.ui
 
+import android.text.format.Formatter
 import android.view.InputDevice
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
@@ -53,12 +54,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -78,7 +81,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -99,13 +105,16 @@ import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.ChatState
 import io.github.xlulx.pagurus.agent.Conversations
 import io.github.xlulx.pagurus.agent.DetailLine
+import io.github.xlulx.pagurus.agent.FileLinks
 import io.github.xlulx.pagurus.agent.ToolState
 import io.github.xlulx.pagurus.agent.ToolSummary
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
-import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ChatPane(
@@ -312,7 +321,7 @@ private fun ChatList(state: ChatState, items: List<ChatItem>, actions: ChatActio
                         .animateItem(fadeInSpec = tween(ENTRY_FADE_MS), placementSpec = null, fadeOutSpec = null)
                         .onSizeChanged { heights[item.key] = it.height },
                 ) {
-                    ChatEntry(item, sendNow = if (item.key == lastQueued) actions.sendNow else null, copy = copies[item.key])
+                    ChatEntry(item, actions, sendNow = if (item.key == lastQueued) actions.sendNow else null, copy = copies[item.key])
                 }
             }
             item(key = ROOM_KEY, contentType = ROOM_KEY) {
@@ -411,7 +420,7 @@ internal fun turnCopies(items: List<ChatItem>, working: Boolean): Map<String, St
 }
 
 @Composable
-private fun ChatEntry(item: ChatItem, sendNow: (() -> Unit)? = null, copy: String? = null) {
+private fun ChatEntry(item: ChatItem, actions: ChatActions, sendNow: (() -> Unit)? = null, copy: String? = null) {
     when (item) {
         is ChatItem.UserMessage -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             Surface(
@@ -426,8 +435,22 @@ private fun ChatEntry(item: ChatItem, sendNow: (() -> Unit)? = null, copy: Strin
             if (item.queued) QueuedLine(sendNow)
         }
         is ChatItem.AssistantText -> Column(Modifier.fillMaxWidth()) {
-            SelectionContainer {
-                MarkdownReply(item.text, item.streaming, Modifier.fillMaxWidth().padding(horizontal = 4.dp))
+            val links = LocalUriHandler.current
+            val files = remember(links, actions) {
+                object : UriHandler {
+                    override fun openUri(uri: String) {
+                        val path = FileLinks.guestPath(uri)
+                        if (path != null) actions.openFile(path) else links.openUri(uri)
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalUriHandler provides files) {
+                SelectionContainer {
+                    MarkdownReply(item.text, item.streaming, Modifier.fillMaxWidth().padding(horizontal = 4.dp))
+                }
+            }
+            if (!item.streaming) {
+                for (path in remember(item.text) { FileLinks.paths(item.text) }) FileCard(path, actions)
             }
             if (copy != null) CopyButton(copy)
         }
@@ -701,6 +724,41 @@ private fun MessageBox(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/** A file the agent linked: its name and size, and buttons to open, share or save it. */
+@Composable
+private fun FileCard(path: String, actions: ChatActions) {
+    val size by produceState<Long?>(null, path) { value = withContext(Dispatchers.IO) { actions.fileSize(path) } }
+    val name = path.substringAfterLast('/')
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    ) {
+        Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_draft), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    size?.let { Formatter.formatShortFileSize(LocalContext.current, it) } ?: stringResource(R.string.file_missing),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            val enabled = size != null
+            IconButton(onClick = { actions.openFile(path) }, enabled = enabled) {
+                Icon(painterResource(R.drawable.ic_open_in_new), stringResource(R.string.file_open), Modifier.size(20.dp))
+            }
+            IconButton(onClick = { actions.shareFile(path) }, enabled = enabled) {
+                Icon(painterResource(R.drawable.ic_share), stringResource(R.string.file_share), Modifier.size(20.dp))
+            }
+            IconButton(onClick = { actions.saveFile(path) }, enabled = enabled) {
+                Icon(painterResource(R.drawable.ic_download), stringResource(R.string.file_save), Modifier.size(20.dp))
             }
         }
     }

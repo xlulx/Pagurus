@@ -32,6 +32,7 @@ object EnvironmentPrompt {
         |- Installed: git, curl, wget, Python 3 with pip and venv, gcc and make (build-essential), Node.js with npm. Environments installed with older versions of the app may lack some of these: install them with apt. Install anything else with apt, or with the language's own package manager.
         |- When your working directory is in ~/agents, it is this conversation's own folder: the app made it for this conversation and deletes it, with everything in it, when the user deletes the conversation.
         |- pip may install system-wide (Debian's guard against it is turned off here), but prefer a venv per project.
+        |- To give the user a file (a report, an image, a build), link its absolute path in your reply, e.g. [report.pdf](${info.home}/report.pdf); write <…> around a path with spaces. The app shows the link as a file the user can open, share or save to the device. Files the user attached are listed by path at the end of their message.
     """.trimMargin()
 
     private const val AS_ROOT = "It runs under proot, which emulates system calls in user space. You are root (uid 0) only inside proot. There is no real root: sudo is not needed (it just runs the command), and anything that needs real privileges fails."

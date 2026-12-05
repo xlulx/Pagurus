@@ -18,6 +18,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -165,6 +166,43 @@ class ChatPaneTest {
         compose.onNodeWithContentDescription("Attach files").assertIsNotEnabled()
         compose.onNodeWithText("notes.txt").assertIsNotEnabled()
         compose.onAllNodesWithContentDescription("Send").assertCountEquals(0)
+    }
+
+    @Test
+    fun `files the agent links show as cards to open, share or save`() {
+        val calls = mutableListOf<String>()
+        var state = ChatState().userSent("make a report")
+        val reply = "Here: [report](/home/pagurus/report.pdf), [gone](/home/pagurus/gone.txt) and `[code](/not/a/file)`."
+        state = state.reduce(AgentEvent.AssistantMessage("m1", listOf(Block.Text(reply)), null))
+        state = state.reduce(AgentEvent.TurnEnded("success", false, null, null, null))
+        compose.setContent {
+            PagurusTheme {
+                Surface {
+                    ChatPane(
+                        state,
+                        ChatActions(
+                            fileSize = { if (it.endsWith("report.pdf")) 2048L else null },
+                            openFile = { calls += "open $it" },
+                            shareFile = { calls += "share $it" },
+                            saveFile = { calls += "save $it" },
+                        ),
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("report.pdf").assertIsDisplayed()
+        compose.onNodeWithText("2.0 kB").assertIsDisplayed()
+        compose.onNodeWithText("Not found").assertIsDisplayed()
+        compose.onNodeWithText("file").assertDoesNotExist()
+        compose.onAllNodesWithContentDescription("Open").onFirst().performClick()
+        compose.onAllNodesWithContentDescription("Share").onFirst().performClick()
+        compose.onAllNodesWithContentDescription("Save to device").onFirst().performClick()
+        compose.onAllNodesWithContentDescription("Open").onLast().assertIsNotEnabled()
+        assertEquals(
+            listOf("open /home/pagurus/report.pdf", "share /home/pagurus/report.pdf", "save /home/pagurus/report.pdf"),
+            calls,
+        )
     }
 
     @Test

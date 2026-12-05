@@ -1,7 +1,12 @@
 package io.github.xlulx.pagurus.ui
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
@@ -17,6 +22,7 @@ import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.SessionService
 import io.github.xlulx.pagurus.agent.AgentEvent
 import io.github.xlulx.pagurus.agent.Attachments
+import io.github.xlulx.pagurus.agent.FileLinks
 import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.ChatState
 import io.github.xlulx.pagurus.agent.ConversationStatus
@@ -53,6 +59,11 @@ data class ChatActions(
     val deleteConversation: (String) -> Unit = {},
     val attach: () -> Unit = {},
     val removeAttachment: (Int) -> Unit = {},
+    /** Size of a file the agent linked, by its guest path; null when it is not there. Blocking. */
+    val fileSize: (String) -> Long? = { null },
+    val openFile: (String) -> Unit = {},
+    val shareFile: (String) -> Unit = {},
+    val saveFile: (String) -> Unit = {},
 )
 
 data class PendingAttachment(val uri: Uri, val name: String)
@@ -145,10 +156,14 @@ class ChatController private constructor(private val context: Context) {
         renameConversation = ::rename,
         deleteConversation = ::delete,
         removeAttachment = ::removeAttachment,
+        fileSize = { path -> FileLinks.hostFile(rootfs(), path)?.length() },
+        openFile = { path -> export(path) { uri, name, type -> view(uri, name, type) } },
+        shareFile = { path -> export(path) { uri, _, type -> share(uri, type) } },
     )
 
     init {
         restoreLast()
+        io.execute { File(context.cacheDir, SHARED_DIR).deleteRecursively() }
     }
 
     fun addAttachments(uris: List<Uri>) {
@@ -185,7 +200,7 @@ class ChatController private constructor(private val context: Context) {
                 if (error != null) {
                     // Nothing is sent; files already copied stay in the folder.
                     drafts[key] = text
-                    Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+                    toast(error)
                 } else {
                     attachments.remove(key)
                     sendText(Attachments.message(text, paths))
@@ -202,6 +217,62 @@ class ChatController private constructor(private val context: Context) {
         input.use { Attachments.copy(GuestShell { environment.start(it) }, dir, name, it) }
         return "$dir/$name"
     }
+
+    /**
+     * Copies the agent's file at [path] out of the rootfs, so other apps get that file and nothing else of the
+     * Linux environment, then hands it to [use] on the main thread.
+     */
+    private fun export(path: String, use: (Uri, String, String) -> Unit) {
+        io.execute {
+            val name = path.substringAfterLast('/')
+            val uri = try {
+                val source = FileLinks.hostFile(rootfs(), path) ?: throw IOException()
+                val copy = File(context.cacheDir, "$SHARED_DIR/${java.util.UUID.randomUUID()}/$name")
+                copy.parentFile!!.mkdirs()
+                source.copyTo(copy)
+                FileProvider.getUriForFile(context, "${context.packageName}.files", copy)
+            } catch (e: IOException) {
+                main.post { toast(context.getString(R.string.file_unreadable, name)) }
+                return@execute
+            }
+            main.post { use(uri, name, mimeType(name)) }
+        }
+    }
+
+    private fun view(uri: Uri, name: String, type: String) {
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            toast(context.getString(R.string.file_no_app, name))
+        }
+    }
+
+    private fun share(uri: Uri, type: String) {
+        val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri(null, uri)
+        context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** Writes the agent's file at [path] to [target], a document the user created. */
+    fun saveFile(path: String, target: Uri) {
+        io.execute {
+            val name = path.substringAfterLast('/')
+            val message = try {
+                val source = FileLinks.hostFile(rootfs(), path) ?: throw IOException()
+                val output = context.contentResolver.openOutputStream(target) ?: throw IOException()
+                output.use { out -> source.inputStream().use { it.copyTo(out) } }
+                context.getString(R.string.file_saved, name)
+            } catch (e: IOException) {
+                context.getString(R.string.file_unreadable, name)
+            }
+            main.post { toast(message) }
+        }
+    }
+
+    private fun toast(message: String) = Toast.makeText(context, message, Toast.LENGTH_LONG).show()
 
     private fun displayName(uri: Uri): String {
         val name = runCatching {
@@ -312,6 +383,11 @@ class ChatController private constructor(private val context: Context) {
     companion object {
         private const val KEY_LAST = "last_conversation"
         private const val KEY_USAGE = "usage"
+        private const val SHARED_DIR = "shared"
+
+        private fun mimeType(name: String): String =
+            MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+                ?: "application/octet-stream"
 
         private fun environmentInfo(sharedStorage: Boolean, user: GuestUser) = EnvironmentPrompt.Info(
             appVersion = BuildConfig.VERSION_NAME,

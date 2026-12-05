@@ -55,7 +55,18 @@ fun AgentRoute(linux: LinuxController, agent: AgentController, modifier: Modifie
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
             chat.addAttachments(it)
         }
-        val actions = remember(chat) { chat.actions.copy(attach = { picker.launch(arrayOf("*/*")) }) }
+        var saving by rememberSaveable { mutableStateOf<String?>(null) }
+        val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+            val path = saving
+            if (uri != null && path != null) chat.saveFile(path, uri)
+            saving = null
+        }
+        val actions = remember(chat) {
+            chat.actions.copy(
+                attach = { picker.launch(arrayOf("*/*")) },
+                saveFile = { path -> saving = path; saver.launch(path.substringAfterLast('/')) },
+            )
+        }
         ChatPane(
             chat.state,
             actions,

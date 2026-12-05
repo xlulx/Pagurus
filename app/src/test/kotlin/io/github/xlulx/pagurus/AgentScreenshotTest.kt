@@ -101,6 +101,16 @@ class AgentScreenshotTest {
         File(dir, "agent-6-queued.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    @Test fun fileFromAgent() {
+        var state = ChatState().userSent("Make a PDF of the test results.")
+        val reply = "Done. The report is ready: [test-report.pdf](/home/pagurus/agents/x/test-report.pdf)"
+        state = state.reduce(AgentEvent.AssistantMessage("m1", listOf(Block.Text(reply)), null))
+        val actions = ChatActions(fileSize = { 48_213L })
+        compose.setContent { PagurusTheme { Surface { ChatPane(state, actions, options = ChatOptions(model = "sonnet")) } } }
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        File(dir, "agent-14-file.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     @Test fun emptyChat() {
         assumeTrue(dir != null)
         compose.setContent { PagurusTheme { Surface { ChatPane(ChatState(), ChatActions()) } } }
