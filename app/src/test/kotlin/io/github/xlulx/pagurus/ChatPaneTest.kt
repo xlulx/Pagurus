@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -123,6 +124,47 @@ class ChatPaneTest {
         compose.onNodeWithContentDescription("Send").performClick()
         compose.onNodeWithText("Queued").assertIsDisplayed()
         assertEquals(listOf("list the files", "stop", "and count them"), sent)
+    }
+
+    @Test
+    fun `attached files show above the box, can be removed, and send without text`() {
+        val calls = mutableListOf<String>()
+        var attachments by mutableStateOf(listOf("notes.txt", "photo.png"))
+        compose.setContent {
+            PagurusTheme {
+                Surface {
+                    ChatPane(
+                        ChatState(),
+                        ChatActions(
+                            send = { calls += "send '$it'" },
+                            attach = { calls += "attach" },
+                            removeAttachment = { calls += "remove $it"; attachments = attachments - attachments[it] },
+                        ),
+                        attachments = attachments,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Attach files").performClick()
+        compose.onNodeWithText("notes.txt").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Remove photo.png").performClick()
+        compose.onNodeWithText("photo.png").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Send").performClick()
+        assertEquals(listOf("attach", "remove 1", "send ''"), calls)
+    }
+
+    @Test
+    fun `while files are copied nothing more can be sent or attached`() {
+        compose.setContent {
+            PagurusTheme {
+                Surface {
+                    ChatPane(ChatState(), ChatActions(), draft = "look", attachments = listOf("notes.txt"), attaching = true)
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Attach files").assertIsNotEnabled()
+        compose.onNodeWithText("notes.txt").assertIsNotEnabled()
+        compose.onAllNodesWithContentDescription("Send").assertCountEquals(0)
     }
 
     @Test

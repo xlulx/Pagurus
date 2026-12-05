@@ -94,7 +94,9 @@ class AgentScreenshotTest {
         state = state.reduce(AgentEvent.AssistantMessage("m1", listOf(Block.Text("Running the tests.")), null))
         state = state.reduce(AgentEvent.AssistantMessage("m1", listOf(Block.ToolUse("t1", "Bash", JSONObject().put("command", "npm test"))), null))
         state = state.userSent("Also update the README when you are done.")
-        compose.setContent { PagurusTheme { Surface { ChatPane(state, ChatActions(), draft = "And commit the") } } }
+        compose.setContent {
+            PagurusTheme { Surface { ChatPane(state, ChatActions(), draft = "And commit the", attachments = listOf("screenshot.png", "build-log.txt")) } }
+        }
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         File(dir, "agent-6-queued.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }

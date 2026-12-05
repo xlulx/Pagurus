@@ -43,6 +43,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -112,6 +113,8 @@ fun ChatPane(
     actions: ChatActions,
     modifier: Modifier = Modifier,
     draft: String = "",
+    attachments: List<String> = emptyList(),
+    attaching: Boolean = false,
     conversations: ConversationList = ConversationList(),
     atLimit: Boolean = false,
     options: ChatOptions = ChatOptions(),
@@ -204,7 +207,7 @@ fun ChatPane(
         if (request != null) {
             PermissionCard(request, waiting = state.permissions.size - 1, actions = actions)
         } else {
-            MessageBox(draft, working = state.working, canStart = !atLimit, actions = actions)
+            MessageBox(draft, attachments, attaching, working = state.working, canStart = !atLimit, actions = actions)
         }
     }
 }
@@ -607,10 +610,18 @@ private fun QueuedLine(sendNow: (() -> Unit)?) {
 }
 
 @Composable
-private fun MessageBox(text: String, working: Boolean, canStart: Boolean, actions: ChatActions) {
-    val stop = working && text.isBlank()
+private fun MessageBox(
+    text: String,
+    attachments: List<String>,
+    attaching: Boolean,
+    working: Boolean,
+    canStart: Boolean,
+    actions: ChatActions,
+) {
+    val empty = text.isBlank() && attachments.isEmpty()
+    val stop = working && empty && !attaching
     // A working conversation takes queued messages even at the limit.
-    val canSend = text.isNotBlank() && (working || canStart)
+    val canSend = !empty && !attaching && (working || canStart)
     val send = {
         if (canSend) {
             actions.send(text)
@@ -622,45 +633,74 @@ private fun MessageBox(text: String, working: Boolean, canStart: Boolean, action
         shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        Row(Modifier.padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
-            BasicTextField(
-                value = text,
-                onValueChange = actions.editDraft,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                maxLines = 6,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 10.dp)
-                    .onPreviewKeyEvent { event ->
-                        val enter = event.type == KeyEventType.KeyDown && event.key == Key.Enter
-                        if (enter && sendsOnEnter(event.isShiftPressed, isPhysicalKeyboard(event.nativeKeyEvent))) {
-                            send()
-                            true
-                        } else {
-                            false
+        Column {
+            if (attachments.isNotEmpty()) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    attachments.forEachIndexed { index, name ->
+                        val remove = stringResource(R.string.chat_attachment_remove, name)
+                        InputChip(
+                            selected = false,
+                            onClick = { actions.removeAttachment(index) },
+                            enabled = !attaching,
+                            label = {
+                                Text(name, Modifier.widthIn(max = 200.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
+                            trailingIcon = { Icon(painterResource(R.drawable.ic_close), remove, Modifier.size(18.dp)) },
+                        )
+                    }
+                }
+            }
+            Row(Modifier.padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
+                IconButton(onClick = actions.attach, enabled = !attaching, modifier = Modifier.size(40.dp)) {
+                    Icon(painterResource(R.drawable.ic_attach_file), stringResource(R.string.chat_attach), Modifier.size(22.dp))
+                }
+                Spacer(Modifier.width(4.dp))
+                BasicTextField(
+                    value = text,
+                    onValueChange = actions.editDraft,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    maxLines = 6,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 10.dp)
+                        .onPreviewKeyEvent { event ->
+                            val enter = event.type == KeyEventType.KeyDown && event.key == Key.Enter
+                            if (enter && sendsOnEnter(event.isShiftPressed, isPhysicalKeyboard(event.nativeKeyEvent))) {
+                                send()
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                    decorationBox = { field ->
+                        Box {
+                            if (text.isEmpty()) {
+                                Text(stringResource(R.string.chat_hint), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            field()
                         }
                     },
-                decorationBox = { field ->
-                    Box {
-                        if (text.isEmpty()) {
-                            Text(stringResource(R.string.chat_hint), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        field()
-                    }
-                },
-            )
-            Spacer(Modifier.width(8.dp))
-            FilledIconButton(
-                onClick = if (stop) actions.stop else send,
-                enabled = stop || canSend,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Icon(
-                    painterResource(if (stop) R.drawable.ic_stop else R.drawable.ic_arrow_upward),
-                    contentDescription = stringResource(if (stop) R.string.chat_stop else R.string.chat_send),
-                    modifier = Modifier.size(20.dp),
                 )
+                Spacer(Modifier.width(8.dp))
+                FilledIconButton(
+                    onClick = if (stop) actions.stop else send,
+                    enabled = stop || canSend,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    if (attaching) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            painterResource(if (stop) R.drawable.ic_stop else R.drawable.ic_arrow_upward),
+                            contentDescription = stringResource(if (stop) R.string.chat_stop else R.string.chat_send),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
             }
         }
     }

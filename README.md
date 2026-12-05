@@ -16,12 +16,12 @@ build: Pagurus runs Debian inside Android.
 |---|---|
 | **Linux** | Debian trixie (arm64) without root, under a patched and faster proot. One tap to install; updates keep your home folder. |
 | **Terminal** | Tabs, hardware keyboard shortcuts, copy and paste; sessions keep running in the background. |
-| **Agents** | Claude Code, installed inside Linux and signed in with your Claude account (Pro or Max), in a chat screen: streaming replies, tool calls with their output or diff, a permission card before changes. Each conversation has its own folder; several can work at once. More agents later. |
+| **Agents** | Claude Code, installed inside Linux and signed in with your Claude account (Pro or Max), in a chat screen: streaming replies, tool calls with their output or diff, a permission card before changes, attached files. Each conversation has its own folder; several can work at once. More agents later. |
 | **Layout** | Chat and terminal side by side on tablets, as tabs on phones; light and dark themes. |
 
 Planned: file browser, code editor, a GPU-accelerated Wayland desktop (LXQt
-or KDE, desktop and mobile modes), attachments in chat, device control over
-wireless adb (off by default), and more speed.
+or KDE, desktop and mobile modes), device control over wireless adb (off by
+default), and more speed.
 
 The app sends nothing anywhere by itself. When you use an agent, your
 conversations go to its provider; see the [privacy policy](PRIVACY.md).

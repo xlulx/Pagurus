@@ -2,6 +2,9 @@ package io.github.xlulx.pagurus.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.widget.Toast
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
@@ -10,8 +13,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import io.github.xlulx.pagurus.BuildConfig
+import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.SessionService
 import io.github.xlulx.pagurus.agent.AgentEvent
+import io.github.xlulx.pagurus.agent.Attachments
 import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.ChatState
 import io.github.xlulx.pagurus.agent.ConversationStatus
@@ -27,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 
 /** No-ops by default, for previews. */
@@ -45,7 +51,11 @@ data class ChatActions(
     val setOptions: (ChatOptions) -> Unit = {},
     val renameConversation: (String, String) -> Unit = { _, _ -> },
     val deleteConversation: (String) -> Unit = {},
+    val attach: () -> Unit = {},
+    val removeAttachment: (Int) -> Unit = {},
 )
+
+data class PendingAttachment(val uri: Uri, val name: String)
 
 data class ConversationList(
     val items: List<SessionSummary> = emptyList(),
@@ -103,6 +113,14 @@ class ChatController private constructor(private val context: Context) {
 
     val draft: String get() = drafts[state.sessionId.orEmpty()].orEmpty()
 
+    private val attachments = mutableStateMapOf<String, List<PendingAttachment>>()
+
+    val pendingAttachments: List<PendingAttachment> get() = attachments[state.sessionId.orEmpty()].orEmpty()
+
+    /** True while attached files are copied into the conversation's folder. */
+    var attaching by mutableStateOf(false)
+        private set
+
     private val _working = MutableStateFlow(false)
 
     /** The session service keeps the app alive while this is true. */
@@ -126,13 +144,75 @@ class ChatController private constructor(private val context: Context) {
         setOptions = ::changeOptions,
         renameConversation = ::rename,
         deleteConversation = ::delete,
+        removeAttachment = ::removeAttachment,
     )
 
     init {
         restoreLast()
     }
 
+    fun addAttachments(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val key = state.sessionId.orEmpty()
+        attachments[key] = attachments[key].orEmpty() + uris.map { PendingAttachment(it, displayName(it)) }
+    }
+
+    private fun removeAttachment(index: Int) {
+        val key = state.sessionId.orEmpty()
+        attachments[key] = attachments[key].orEmpty().filterIndexed { i, _ -> i != index }
+    }
+
     private fun send(text: String) {
+        val files = pendingAttachments
+        if (files.isEmpty()) return sendText(text)
+        if (attaching) return
+        val key = state.sessionId.orEmpty()
+        val folder = conversations.currentFolder() ?: return
+        attaching = true
+        io.execute {
+            var failed: String? = null
+            val paths = files.mapNotNull { file ->
+                try {
+                    copyAttachment(Attachments.dir(folder), file)
+                } catch (e: IOException) {
+                    failed = context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName)
+                    null
+                }
+            }
+            main.post {
+                attaching = false
+                val error = failed
+                if (error != null) {
+                    // Nothing is sent; files already copied stay in the folder.
+                    drafts[key] = text
+                    Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+                } else {
+                    attachments.remove(key)
+                    sendText(Attachments.message(text, paths))
+                }
+            }
+        }
+    }
+
+    /** Returns the file's path in the guest. Runs on [io]. */
+    private fun copyAttachment(dir: String, file: PendingAttachment): String {
+        val rootfs = rootfs()
+        val name = Attachments.uniqueName(file.name) { File(rootfs, "$dir/$it".removePrefix("/")).exists() }
+        val input = context.contentResolver.openInputStream(file.uri) ?: throw IOException("cannot be read")
+        input.use { Attachments.copy(GuestShell { environment.start(it) }, dir, name, it) }
+        return "$dir/$name"
+    }
+
+    private fun displayName(uri: Uri): String {
+        val name = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+        return Attachments.safeName(name ?: uri.lastPathSegment)
+    }
+
+    private fun sendText(text: String) {
         if (!conversations.send(text)) return
         drafts.remove(state.sessionId.orEmpty())
         publish()
