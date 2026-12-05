@@ -16,6 +16,7 @@ enum class ConversationStatus {
 class Conversations(
     private val shell: GuestShell,
     private val options: () -> ChatOptions = { ChatOptions() },
+    private val harness: AgentHarness = ClaudeCode,
     private val maxWorking: Int = MAX_WORKING,
     private val onUsage: (List<UsageWindow>) -> Unit = {},
     private val onChange: () -> Unit = {},
@@ -68,7 +69,7 @@ class Conversations(
         leave(newAgentChat())
     }
 
-    /** Shows [sessionId] if still open; false otherwise (load it with [Transcripts.load] and [open] it). */
+    /** Shows [sessionId] if still open; false otherwise (load it with [AgentHarness.loadConversation] and [open] it). */
     fun switchTo(sessionId: String): Boolean = synchronized(switching) {
         if (current.state.sessionId == sessionId) return true
         val chat = background.firstOrNull { it.state.sessionId == sessionId } ?: return false
@@ -132,7 +133,7 @@ class Conversations(
 
     private fun newAgentChat(chatOptions: ChatOptions = options()): AgentChat {
         lateinit var chat: AgentChat
-        chat = AgentChat(shell, chatOptions, onUsage) { state -> changed(chat, state) }
+        chat = AgentChat(shell, chatOptions, harness, onUsage) { state -> changed(chat, state) }
         return chat
     }
 

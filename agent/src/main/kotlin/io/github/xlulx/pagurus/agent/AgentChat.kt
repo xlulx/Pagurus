@@ -10,12 +10,13 @@ import java.util.concurrent.Executors
 class AgentChat(
     private val shell: GuestShell,
     options: ChatOptions = ChatOptions(),
+    private val harness: AgentHarness = ClaudeCode,
     private val onUsage: (List<UsageWindow>) -> Unit = {},
     private val onChange: (ChatState) -> Unit = {},
 ) {
     private val lock = Any()
     private val io: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "agent-chat").apply { isDaemon = true } }
-    private var session: AgentSession? = null
+    private var session: AgentConnection? = null
 
     /** Bumped by [newChat], so events of a closed session are dropped. */
     private var generation = 0
@@ -106,21 +107,21 @@ class AgentChat(
     }
 
     /** Ends [running] without reporting it, so the next [start] takes the new effort. Runs on [io]. */
-    private fun restart(running: AgentSession) {
+    private fun restart(running: AgentConnection) {
         synchronized(lock) {
             // Its exit is not news: the conversation goes on in the next process.
             generation++
             if (session === running) session = null
         }
         running.close()
-        running.join(RESTART_WAIT_MS)
+        running.awaitExit(RESTART_WAIT_MS)
     }
 
-    private fun start(): AgentSession? {
+    private fun start(): AgentConnection? {
         val myGeneration = synchronized(lock) { generation }
         restartForEffort = false
         return try {
-            val started = AgentSession.start(shell, startOptions()) { event ->
+            val started = harness.startChat(shell, startOptions()) { event ->
                 if (event is AgentEvent.RateLimit && event.windows.isNotEmpty()) onUsage(event.windows)
                 update(myGeneration) { it.reduce(event) }
             }
@@ -133,7 +134,7 @@ class AgentChat(
             }
             started
         } catch (e: Exception) {
-            update(myGeneration) { it.failed("Could not start Claude Code: ${e.message ?: e.javaClass.simpleName}") }
+            update(myGeneration) { it.failed("Could not start ${harness.name}: ${e.message ?: e.javaClass.simpleName}") }
             null
         }
     }
@@ -150,7 +151,7 @@ class AgentChat(
             home == null -> options
             else -> {
                 val id = newSessionId ?: java.util.UUID.randomUUID().toString().also { newSessionId = it }
-                options.copy(sessionId = id, cwd = Transcripts.folder(home, id))
+                options.copy(sessionId = id, cwd = harness.conversationFolder(home, id))
             }
         }
     }

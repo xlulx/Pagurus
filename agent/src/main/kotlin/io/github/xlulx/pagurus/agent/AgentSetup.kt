@@ -8,7 +8,7 @@ fun interface GuestShell {
     fun start(command: List<String>): Process
 }
 
-class AgentSetup(private val shell: GuestShell) {
+internal class AgentSetup(private val shell: GuestShell) {
     fun status(): AgentStatus {
         val process = shell.start(ClaudeCode.statusCommand)
         process.outputStream.close()
@@ -46,7 +46,7 @@ class AgentSetup(private val shell: GuestShell) {
         private val process: Process,
         onUrl: (String) -> Unit,
         onLine: (String) -> Unit,
-    ) {
+    ) : AgentSignIn {
         private val reader = Thread({
             val seen = mutableSetOf<String>()
             // The prompt for a code has no line end, so read characters, not lines.
@@ -69,18 +69,18 @@ class AgentSetup(private val shell: GuestShell) {
         }, "agent-sign-in").apply { isDaemon = true; start() }
 
         /** Passes the code shown by claude.ai, for when it does not reach Claude Code by itself. */
-        fun submitCode(code: String) {
+        override fun submitCode(code: String) {
             val writer = process.outputStream.bufferedWriter()
             writer.write(code.trim())
             writer.newLine()
             writer.flush()
         }
 
-        fun cancel() {
+        override fun cancel() {
             process.destroy()
         }
 
-        fun await(): Int {
+        override fun await(): Int {
             val exit = process.waitFor()
             reader.join(2_000)
             return exit
