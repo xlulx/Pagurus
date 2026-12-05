@@ -1,0 +1,15 @@
+# spake2-java: code taken from https://github.com/Flyfish233/spake2-java
+# Written by tools/upstream-sync. Edit only the Local modifications section by hand.
+
+url: https://github.com/Flyfish233/spake2-java
+commit: 809ad7aa731f475c07763b1ad2c165ae192dfb5f
+date: 2026-06-06
+license: GPL-3.0
+files:
+  - src/main/java
+  - LICENSE
+watch:
+
+## Local modifications
+
+None yet: see patches/spake2-java/.

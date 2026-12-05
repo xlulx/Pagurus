@@ -50,6 +50,15 @@
                 android:value="Keeps the user's Linux terminal sessions (shells and the programs they started) running while the app is in the background." />
         </service>
 
+        <service
+            android:name=".PairingService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Waits for the wireless debugging pairing code, which the user types into this service's notification while the pairing dialog in Settings stays open." />
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

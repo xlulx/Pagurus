@@ -1,3 +1,4 @@
 # :adb
 
-Wireless debugging pairing (Kadb), the phantom process fix and the agent's adb key, added and removed with its switch.
+The phantom process fix and device control: the app's adb key, wireless debugging discovery and pairing, and
+commands over adb (Kadb).

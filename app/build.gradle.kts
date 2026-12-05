@@ -31,6 +31,10 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+        // BouncyCastle's three jars (Kadb) carry the same license file.
+        resources {
+            pickFirsts += "META-INF/LICENSE.md"
+        }
     }
 
     signingConfigs {
