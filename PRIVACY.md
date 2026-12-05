@@ -4,8 +4,8 @@
 
 **Effective:** 1 December 2026.
 
-Pagurus (working name) is a Linux environment for Android developed by xlulx
-as an open-source project. This policy explains what happens to your data
+Pagurus is an open-source development kit for Android, with a Linux
+environment at its core, developed by xlulx. This policy explains what happens to your data
 when you use the app.
 
 ## In short
@@ -61,8 +61,8 @@ version), you decide where it goes. It is not sent automatically.
 
 **Yürürlük:** 1 Aralık 2026.
 
-Pagurus (çalışma adı), xlulx tarafından açık kaynak olarak geliştirilen,
-Android için bir Linux ortamıdır. Bu politika, uygulamayı kullanırken
+Pagurus, xlulx tarafından açık kaynak olarak geliştirilen, temelinde bir
+Linux ortamı bulunan Android geliştirme kitidir. Bu politika, uygulamayı kullanırken
 verilerinize ne olduğunu açıklar.
 
 ## Kısaca
