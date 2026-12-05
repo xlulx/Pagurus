@@ -66,11 +66,12 @@ A lost or stolen unlocked device, and Android or adb bugs, are out of scope.
   (`files/adb/adbkey.pem`), outside the Linux environment, which has no adb
   key or client for the device. "Forget pairing" deletes it.
 - **The app runs each command.** The agent gets an `adb_shell` tool that the
-  app serves itself, over Claude Code's control channel; the tool is there
-  only in conversations started while the switch is on and the device is
-  paired. Before each call the app shows the command in an approval card in
-  the chat, in every permission mode except "Accept everything", and the card
-  has no "allow for the session". Turned off, the tool refuses.
+  app serves itself, over Claude Code's control channel, in every
+  conversation on Android 11 or later. While the switch is off or the device
+  is not paired, the tool refuses; turning it on works in open conversations
+  too.
+- **Claude Code asks first,** as for its own tools: the permission card shows
+  the command. Its permission mode and rules decide, as for any other tool.
 - **Turning off** also turns wireless debugging off, when the device can
   still be reached.
 - **The agent is told** what device control can do, to ask before
@@ -80,8 +81,13 @@ A lost or stolen unlocked device, and Android or adb bugs, are out of scope.
 
 ## What remains
 
-- In "Accept everything" mode, an injected instruction can use the device
-  without any prompt.
+- Claude Code may run a device command without asking: in "Accept
+  everything" mode, in auto mode when its classifier allows the call, after
+  "Always in this session" (which allows every device command for the rest
+  of the session), or when a rule allows the tool. Rules are read from
+  settings files in the Linux environment (`~/.claude/settings.json`, a
+  project's `.claude/settings.json`), so a repository or a program there can
+  add one. An injected instruction can then use the device without a prompt.
 - Code in the Linux environment runs as the same Android app as Pagurus, and
   proot is not a security boundary: a process there that sets out to read the
   key from the app's private files may manage to (threat 2). The key is

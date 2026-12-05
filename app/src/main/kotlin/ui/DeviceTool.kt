@@ -13,6 +13,7 @@ class DeviceTool(private val control: DeviceControl) : AppTool {
     override val description =
         "Runs a shell command on this Android device as Android's shell user (adb shell over wireless debugging), " +
             "outside the Linux environment. For Android itself: pm, am, cmd, settings, dumpsys, input, screencap, logcat -d. " +
+            "Works only while the user has turned on device control in Pagurus' Settings. " +
             "Returns the output; a non-zero exit code is reported at the end."
 
     override val inputSchema: JSONObject = JSONObject(
