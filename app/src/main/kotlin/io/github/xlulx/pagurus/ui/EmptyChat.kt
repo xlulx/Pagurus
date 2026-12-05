@@ -3,12 +3,14 @@ package io.github.xlulx.pagurus.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -48,11 +50,13 @@ fun EmptyChat(mode: PermissionMode, onSuggestion: (String) -> Unit, modifier: Mo
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Image(
-                painterResource(R.drawable.ic_launcher_foreground),
-                contentDescription = null,
-                modifier = Modifier.size(64.dp).clip(CircleShape).background(colorResource(R.color.ic_launcher_background)),
-            )
+            Box(
+                Modifier.size(64.dp).clip(CircleShape).background(colorResource(R.color.ic_launcher_background)),
+                contentAlignment = Alignment.Center,
+            ) {
+                // Launchers show only the middle 72 of the icon's 108 units.
+                Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.requiredSize(96.dp))
+            }
             Text(
                 stringResource(R.string.chat_greeting),
                 style = MaterialTheme.typography.headlineSmall,
