@@ -2,12 +2,14 @@ package io.github.xlulx.pagurus.ui
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +49,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import io.github.xlulx.pagurus.PairingService
 import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.adb.PhantomProcesses
 import io.github.xlulx.pagurus.agent.AgentStatus
@@ -90,6 +94,45 @@ fun SettingsRoute(
         linux.checkForUpdate()
         linux.refreshFastPath()
     }
+    val device = remember { DeviceControl.get(context) }
+    val deviceState by device.state.collectAsState()
+    var notificationsBlocked by remember { mutableStateOf(false) }
+    val notificationsAllowed = { NotificationManagerCompat.from(context).areNotificationsEnabled() }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        notificationsBlocked = !notificationsAllowed()
+        if (!notificationsBlocked) device.setEnabled(true)
+    }
+    val openDeveloperOptions = {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+    val deviceActions = DeviceControlActions(
+        onEnabled = { on ->
+            when {
+                !on -> device.setEnabled(false)
+                notificationsAllowed() -> {
+                    notificationsBlocked = false
+                    device.setEnabled(true)
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                else -> notificationsBlocked = true
+            }
+        },
+        onPair = {
+            if (notificationsAllowed()) {
+                PairingService.start(context)
+                openWirelessDebugging(context)
+            } else {
+                device.setEnabled(false)
+                notificationsBlocked = true
+            }
+        },
+        onTest = device::test,
+        onForget = device::forget,
+        onOpenDeveloperOptions = { openWirelessDebugging(context) },
+    )
     SettingsScreen(
         linux = linux.state,
         agent = agent.state,
@@ -117,12 +160,24 @@ fun SettingsRoute(
             settings.updateFastPath(on)
             linux.fastPathChanged(on)
         },
-        onOpenDeveloperOptions = {
-            context.startActivity(
-                Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        },
+        onOpenDeveloperOptions = openDeveloperOptions,
+        device = DeviceControlUi(
+            state = deviceState,
+            supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
+            notificationsBlocked = notificationsBlocked,
+            xiaomi = Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true),
+        ),
+        deviceActions = deviceActions,
         modifier = modifier,
+    )
+}
+
+/** Developer options, scrolled to Wireless debugging where Settings supports that. */
+private fun openWirelessDebugging(context: Context) {
+    context.startActivity(
+        Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+            .putExtra(":settings:fragment_args_key", "toggle_adb_wireless")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
     )
 }
 
@@ -150,6 +205,8 @@ fun SettingsScreen(
     onFastPath: (Boolean) -> Unit,
     onOpenDeveloperOptions: () -> Unit,
     modifier: Modifier = Modifier,
+    device: DeviceControlUi = DeviceControlUi(),
+    deviceActions: DeviceControlActions = DeviceControlActions(),
 ) {
     var tab by rememberSaveable { mutableStateOf(SettingsTab.GENERAL) }
     // fillMaxWidth after widthIn, so that wide screens get at most 720 dp, centred.
@@ -190,11 +247,16 @@ fun SettingsScreen(
                         FastPathRow(fastPath, linux.fastPath, onFastPath)
                     }
                 }
-                SettingsTab.AGENT -> Section(stringResource(R.string.settings_agent), width) {
+                SettingsTab.AGENT -> {
+                    Section(stringResource(R.string.settings_agent), width) {
+                        if (linux.installedVersion != null) {
+                            AgentSection(agent, onSignOut, onCheckAgent)
+                        } else {
+                            Text(stringResource(R.string.settings_agent_needs_linux), style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
                     if (linux.installedVersion != null) {
-                        AgentSection(agent, onSignOut, onCheckAgent)
-                    } else {
-                        Text(stringResource(R.string.settings_agent_needs_linux), style = MaterialTheme.typography.bodyMedium)
+                        Section(stringResource(R.string.device_title), width) { DeviceControlSection(device, deviceActions) }
                     }
                 }
             }

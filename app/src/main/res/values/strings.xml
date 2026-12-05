@@ -180,4 +180,36 @@
     <string name="agent_sign_out">Sign out</string>
     <string name="agent_signing_out">Signing out…</string>
     <string name="agent_check">Check again</string>
+    <string name="device_title">Device control</string>
+    <string name="device_switch">The agent may control this device</string>
+    <string name="device_hint">Over wireless debugging, as Android\'s shell user. The agent can then install and remove apps, change settings, read notifications and take screenshots. It asks you before each command, except in Accept everything mode. Turns off when the app restarts.</string>
+    <string name="device_needs_android_11">Needs Android 11 or later.</string>
+    <string name="device_needs_notifications">Pagurus needs to show notifications for this: you type the pairing code into one.</string>
+    <string name="device_xiaomi">On Xiaomi devices, also turn on \"USB debugging (Security settings)\" in Developer options.</string>
+    <string name="device_not_paired">Not paired yet. Tap Pair, then in Wireless debugging tap \"Pair device with pairing code\" and type the code into Pagurus\' notification.</string>
+    <string name="device_paired">Paired with this device.</string>
+    <string name="device_pair">Pair</string>
+    <string name="device_test">Test connection</string>
+    <string name="device_forget">Forget pairing</string>
+    <string name="device_open_developer">Open Developer options</string>
+    <string name="device_pairing">Waiting for the pairing code in the notification…</string>
+    <string name="device_pair_error">Pairing failed: %1$s</string>
+    <string name="device_testing">Connecting…</string>
+    <plurals name="device_connected">
+        <item quantity="one">Connected: Android lists %1$d package.</item>
+        <item quantity="other">Connected: Android lists %1$d packages.</item>
+    </plurals>
+    <string name="device_wireless_off">Wireless debugging is off, or this device is not on Wi-Fi. Turn it on in Developer options. It turns off by itself when the Wi-Fi network changes.</string>
+    <string name="device_failed">Could not connect: %1$s</string>
+    <string name="device_channel">Device control</string>
+    <string name="device_pair_title">Pair with wireless debugging</string>
+    <string name="device_pair_waiting">In Developer options → Wireless debugging, tap \"Pair device with pairing code\". Keep that dialog open.</string>
+    <string name="device_pair_enter">Type the six-digit code that the dialog shows.</string>
+    <string name="device_pair_code">Pairing code</string>
+    <string name="device_pair_code_invalid">The code has six digits.</string>
+    <string name="device_pair_failed">Pairing failed (%1$s).</string>
+    <string name="device_pair_pairing">Pairing…</string>
+    <string name="device_pair_cancel">Cancel</string>
+    <string name="device_pair_done">Paired</string>
+    <string name="device_pair_done_hint">The agent can now use this device while device control is on.</string>
 </resources>
