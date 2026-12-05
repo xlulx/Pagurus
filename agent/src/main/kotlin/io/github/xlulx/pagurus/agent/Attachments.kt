@@ -40,7 +40,7 @@ object Attachments {
             // The shell stopped reading; its exit code and output say why.
         }
         val exit = process.waitFor()
-        reader.join(2_000)
+        reader.join(10_000)
         if (exit != 0) throw IOException(output.trim().ifEmpty { "exit $exit" }.toString())
     }
 

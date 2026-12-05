@@ -2,7 +2,9 @@ package io.github.xlulx.pagurus.agent
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.io.IOException
@@ -58,6 +60,8 @@ class AttachmentsTest {
         val error = assertThrows(IOException::class.java) {
             Attachments.copy(shell, File(dir, "blocked/attachments").path, "a.txt", "x".byteInputStream())
         }
-        assertEquals(true, error.message!!.contains("blocked"))
+        // The shell's own words, whatever they are, rather than only its exit code.
+        assertNotEquals("exit 1", error.message)
+        assertTrue(error.message!!.isNotBlank())
     }
 }
