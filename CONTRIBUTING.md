@@ -8,6 +8,10 @@ For larger changes, open an issue first so we can agree on the approach.
 
 - Code, comments, commit messages and documentation are in English.
 - Follow the official Kotlin style guide. In Compose, hoist state.
+- Source folders leave out each module's root package, as the style guide
+  allows: `io.github.xlulx.pagurus.agent.AgentChat` is in
+  `agent/src/main/kotlin/AgentChat.kt`, `io.github.xlulx.pagurus.ui.ChatPane`
+  in `app/src/main/kotlin/ui/ChatPane.kt`.
 - Every feature comes with unit tests.
 - Keep comments short: explain why, not what the code already says.
 - Keep commits small and focused.
