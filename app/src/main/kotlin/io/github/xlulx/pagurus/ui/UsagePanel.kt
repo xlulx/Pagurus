@@ -43,15 +43,11 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** The account's usage windows as last reported, and when ([updatedAt], ms since the epoch); see [at]. */
+/** [updatedAt]: ms since the epoch. */
 data class AccountUsage(val windows: List<UsageWindow>, val updatedAt: Long) {
-    /** The fuller window, for the ring: 0 to 1. */
     val fullest: Double get() = windows.mapNotNull { it.utilization }.maxOrNull() ?: 0.0
 
-    /**
-     * As it is at [now]: a window whose reset time has passed is empty again, though nothing reported it yet
-     * (reports come only with a turn).
-     */
+    /** At [now]: windows past their reset are empty, though no report says so yet (reports come only with a turn). */
     fun at(now: Long): AccountUsage = copy(
         windows = windows.map { window ->
             val resetsAt = window.resetsAtEpochSeconds
@@ -59,7 +55,6 @@ data class AccountUsage(val windows: List<UsageWindow>, val updatedAt: Long) {
         },
     )
 
-    /** True when a limit is reached. */
     val limited: Boolean get() = windows.any { (it.status != null && it.status != "allowed") || (it.utilization ?: 0.0) >= 1.0 }
 
     fun toJson(): String = JSONObject()
@@ -78,7 +73,6 @@ data class AccountUsage(val windows: List<UsageWindow>, val updatedAt: Long) {
         ).toString()
 
     companion object {
-        /** Reads what [toJson] wrote; null when it cannot. */
         fun fromJson(text: String?): AccountUsage? = try {
             val json = JSONObject(text ?: return null)
             val windows = json.getJSONArray("windows")
@@ -100,7 +94,6 @@ data class AccountUsage(val windows: List<UsageWindow>, val updatedAt: Long) {
     }
 }
 
-/** The header's ring: the fuller usage window; tap for every window and the context. Grey before any report. */
 @Composable
 fun UsageButton(usage: AccountUsage?, context: ContextUsage?, now: Long = System.currentTimeMillis()) {
     var open by remember { mutableStateOf(false) }
@@ -195,7 +188,6 @@ private fun Meter(label: String, fraction: Double?, caption: String?) {
     }
 }
 
-/** "5-hour limit", "Weekly limit", "Weekly limit (Opus)", or the name made readable. */
 @Composable
 internal fun windowName(name: String): String = when (name) {
     "five_hour" -> stringResource(R.string.usage_five_hour)
@@ -207,11 +199,9 @@ internal fun windowName(name: String): String = when (name) {
     }
 }
 
-/** A reset time: "14:00" within a day, "Mon 09:00" later. */
 internal fun resetTime(at: Long, now: Long, locale: Locale = Locale.getDefault()): String {
     val time = DateFormat.getTimeInstance(DateFormat.SHORT, locale).format(Date(at))
     return if (at - now < DateUtils.DAY_IN_MILLIS) time else SimpleDateFormat("EEE", locale).format(Date(at)) + " " + time
 }
 
-/** Above this, the ring turns orange. */
 private const val WARNING = 0.8

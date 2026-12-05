@@ -26,10 +26,6 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import io.github.xlulx.pagurus.R
 
-/**
- * The header's ⋮: opens a column that grows down from it with New chat above Conversations. Tapping ⋮ again,
- * outside, or back closes it.
- */
 @Composable
 fun ChatMenu(newChatEnabled: Boolean, onNewChat: () -> Unit, onConversations: () -> Unit) {
     var open by remember { mutableStateOf(false) }

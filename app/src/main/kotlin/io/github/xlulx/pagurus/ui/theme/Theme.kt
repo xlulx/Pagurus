@@ -11,7 +11,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
-/** Tonal-spot colours from #2F7DA8, light and dark; [materialYou] uses the wallpaper's (Android 12+). */
 @Composable
 fun PagurusTheme(materialYou: Boolean = false, content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
@@ -26,7 +25,6 @@ fun PagurusTheme(materialYou: Boolean = false, content: @Composable () -> Unit) 
     MaterialTheme(colorScheme = colors, content = content)
 }
 
-/** Whether this device can use [PagurusTheme]'s Material You colours. */
 val materialYouAvailable: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
 // Generated with Material Color Utilities (tonal spot, seed #2F7DA8).

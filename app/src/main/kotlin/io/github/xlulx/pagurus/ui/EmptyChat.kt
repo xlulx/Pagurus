@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.agent.PermissionMode
 
-/** What the empty chat suggests, for the Linux environment. */
 internal val SUGGESTIONS = listOf(
     R.string.chat_suggestion_python,
     R.string.chat_suggestion_server,
@@ -40,7 +39,6 @@ internal val SUGGESTIONS = listOf(
     R.string.chat_suggestion_installed,
 )
 
-/** The empty chat: icon, greeting, mode hint, and suggestions that fill the box ([onSuggestion]). */
 @Composable
 fun EmptyChat(mode: PermissionMode, onSuggestion: (String) -> Unit, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier.fillMaxSize()) {

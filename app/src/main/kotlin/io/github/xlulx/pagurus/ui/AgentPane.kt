@@ -34,7 +34,7 @@ import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.agent.AgentStatus
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
 
-/** What the agent pane can do; all no-ops by default for previews. */
+/** No-ops by default, for previews. */
 data class AgentActions(
     val installLinux: () -> Unit = {},
     val installAgent: () -> Unit = {},
@@ -79,7 +79,6 @@ fun AgentRoute(linux: LinuxController, agent: AgentController, modifier: Modifie
     )
 }
 
-/** The agent pane before the chat: offers Linux, Claude Code and sign-in, each where it is needed. */
 @Composable
 fun AgentPane(
     linuxInstalled: Boolean,

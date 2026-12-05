@@ -23,10 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
-/**
- * Keeps the process and its Linux sessions alive while a terminal tab is open or the agent works. No wake lock
- * (a battery decision still to make).
- */
+/** No wake lock yet: a battery decision still to make. */
 class SessionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -114,7 +111,6 @@ class SessionService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val ACTION_EXIT = "io.github.xlulx.pagurus.EXIT"
 
-        /** Starts the service if it is not running; call when a session opens. */
         fun ensureRunning(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, SessionService::class.java))
         }

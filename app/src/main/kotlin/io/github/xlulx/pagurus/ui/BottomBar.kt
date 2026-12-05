@@ -33,7 +33,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.dp
 
-/** The phone's bottom bar: a rounded strip of places, icon over label; past [MAX_VISIBLE] places it scrolls. */
 @Composable
 fun BottomBar(segments: List<Segment>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme

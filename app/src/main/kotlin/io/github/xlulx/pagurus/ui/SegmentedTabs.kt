@@ -23,10 +23,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
-/** One segment of [SegmentedTabs]: its [label] and, optionally, an [icon] drawable. */
 data class Segment(val label: String, val icon: Int? = null)
 
-/** Tabs as one rounded strip, the selected one filled; [fill] spreads them over the width. */
+/** [fill] spreads the tabs over the width. */
 @Composable
 fun SegmentedTabs(
     segments: List<Segment>,

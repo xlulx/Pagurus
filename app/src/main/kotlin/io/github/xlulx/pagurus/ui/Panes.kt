@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.terminal.TerminalScreen
 
-/** The terminal, or the "install Linux" card when there is nothing to run yet. */
 @Composable
 fun TerminalPane(
     linux: LinuxController,
@@ -60,7 +59,6 @@ fun TerminalPane(
     }
 }
 
-/** Two panes side by side with a draggable divider. */
 @Composable
 fun SplitPanes(
     start: @Composable (Modifier) -> Unit,

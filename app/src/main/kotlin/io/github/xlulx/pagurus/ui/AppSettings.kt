@@ -11,7 +11,6 @@ import io.github.xlulx.pagurus.agent.ClaudeCode
 import io.github.xlulx.pagurus.agent.PermissionMode
 import io.github.xlulx.pagurus.terminal.FontSize
 
-/** User preferences, saved in SharedPreferences and observable from Compose. */
 class AppSettings(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -21,11 +20,11 @@ class AppSettings(context: Context) {
     var terminalFontSize by mutableIntStateOf(prefs.getInt(KEY_FONT_SIZE, FontSize.DEFAULT))
         private set
 
-    /** Shared storage at /sdcard in Linux; it also needs the permission. */
+    /** Also needs the storage permission. */
     var sharedStorage by mutableStateOf(prefs.getBoolean(KEY_SHARED_STORAGE, false))
         private set
 
-    /** The fast path in Linux, where its check passes. */
+    /** Used only where its check passes. */
     var fastPath by mutableStateOf(prefs.getBoolean(KEY_FAST_PATH, true))
         private set
 
@@ -59,10 +58,10 @@ class AppSettings(context: Context) {
         private const val KEY_AGENT_EFFORT = "agent_effort"
         private const val KEY_BYPASS_WARNED = "agent_bypass_warned"
 
-        /** Model aliases Claude Code takes; null is its default for the account. */
+        /** null: the account's default. */
         val AGENT_MODELS: List<String?> = listOf(null, "fable", "opus", "sonnet", "haiku")
 
-        /** The permission modes offered. Bypass mode only where it is allowed ([ChatOptions.bypassAllowed]). */
+        /** Bypass mode only where [ChatOptions.bypassAllowed]. */
         val AGENT_MODES = listOf(
             PermissionMode.MANUAL,
             PermissionMode.ACCEPT_EDITS,
@@ -71,7 +70,6 @@ class AppSettings(context: Context) {
             PermissionMode.BYPASS,
         )
 
-        /** The user's last choices of model, effort and permission mode: what a new conversation starts with. */
         fun chatOptions(context: Context): ChatOptions {
             val prefs = prefs(context)
             return ChatOptions(
@@ -82,7 +80,6 @@ class AppSettings(context: Context) {
             )
         }
 
-        /** Saves what changed from [previous] to [next] as the last choices; other choices stay. */
         fun saveChatChoices(context: Context, previous: ChatOptions, next: ChatOptions) {
             prefs(context).edit {
                 if (next.model != previous.model) {
@@ -95,15 +92,12 @@ class AppSettings(context: Context) {
             }
         }
 
-        /** Whether the user turned shared storage on, for code without an [AppSettings]. */
         fun sharedStorage(context: Context): Boolean = prefs(context).getBoolean(KEY_SHARED_STORAGE, false)
 
-        /** Whether the user has seen the warning about bypass mode ("Accept everything"); it shows once. */
         fun bypassWarned(context: Context): Boolean = prefs(context).getBoolean(KEY_BYPASS_WARNED, false)
 
         fun setBypassWarned(context: Context) = prefs(context).edit { putBoolean(KEY_BYPASS_WARNED, true) }
 
-        /** Whether the user left the fast path on, for code without an [AppSettings]. */
         fun fastPath(context: Context): Boolean = prefs(context).getBoolean(KEY_FAST_PATH, true)
 
         private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
