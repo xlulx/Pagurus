@@ -79,12 +79,11 @@ SESSIONS = {
     "tasks": ([(user("Use the TaskCreate tool to create three tasks with the subjects Read, Fix and Test. "
                      "Then use TaskUpdate to mark each one in_progress and then completed, one after another. "
                      "Then reply with: done."), is_result)], "allow"),
-    # A tool the app serves itself: an MCP server named in initialize, reached over the control channel. As in the
-    # app, a rule allows the tool, since the app asks the user itself.
-    "app-tool": ([({"type": "control_request", "request_id": "pagurus-1", "request": {"subtype": "initialize", "sdkMcpServers": ["pagurus"]}},
+    # A tool the app serves itself: an MCP server named in initialize, reached over the control channel.
+    "app-tool": ([({"type": "control_request", "request_id": "pagurus-init", "request": {"subtype": "initialize", "sdkMcpServers": ["pagurus"]}},
                    lambda o: kind(o) == "control_response"),
                   (user("Use the adb_shell tool to run: pm list packages -3. Then reply with the number of packages it printed, digits only."), is_result)],
-                 None, ["--settings", json.dumps({"permissions": {"allow": ["mcp__pagurus__adb_shell"]}})]),
+                 "allow"),
     # A message sent while the agent works: Claude Code hands it over at the next tool step.
     "queued": lambda: ([(user(SLEEPS), tool_result), (user(QUEUED), after_replays(1))], "allow"),
     # The same, then an interrupt: Claude Code starts a new turn with the queued message ("Send now").
@@ -106,7 +105,7 @@ def mcp_reply(message):
     elif method == "tools/list":
         result = {"tools": [ADB_SHELL]}
     elif method == "tools/call":
-        result = {"content": [{"type": "text", "text": "package:com.example.one\npackage:com.example.two\n"}], "isError": False}
+        result = {"content": [{"type": "text", "text": "package:com.example.one\npackage:com.example.two\n"}]}
     else:
         result = {}
     return {"jsonrpc": "2.0", "id": message.get("id", 0), "result": result}

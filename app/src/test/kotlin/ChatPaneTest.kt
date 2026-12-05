@@ -102,7 +102,7 @@ class ChatPaneTest {
     }
 
     @Test
-    fun `a device command is shown and approved one at a time`() {
+    fun `a device command shows its command`() {
         val request = AgentEvent.PermissionRequest(
             "pagurus-tool-1", AppTools.qualifiedName("adb_shell"), "t9", JSONObject().put("command", "pm list packages -3"), null, null,
         )
@@ -110,7 +110,6 @@ class ChatPaneTest {
         compose.onNodeWithText("Device shell").assertIsDisplayed()
         compose.onNodeWithText("$ pm list packages -3").assertIsDisplayed()
         compose.onNodeWithText("Allow").assertIsDisplayed()
-        compose.onAllNodesWithText("Always in this session").assertCountEquals(0)
     }
 
     @Test

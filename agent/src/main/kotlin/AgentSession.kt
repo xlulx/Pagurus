@@ -1,9 +1,6 @@
 package io.github.xlulx.pagurus.agent
 
-import org.json.JSONObject
 import java.io.IOException
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 data class ChatOptions(
@@ -24,7 +21,7 @@ data class ChatOptions(
     val sessionId: String? = null,
     /** Where Claude Code runs, made if missing; null for the guest's default. */
     val cwd: String? = null,
-    /** Served by the app; the user approves each call unless the mode is [PermissionMode.BYPASS]. */
+    /** Served by the app; Claude Code asks the user before each call as for its own tools. */
     val appTools: List<AppTool> = emptyList(),
 )
 
@@ -36,16 +33,10 @@ internal class AgentSession private constructor(
     private val process: Process,
     private val onEvent: (AgentEvent) -> Unit,
     appTools: List<AppTool> = emptyList(),
-    @Volatile private var mode: PermissionMode = PermissionMode.MANUAL,
 ) : AgentConnection {
     private val writer = process.outputStream.bufferedWriter()
     private val requestIds = AtomicInteger()
     private val toolServer = appTools.takeIf { it.isNotEmpty() }?.let(::AppToolServer)
-
-    /** App tool calls waiting for the user, by the permission request shown for each. */
-    private val approvals = ConcurrentHashMap<String, Approval>()
-
-    private class Approval(val mcpRequestId: String, val answer: CompletableFuture<String?> = CompletableFuture())
 
     /** Non-JSON lines, kept to explain an unexpected exit. */
     private val lastOutput = ArrayDeque<String>()
@@ -61,23 +52,11 @@ internal class AgentSession private constructor(
                         while (lastOutput.size > KEPT_LINES) lastOutput.removeFirst()
                     }
                 }
-                when (event) {
-                    is AgentEvent.McpMessage -> serve(event)
-                    is AgentEvent.PermissionCancelled -> {
-                        cancelApprovals { it.mcpRequestId == event.requestId }
-                        onEvent(event)
-                    }
-                    is AgentEvent.SessionStarted -> {
-                        event.permissionMode?.let { mode = it }
-                        onEvent(event)
-                    }
-                    else -> onEvent(event)
-                }
+                if (event is AgentEvent.McpMessage) serve(event) else onEvent(event)
             }
         } catch (e: IOException) {
             // The process ended or was stopped; its exit code says which.
         }
-        cancelApprovals { true }
         val code = process.waitFor()
         onEvent(AgentEvent.Exited(code, synchronized(lastOutput) { lastOutput.toList() }))
     }, "agent-session")
@@ -92,33 +71,22 @@ internal class AgentSession private constructor(
 
     override fun send(text: String) = write(AgentInput.userMessage(text))
 
-    override fun allow(request: AgentEvent.PermissionRequest, forSession: Boolean) {
-        val approval = approvals.remove(request.requestId)
-        if (approval != null) {
-            approval.answer.complete(null)
-        } else {
-            write(AgentInput.allow(request.requestId, request.input, if (forSession) AgentInput.sessionRules(request.suggestions) else null))
-        }
-    }
+    override fun allow(request: AgentEvent.PermissionRequest, forSession: Boolean) = write(
+        AgentInput.allow(request.requestId, request.input, if (forSession) AgentInput.sessionRules(request.suggestions) else null),
+    )
 
-    override fun deny(request: AgentEvent.PermissionRequest, reason: String?) {
-        val message = reason?.trim()?.takeIf { it.isNotEmpty() }?.let { "${AgentInput.DENIED} $it" } ?: AgentInput.DENIED
-        val approval = approvals.remove(request.requestId)
-        if (approval != null) approval.answer.complete(message) else write(AgentInput.deny(request.requestId, message))
-    }
+    override fun deny(request: AgentEvent.PermissionRequest, reason: String?) = write(
+        AgentInput.deny(request.requestId, reason?.trim()?.takeIf { it.isNotEmpty() }?.let { "${AgentInput.DENIED} $it" } ?: AgentInput.DENIED),
+    )
 
     override fun interrupt() = write(AgentInput.interrupt(nextRequestId()))
 
-    override fun setPermissionMode(mode: PermissionMode) {
-        write(AgentInput.setPermissionMode(nextRequestId(), mode))
-        this.mode = mode
-    }
+    override fun setPermissionMode(mode: PermissionMode) = write(AgentInput.setPermissionMode(nextRequestId(), mode))
 
     override fun setModel(model: String?) = write(AgentInput.setModel(nextRequestId(), model))
 
     /** Ends the session: closes stdin, which makes Claude Code exit, and stops it if it does not. */
     override fun close() {
-        cancelApprovals { true }
         runCatching { synchronized(writer) { writer.close() } }
         if (!reader.isAlive) return
         Thread({
@@ -131,49 +99,20 @@ internal class AgentSession private constructor(
 
     private fun nextRequestId() = "pagurus-${requestIds.incrementAndGet()}"
 
-    /** Answers on a thread of its own: a tool call waits for the user and then runs. */
+    /** Answers on a thread of its own, since a tool may take a while. Claude Code has asked the user already. */
     private fun serve(event: AgentEvent.McpMessage) {
-        val server = toolServer
+        val server = toolServer?.takeIf { event.server == AppTools.SERVER } ?: AppToolServer(emptyList())
         Thread({
-            val reply = when {
-                server == null || event.server != AppTools.SERVER -> AppToolServer(emptyList()).answer(event.message)
-                else -> server.toolCall(event.message)?.let { (tool, arguments) ->
-                    server.result(event.message, call(event, tool, arguments))
-                } ?: server.answer(event.message)
-            }
+            val reply = server.toolCall(event.message)?.let { (tool, arguments) ->
+                val result = if (tool == null) {
+                    AppToolResult("No such tool.", isError = true)
+                } else {
+                    runCatching { tool.call(arguments) }.getOrElse { AppToolResult(it.message ?: it.javaClass.simpleName, isError = true) }
+                }
+                server.result(event.message, result)
+            } ?: server.answer(event.message)
             runCatching { write(AgentInput.mcpResponse(event.requestId, reply)) }
         }, "agent-app-tool").apply { isDaemon = true }.start()
-    }
-
-    private fun call(event: AgentEvent.McpMessage, tool: AppTool?, arguments: JSONObject): AppToolResult {
-        if (tool == null) return AppToolResult("No such tool.", isError = true)
-        if (mode != PermissionMode.BYPASS) {
-            val approval = Approval(event.requestId)
-            val requestId = "pagurus-tool-${requestIds.incrementAndGet()}"
-            approvals[requestId] = approval
-            onEvent(
-                AgentEvent.PermissionRequest(
-                    requestId = requestId,
-                    toolName = AppTools.qualifiedName(tool.name),
-                    toolUseId = AppToolServer.toolUseId(event.message),
-                    input = arguments,
-                    description = null,
-                    suggestions = null,
-                ),
-            )
-            approval.answer.get()?.let { return AppToolResult(it, isError = true) }
-        }
-        return runCatching { tool.call(arguments) }
-            .getOrElse { AppToolResult(it.message ?: it.javaClass.simpleName, isError = true) }
-    }
-
-    private fun cancelApprovals(which: (Approval) -> Boolean) {
-        approvals.entries.filter { which(it.value) }.forEach { (requestId, approval) ->
-            if (approvals.remove(requestId) != null) {
-                approval.answer.complete(AgentInput.DENIED)
-                onEvent(AgentEvent.PermissionCancelled(requestId))
-            }
-        }
     }
 
     /** Writes one line. Throws IOException when Claude Code has exited. */
@@ -190,6 +129,6 @@ internal class AgentSession private constructor(
         private const val CLOSE_GRACE_MS = 5_000L
 
         fun start(shell: GuestShell, options: ChatOptions, onEvent: (AgentEvent) -> Unit): AgentSession =
-            AgentSession(shell.start(ClaudeCode.chatCommand(options)), onEvent, options.appTools, ClaudeCode.startMode(options))
+            AgentSession(shell.start(ClaudeCode.chatCommand(options)), onEvent, options.appTools)
     }
 }

@@ -24,8 +24,9 @@ object AppTools {
 }
 
 /**
- * [AppTool]s as one MCP server that Claude Code reaches over its control channel: it names the server in
- * `initialize` and passes JSON-RPC messages to it in `mcp_message` requests (recorded in the app-tool fixture).
+ * [AppTool]s as one MCP server that Claude Code reaches over its control channel: the app names the server in
+ * `initialize` and Claude Code passes JSON-RPC messages to it in `mcp_message` requests (recorded in the app-tool
+ * fixture).
  */
 internal class AppToolServer(private val tools: List<AppTool>) {
     /** The tool a `tools/call` message names; null for other messages. */
@@ -70,7 +71,7 @@ internal class AppToolServer(private val tools: List<AppTool>) {
         message.opt("id") ?: 0,
         JSONObject()
             .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", result.text)))
-            .put("isError", result.isError),
+            .apply { if (result.isError) put("isError", true) },
     )
 
     private fun reply(id: Any, result: JSONObject) = JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", result)
@@ -78,9 +79,5 @@ internal class AppToolServer(private val tools: List<AppTool>) {
     companion object {
         private const val PROTOCOL_VERSION = "2025-06-18"
         private const val METHOD_NOT_FOUND = -32601
-
-        /** The id of the tool_use block behind a `tools/call` message. */
-        fun toolUseId(message: JSONObject): String? =
-            message.optJSONObject("params")?.optJSONObject("_meta")?.optStringOrNull("claudecode/toolUseId")
     }
 }

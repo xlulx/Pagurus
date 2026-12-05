@@ -613,10 +613,7 @@ private fun PermissionCard(request: AgentEvent.PermissionRequest, waiting: Int, 
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { actions.allow(request) }) { Text(stringResource(R.string.chat_allow)) }
-                    // The app's own tools (device control) are approved one call at a time.
-                    if (!request.toolName.startsWith(AppTools.qualifiedName(""))) {
-                        OutlinedButton(onClick = { actions.allowForSession(request) }) { Text(stringResource(R.string.chat_allow_session)) }
-                    }
+                    OutlinedButton(onClick = { actions.allowForSession(request) }) { Text(stringResource(R.string.chat_allow_session)) }
                     TextButton(onClick = { denying = true }) { Text(stringResource(R.string.chat_deny)) }
                 }
             }

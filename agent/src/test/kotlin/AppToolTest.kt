@@ -7,7 +7,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
 
 class AppToolTest {
     private class Shell : AppTool {
@@ -47,7 +46,6 @@ class AppToolTest {
             assertEquals(expected.toString(), JSONObject(AgentInput.mcpResponse(request.requestId, reply))
                 .getJSONObject("response").getJSONObject("response").getJSONObject("mcp_response").toString())
         }
-        assertEquals("toolu_01", AppToolServer.toolUseId(requests.last().message)!!.take(8))
     }
 
     @Test
@@ -60,13 +58,12 @@ class AppToolTest {
     }
 
     @Test
-    fun `the command allows the tools and starts with initialize`() {
-        val options = ChatOptions(appTools = listOf(Shell()))
-        val command = ClaudeCode.chatCommand(options)
-        val settings = JSONObject(command[command.indexOf("--settings") + 1])
-        assertEquals("mcp__pagurus__adb_shell", settings.getJSONObject("permissions").getJSONArray("allow").getString(0))
-        assertTrue(settings.getBoolean("showThinkingSummaries"))
-        assertFalse(ClaudeCode.chatCommand(ChatOptions()).any { it.contains("permissions") })
+    fun `Claude Code asks for the tool like for its own`() {
+        val request = Fixtures.events("app-tool").filterIsInstance<AgentEvent.PermissionRequest>().single()
+        assertEquals("mcp__pagurus__adb_shell", request.toolName)
+        assertEquals("pm list packages -3", request.input.getString("command"))
+        val settings = ClaudeCode.chatCommand(ChatOptions(appTools = listOf(Shell()))).let { JSONObject(it[it.indexOf("--settings") + 1]) }
+        assertFalse(settings.has("permissions"))
     }
 
     /** Reads initialize, prints one tools/call request, reads the answer, exits. */
@@ -79,60 +76,23 @@ class AppToolTest {
         ).start()
     }
 
-    private fun run(options: ChatOptions, answer: (AgentConnection, AgentEvent.PermissionRequest) -> Unit): Pair<List<AgentEvent>, List<JSONObject>> {
+    @Test
+    fun `a session starts the server and runs the tool when Claude Code calls it`() {
         val received = File.createTempFile("agent-in", ".jsonl")
         try {
+            val tool = Shell()
             val events = CopyOnWriteArrayList<AgentEvent>()
-            lateinit var session: AgentConnection
-            val started = java.util.concurrent.CountDownLatch(1)
-            session = AgentSession.start(shell(received), options) { event ->
-                events += event
-                if (event is AgentEvent.PermissionRequest) {
-                    started.await(5, TimeUnit.SECONDS)
-                    answer(session, event)
-                }
-            }
-            started.countDown()
+            val session = AgentSession.start(shell(received), ChatOptions(appTools = listOf(tool))) { events += it }
             session.awaitExit(10_000)
-            return events to received.readLines().map(::JSONObject)
+            val written = received.readLines().map(::JSONObject)
+            assertEquals("initialize", written[0].getJSONObject("request").getString("subtype"))
+            assertEquals("pagurus", written[0].getJSONObject("request").getJSONArray("sdkMcpServers").getString(0))
+            assertEquals("pm list packages -3", tool.calls.single().getString("command"))
+            val result = written[1].getJSONObject("response").getJSONObject("response").getJSONObject("mcp_response").getJSONObject("result")
+            assertFalse(result.has("isError"))
+            assertTrue(events.none { it is AgentEvent.McpMessage })
         } finally {
             received.delete()
         }
-    }
-
-    private fun toolResult(written: List<JSONObject>): JSONObject =
-        written[1].getJSONObject("response").getJSONObject("response").getJSONObject("mcp_response").getJSONObject("result")
-
-    @Test
-    fun `each call waits for the user`() {
-        val tool = Shell()
-        val (events, written) = run(ChatOptions(appTools = listOf(tool))) { session, request -> session.allow(request) }
-        val request = events.filterIsInstance<AgentEvent.PermissionRequest>().single()
-        assertEquals("mcp__pagurus__adb_shell", request.toolName)
-        assertEquals("pm list packages -3", request.input.getString("command"))
-        assertEquals("initialize", written[0].getJSONObject("request").getString("subtype"))
-        assertEquals(listOf("pagurus"), written[0].getJSONObject("request").getJSONArray("sdkMcpServers").getString(0).let(::listOf))
-        assertEquals(1, tool.calls.size)
-        assertFalse(toolResult(written).getBoolean("isError"))
-    }
-
-    @Test
-    fun `a denied call does not run`() {
-        val tool = Shell()
-        val (_, written) = run(ChatOptions(appTools = listOf(tool))) { session, request -> session.deny(request, "not now") }
-        assertEquals(0, tool.calls.size)
-        val result = toolResult(written)
-        assertTrue(result.getBoolean("isError"))
-        assertEquals("${AgentInput.DENIED} not now", result.getJSONArray("content").getJSONObject(0).getString("text"))
-    }
-
-    @Test
-    fun `accept everything runs without asking`() {
-        val tool = Shell()
-        val options = ChatOptions(appTools = listOf(tool), permissionMode = PermissionMode.BYPASS, bypassAllowed = true)
-        val (events, written) = run(options) { _, _ -> error("asked") }
-        assertTrue(events.none { it is AgentEvent.PermissionRequest })
-        assertEquals(1, tool.calls.size)
-        assertFalse(toolResult(written).getBoolean("isError"))
     }
 }
