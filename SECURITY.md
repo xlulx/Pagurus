@@ -21,6 +21,9 @@ version, what an attacker can do, and how to reproduce it.
 - A downloaded component (the Debian image) being used without its checksum
   matching.
 
+What an agent can reach, and the planned limits on device control:
+[docs/threat-model.md](docs/threat-model.md).
+
 Problems in Claude Code itself go to Anthropic
 ([HackerOne](https://hackerone.com/anthropic-vdp)); problems in Debian
 packages go to Debian.
