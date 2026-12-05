@@ -3,12 +3,8 @@ package io.github.xlulx.pagurus.agent
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * The lines the app writes to Claude Code's stdin with `--input-format stream-json`: user messages, answers to
- * permission requests and control requests such as an interrupt.
- */
+/** Lines for Claude Code's stdin with `--input-format stream-json`. */
 object AgentInput {
-    /** A message from the user. */
     fun userMessage(text: String): String = JSONObject()
         .put("type", "user")
         .put(
@@ -48,11 +44,10 @@ object AgentInput {
     /** Stops the current turn. Claude Code answers with a control response and ends the turn. */
     fun interrupt(requestId: String): String = controlRequest(requestId, JSONObject().put("subtype", "interrupt"))
 
-    /** Changes the permission mode for the rest of the session. */
     fun setPermissionMode(requestId: String, mode: PermissionMode): String =
         controlRequest(requestId, JSONObject().put("subtype", "set_permission_mode").put("mode", mode.protocolName))
 
-    /** Changes the model for the rest of the session; null goes back to Claude Code's default. */
+    /** null goes back to Claude Code's default. */
     fun setModel(requestId: String, model: String?): String =
         controlRequest(requestId, JSONObject().put("subtype", "set_model").put("model", model ?: "default"))
 

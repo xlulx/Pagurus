@@ -56,7 +56,6 @@ import io.github.xlulx.pagurus.runtime.SharedStorage
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
 import io.github.xlulx.pagurus.ui.theme.materialYouAvailable
 
-/** Settings in tabs: general, the Linux environment, the agent. */
 @Composable
 fun SettingsRoute(
     linux: LinuxController,
@@ -203,7 +202,6 @@ fun SettingsScreen(
     }
 }
 
-/** The settings' tabs, in order. */
 enum class SettingsTab(val title: Int) {
     GENERAL(R.string.settings_general),
     LINUX(R.string.settings_linux),
@@ -245,7 +243,6 @@ private fun PhantomSection(onOpenDeveloperOptions: () -> Unit) {
     }
 }
 
-/** Install / test / remove, used by Settings and by the terminal pane. */
 @Composable
 fun LinuxSection(
     linux: LinuxUiState,
@@ -285,7 +282,6 @@ fun LinuxSection(
     }
 }
 
-/** A newer rootfs in the catalog, and updating to it once the user confirms what stays and what goes. */
 @Composable
 fun RootfsUpdateRow(version: String, enabled: Boolean, onUpdate: () -> Unit) {
     var confirming by rememberSaveable { mutableStateOf(false) }
@@ -313,7 +309,6 @@ fun RootfsUpdateRow(version: String, enabled: Boolean, onUpdate: () -> Unit) {
     }
 }
 
-/** The switch for shared storage at /sdcard, and the permission it needs. */
 @Composable
 fun SharedStorageRow(enabled: Boolean, granted: Boolean, onEnabled: (Boolean) -> Unit, onAllow: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -335,7 +330,7 @@ fun SharedStorageRow(enabled: Boolean, granted: Boolean, onEnabled: (Boolean) ->
     }
 }
 
-/** The switch for the fast path, and whether it is in use ([status], null while unknown). */
+/** [status] is null while unknown. */
 @Composable
 fun FastPathRow(enabled: Boolean, status: FastPathStatus?, onEnabled: (Boolean) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -361,7 +356,6 @@ fun FastPathRow(enabled: Boolean, status: FastPathStatus?, onEnabled: (Boolean) 
     }
 }
 
-/** The agent's state in Settings: version, account, sign out. */
 @Composable
 private fun AgentSection(agent: AgentUiState, onSignOut: () -> Unit, onCheckAgent: () -> Unit) {
     val status = agent.status

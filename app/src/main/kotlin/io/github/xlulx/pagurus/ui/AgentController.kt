@@ -21,24 +21,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** A long-running agent step, shown while it runs. */
 enum class AgentBusy { CHECKING, INSTALLING, SIGNING_IN, SIGNING_OUT }
 
-/** The agent as the screens show it. */
 data class AgentUiState(
     /** Null until checked, or while there is no Linux environment. */
     val status: AgentStatus? = null,
     val busy: AgentBusy? = null,
-    /** The last line a step printed, to show progress. */
     val lastLine: String? = null,
-    /** Bytes of Claude Code downloaded so far, while installing. */
     val downloaded: Long? = null,
-    /** The sign-in page, while signing in. */
     val signInUrl: String? = null,
     val error: String? = null,
 )
 
-/** Installing Claude Code in the Linux environment and signing it in and out, for the chat pane and Settings. */
 class AgentController(
     private val environment: LinuxEnvironment,
     private val scope: CoroutineScope,
@@ -50,7 +44,7 @@ class AgentController(
     var state by mutableStateOf(AgentUiState())
         private set
 
-    /** Reads the agent's state again; call when the Linux environment changes. */
+    /** Call when the Linux environment changes. */
     fun refresh() {
         if (environment.installer.installed() == null) {
             state = AgentUiState()
@@ -94,12 +88,10 @@ class AgentController(
         if (exit != 0 && !cancelled) error("Signing in did not finish (exit $exit): ${state.lastLine ?: "no output"}")
     }
 
-    /** Opens the sign-in page again, e.g. after the browser was closed. */
     fun reopenSignInPage() {
         state.signInUrl?.let(openUrl)
     }
 
-    /** Passes the code claude.ai shows, when the page asks to paste it. */
     fun submitCode(code: String) {
         val session = signIn ?: return
         if (code.isBlank()) return
@@ -117,7 +109,6 @@ class AgentController(
         setup.signOut { line -> state = state.copy(lastLine = line) }
     }
 
-    /** Runs [block] off the main thread as [step], then reads the agent's state. */
     private fun work(step: AgentBusy, block: suspend () -> Unit) {
         if (state.busy != null) return
         cancelled = false

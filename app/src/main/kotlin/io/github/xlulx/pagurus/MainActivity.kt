@@ -68,10 +68,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Where the user is. On wide screens CHAT and TERMINAL are one place, side by side. */
+/** On wide screens CHAT and TERMINAL are one place, side by side. */
 private enum class Destination { CHAT, TERMINAL, SETTINGS }
 
-/** Width from which chat and terminal sit side by side (Material's "expanded"). */
+/** Material's "expanded" width class. */
 private val SIDE_BY_SIDE_MIN_WIDTH = 840.dp
 
 @Composable
@@ -79,7 +79,6 @@ private fun PagurusApp(settings: AppSettings) {
     val context = LocalContext.current
     val linux = rememberLinuxController()
     val agent = rememberAgentController(linux)
-    // Read the agent's state once Linux is there, and again when it changes.
     LaunchedEffect(linux.state.installedVersion) { agent.refresh() }
     var destination by rememberSaveable { mutableStateOf(Destination.TERMINAL) }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }

@@ -5,15 +5,11 @@ package io.github.xlulx.pagurus.agent
  * user's ~/.claude/CLAUDE.md.
  */
 object EnvironmentPrompt {
-    /** Facts that change between installs; the rest of the text is fixed. */
     data class Info(
-        /** The app's version, e.g. "0.1.0". */
         val appVersion: String,
-        /** e.g. "14 (API 34)". */
         val androidVersion: String,
-        /** Whether the device's shared storage is at /sdcard. */
         val sharedStorage: Boolean = false,
-        /** Who the agent runs as, and its home; root in rootfs older than 4. */
+        /** root in rootfs older than 4. */
         val user: String = "root",
         val home: String = "/root",
     )

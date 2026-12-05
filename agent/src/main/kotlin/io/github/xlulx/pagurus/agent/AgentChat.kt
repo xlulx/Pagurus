@@ -24,7 +24,6 @@ class AgentChat(
     var state = ChatState(running = false)
         private set
 
-    /** The model, effort and permission mode of this conversation; see [setOptions]. */
     @Volatile
     var options: ChatOptions = options
         private set
@@ -80,18 +79,12 @@ class AgentChat(
         }
     }
 
-    /** Stops the turn in progress. */
     fun interrupt() {
         io.execute { write { session?.interrupt() } }
     }
 
-    /** Ends the session and starts over with an empty chat. */
     fun newChat() = replace(ChatState(running = false))
 
-    /**
-     * Ends the session and shows an earlier conversation, e.g. one read by [Transcripts.load]; the next message
-     * continues it with `--resume`.
-     */
     fun open(history: ChatState) {
         require(history.sessionId != null) { "a conversation to open needs its session id" }
         replace(history.copy(working = false, running = false, permissions = emptyList()))
@@ -107,7 +100,6 @@ class AgentChat(
         io.execute { old?.close() }
     }
 
-    /** Ends the session; the chat stays and the next message resumes it. */
     fun close() {
         val old = synchronized(lock) { session }
         io.execute { old?.close() }
@@ -124,7 +116,6 @@ class AgentChat(
         running.join(RESTART_WAIT_MS)
     }
 
-    /** Starts Claude Code, resuming the conversation if there is one. Runs on [io]. */
     private fun start(): AgentSession? {
         val myGeneration = synchronized(lock) { generation }
         restartForEffort = false
@@ -169,7 +160,6 @@ class AgentChat(
         try {
             block()
         } catch (e: java.io.IOException) {
-            // Claude Code exited; AgentSession reports it with an Exited event.
         }
     }
 
@@ -188,7 +178,6 @@ class AgentChat(
         const val RESTART_WAIT_MS = 7_000L
     }
 
-    /** Waits until queued work has run; for tests. */
     internal fun drain() {
         io.submit {}.get()
     }

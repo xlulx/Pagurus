@@ -30,10 +30,7 @@ import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.ClaudeCode
 import io.github.xlulx.pagurus.agent.PermissionMode
 
-/**
- * What the header's panel shows: the conversation's model, effort and permission mode; effort applies from the
- * next message. "Accept everything" shows only where it is allowed, and with [warnBeforeBypass] asks first.
- */
+/** Effort applies from the next message; with [warnBeforeBypass], "Accept everything" asks first. */
 @Composable
 fun ChatOptionsPanel(options: ChatOptions, onChange: (ChatOptions) -> Unit, warnBeforeBypass: Boolean = false) {
     var confirmingBypass by remember { mutableStateOf(false) }
@@ -119,13 +116,13 @@ private fun RadioRow(name: String, hint: String?, selected: Boolean, onSelect: (
     }
 }
 
-/** [model] as one of [AppSettings.AGENT_MODELS]; a full name maps to the alias it contains. */
+/** A full name maps to the alias it contains. */
 internal fun modelChoice(model: String?): String? = when {
     model == null || model in AppSettings.AGENT_MODELS -> model
     else -> AppSettings.AGENT_MODELS.firstOrNull { it != null && model.contains(it) }
 }
 
-/** The header's label: the chosen alias, a readable full name ("claude-sonnet-5-5" → "Sonnet 5.5"), or null. */
+/** "claude-sonnet-5-5" → "Sonnet 5.5". */
 internal fun modelLabel(chosen: String?, reported: String?): String? {
     val model = chosen ?: reported ?: return null
     if (model in AppSettings.AGENT_MODELS) return model.replaceFirstChar { it.uppercase() }

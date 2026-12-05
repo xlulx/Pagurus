@@ -8,22 +8,18 @@ object ClaudeCode {
     /** Where the official installer puts it: ~/.local/bin of the guest user (root's or pagurus'), for a shell. */
     const val BINARY = "\$HOME/.local/bin/claude"
 
-    /** Runs [BINARY] with the arguments that follow. */
     val LAUNCH: List<String> = listOf("/bin/sh", "-c", "exec \"$BINARY\" \"\$@\"", "claude")
 
-    /** Makes the folder that follows, then runs the rest of the command in it. */
     val IN_FOLDER: List<String> = listOf("/bin/sh", "-c", "mkdir -p -- \"\$1\" && cd -- \"\$1\" && shift && exec \"\$@\"", "sh")
 
     /** The installer downloads here silently (~200 MB), in the home; the app shows the size as progress. */
     const val DOWNLOADS_DIR = ".claude/downloads"
 
-    /** Bytes downloaded so far into [DOWNLOADS_DIR] of [home] in [rootfs]. */
     fun downloadedBytes(rootfs: File, home: String): Long =
         File(rootfs, "${home.removePrefix("/")}/$DOWNLOADS_DIR").listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0
 
     const val TODO_TOOLS_VARIABLE = "CLAUDE_CODE_ENABLE_TODO_TOOLS"
 
-    /** Effort levels `--effort` takes, lowest first. */
     val EFFORTS = listOf("low", "medium", "high", "xhigh", "max")
 
     /** The official installer. Updates are left to Claude Code itself. */
@@ -35,14 +31,12 @@ object ClaudeCode {
     val installCommand: List<String> =
         listOf("/bin/bash", "-c", "set -o pipefail; curl -fsSL $INSTALL_URL | bash")
 
-    /** Prints the version and `auth status --json`, or a marker when not installed. */
     val statusCommand: List<String> = listOf(
         "/bin/sh", "-c",
         "if [ -x \"$BINARY\" ]; then echo \"$VERSION_PREFIX\$(\"$BINARY\" --version 2>/dev/null)\"; " +
             "\"$BINARY\" auth status --json 2>/dev/null; else echo $NOT_INSTALLED; fi",
     )
 
-    /** Signs in with a Claude account (Pro/Max); prints a claude.ai URL to open. */
     val signInCommand: List<String> = LAUNCH + listOf("auth", "login", "--claudeai")
 
     val signOutCommand: List<String> = LAUNCH + listOf("auth", "logout")
@@ -78,7 +72,6 @@ object ClaudeCode {
     }
 }
 
-/** What the app knows about the agent in the Linux environment. */
 data class AgentStatus(
     val installed: Boolean,
     /** As Claude Code prints it, e.g. "2.1.333 (Claude Code)". */
@@ -90,7 +83,6 @@ data class AgentStatus(
     companion object {
         val NOT_INSTALLED = AgentStatus(installed = false)
 
-        /** Parses the output of [ClaudeCode.statusCommand]. Unknown fields are ignored. */
         fun parse(output: String): AgentStatus {
             if (output.lines().any { it.trim() == ClaudeCode.NOT_INSTALLED }) return NOT_INSTALLED
             val version = output.lines()
@@ -109,10 +101,8 @@ data class AgentStatus(
     }
 }
 
-/** Reads the sign-in command's output. */
 object SignInOutput {
     private val URL = Regex("""https://(?:claude\.ai|console\.anthropic\.com)/\S+""")
 
-    /** The sign-in page to open, if [line] holds one. */
     fun url(line: String): String? = URL.find(line)?.value?.trimEnd('.', ',', ')', '"', '\'')
 }

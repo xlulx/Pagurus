@@ -67,10 +67,7 @@ import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.getTextInNode
 import kotlin.math.roundToInt
 
-/**
- * A reply in Markdown. While [streaming]: a steady reveal with the newest characters fading in, parsed
- * incrementally. Finished replies are parsed once ([ReplyCache]). Images show as their Markdown.
- */
+/** While [streaming], a steady reveal with the newest characters fading in; finished replies are parsed once. */
 @Composable
 fun MarkdownReply(text: String, streaming: Boolean, modifier: Modifier = Modifier) {
     val revealed = rememberRevealedText(text, streaming)
@@ -103,10 +100,8 @@ fun MarkdownReply(text: String, streaming: Boolean, modifier: Modifier = Modifie
     }
 }
 
-/** Colours, text styles and components of a reply. */
 private class ReplyStyle(val colors: MarkdownColors, val typography: MarkdownTypography, val components: MarkdownComponents)
 
-/** The reply's style; with [fading], the last paragraph fades its newest characters. */
 @Composable
 private fun replyStyle(fading: androidx.compose.runtime.State<Int>? = null): ReplyStyle {
     val type = MaterialTheme.typography
@@ -151,7 +146,6 @@ private fun replyStyle(fading: androidx.compose.runtime.State<Int>? = null): Rep
     )
 }
 
-/** The library's paragraph, but the reply's last one draws its last [fading] characters faded, the newest faintest. */
 @Composable
 private fun FadingParagraph(model: MarkdownComponentModel, fading: androidx.compose.runtime.State<Int>) {
     val style = model.typography.paragraph
@@ -169,7 +163,6 @@ private fun FadingParagraph(model: MarkdownComponentModel, fading: androidx.comp
     MarkdownText(content = shown, node = model.node, style = style)
 }
 
-/** [text] with its last [count] characters drawn in [color], fading from opaque to nearly transparent. */
 internal fun fadeEnd(text: AnnotatedString, count: Int, color: Color): AnnotatedString {
     val n = minOf(count, text.length)
     if (n <= 0) return text
@@ -177,14 +170,12 @@ internal fun fadeEnd(text: AnnotatedString, count: Int, color: Color): Annotated
         append(text)
         for (i in 0 until n) {
             val index = text.length - n + i
-            // i = 0 is the oldest of the fading characters, n - 1 the newest.
             val alpha = 1f - (i + 1f) / (n + 1f)
             addStyle(SpanStyle(color = color.copy(alpha = alpha.coerceIn(0.08f, 1f))), index, index + 1)
         }
     }
 }
 
-/** Finished replies, parsed once each; the most recent [MAX_CACHED] are kept. */
 internal object ReplyCache {
     private const val MAX_CACHED = 128
 
@@ -196,7 +187,6 @@ internal object ReplyCache {
     fun parsed(text: String): State = parsed.getOrPut(text) { parseMarkdown(text) }
 }
 
-/** What of a reply shows: [text], whose last [fading] characters are still fading in. */
 @Immutable
 internal data class Revealed(val text: String, val fading: Int)
 
@@ -235,13 +225,11 @@ internal fun rememberRevealedText(text: String, streaming: Boolean): Revealed {
     return shown
 }
 
-/** Where the revealed part of [text] ends after [seconds], from [from]. */
 internal fun nextRevealEnd(text: String, from: Int, seconds: Double): Int {
     val backlog = text.length - from
     val perSecond = maxOf(MIN_CHARS_PER_SECOND, backlog / CATCH_UP_SECONDS)
     var end = from + maxOf(1, (perSecond * seconds).roundToInt())
     if (end >= text.length) return text.length
-    // Finish the word if its end is near.
     val space = (end until minOf(text.length, end + WORD_LOOKAHEAD)).firstOrNull { text[it].isWhitespace() }
     if (space != null) end = space
     return end
@@ -260,7 +248,6 @@ private fun CodeFence(content: String, node: ASTNode, style: TextStyle) {
     }
 }
 
-/** A code block: the language and a copy button on top, then the code, which scrolls sideways. */
 @Composable
 private fun CodeBox(code: String, language: String?, content: @Composable () -> Unit) {
     Column(
@@ -282,7 +269,7 @@ private fun CodeBox(code: String, language: String?, content: @Composable () -> 
     }
 }
 
-/** Copies [text]; the icon shows a check for two seconds (and a toast below Android 13). */
+/** Android 13 and later confirm copies themselves; below that a toast does. */
 @Composable
 fun CopyButton(text: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current

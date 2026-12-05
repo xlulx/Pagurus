@@ -30,7 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.util.concurrent.Executors
 
-/** What the chat screen can do; all no-ops by default for previews. */
+/** No-ops by default, for previews. */
 data class ChatActions(
     val send: (String) -> Unit = {},
     val allow: (AgentEvent.PermissionRequest) -> Unit = {},
@@ -40,27 +40,20 @@ data class ChatActions(
     /** Stops the turn so Claude Code starts the next one with the queued messages. */
     val sendNow: () -> Unit = {},
     val newChat: () -> Unit = {},
-    /** The text in the message box changed. */
     val editDraft: (String) -> Unit = {},
-    /** Shows the conversation with this session id. */
     val openConversation: (String) -> Unit = {},
-    /** Reads the conversation list again. */
     val refreshConversations: () -> Unit = {},
-    /** New model, effort or permission mode for the conversation on screen. */
     val setOptions: (ChatOptions) -> Unit = {},
-    /** Gives the conversation with this session id a new title. */
     val renameConversation: (String, String) -> Unit = { _, _ -> },
-    /** Deletes the conversation with this session id for good. */
     val deleteConversation: (String) -> Unit = {},
 )
 
-/** The conversations for the side menu: Claude Code's transcripts, and the status of those that have one. */
 data class ConversationList(
     val items: List<SessionSummary> = emptyList(),
     val statuses: Map<String, ConversationStatus> = emptyMap(),
 )
 
-/** The chat for the whole process (it outlives the activity), backed by [Conversations]. */
+/** Outlives the activity: lives as long as the process. */
 class ChatController private constructor(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { Thread(it, "chat-io").apply { isDaemon = true } }
@@ -75,7 +68,6 @@ class ChatController private constructor(private val context: Context) {
         onChange = { main.post { publish() } },
     )
 
-    /** The last choices of model, effort and permission mode, and what the agent is told about the environment. */
     private fun chatOptions(): ChatOptions =
         environment.guestUser().let { user ->
             val saved = AppSettings.chatOptions(context)
@@ -88,43 +80,35 @@ class ChatController private constructor(private val context: Context) {
             )
         }
 
-    /** The conversation on screen. */
     var state by mutableStateOf(conversations.state)
         private set
 
-    /** True when the conversation on screen cannot start a turn because three others work. */
     var atLimit by mutableStateOf(false)
         private set
 
     var conversationList by mutableStateOf(ConversationList())
         private set
 
-    /** The model, effort and permission mode of the conversation on screen. */
     var options by mutableStateOf(conversations.currentOptions)
         private set
 
-    /** Whether the user has seen the warning about "Accept everything"; see [AppSettings.bypassWarned]. */
     var bypassWarned by mutableStateOf(AppSettings.bypassWarned(context))
         private set
 
-    /** The account's usage as last reported by any conversation, kept across app starts. */
     var usage by mutableStateOf(AccountUsage.fromJson(prefs.getString(KEY_USAGE, null)))
         private set
 
-    /** Unsent text of each conversation ("" for one not started yet), while the process lives. */
     private val drafts = mutableStateMapOf<String, String>()
 
-    /** The unsent text of the conversation on screen. */
     val draft: String get() = drafts[state.sessionId.orEmpty()].orEmpty()
 
     private val _working = MutableStateFlow(false)
 
-    /** True while any conversation works; the session service keeps the app alive meanwhile. */
+    /** The session service keeps the app alive while this is true. */
     val working: StateFlow<Boolean> = _working.asStateFlow()
 
     private val _waiting = MutableStateFlow(false)
 
-    /** True while any conversation waits for a permission answer; the notification says so. */
     val waiting: StateFlow<Boolean> = _waiting.asStateFlow()
 
     val actions = ChatActions(
@@ -155,7 +139,6 @@ class ChatController private constructor(private val context: Context) {
         SessionService.ensureRunning(context)
     }
 
-    /** Shows conversation [id]: still open in the background, or read back from its transcript. */
     private fun open(id: String) {
         if (conversations.switchTo(id)) return
         io.execute {
@@ -164,7 +147,6 @@ class ChatController private constructor(private val context: Context) {
         }
     }
 
-    /** Reads the conversation list again, e.g. when the side menu opens. */
     private fun refreshList() {
         io.execute {
             val items = Transcripts.listAll(rootfs(), home())
@@ -180,7 +162,6 @@ class ChatController private constructor(private val context: Context) {
         }
     }
 
-    /** Deletes conversation [id] (not while the agent works in it); one on screen is replaced by a new chat. */
     private fun delete(id: String) {
         if (!conversations.forget(id)) return
         drafts.remove(id)
@@ -191,7 +172,6 @@ class ChatController private constructor(private val context: Context) {
         }
     }
 
-    /** Opens the conversation that was on screen when the app last ran, unless one was started since. */
     private fun restoreLast() {
         val id = prefs.getString(KEY_LAST, null) ?: return
         io.execute {
@@ -206,7 +186,6 @@ class ChatController private constructor(private val context: Context) {
 
     private fun home(): String = environment.guestUser().home
 
-    /** Conversation [id] from its transcript, to continue where it ran. */
     private fun load(id: String): ChatState? {
         val rootfs = rootfs()
         val home = home()
@@ -214,7 +193,7 @@ class ChatController private constructor(private val context: Context) {
         return Transcripts.load(directory, id)?.copy(cwd = Transcripts.cwdOf(rootfs, home, id))
     }
 
-    /** Deletes [id]'s transcript and its folder, with everything in it (links are removed, not followed). */
+    /** Links inside are removed, not followed. */
     private fun deleteFiles(id: String) {
         if (!Transcripts.isSessionId(id)) return
         val rootfs = rootfs()
@@ -244,7 +223,6 @@ class ChatController private constructor(private val context: Context) {
         prefs.edit { putString(KEY_USAGE, reported.toJson()) }
     }
 
-    /** Stops every turn and ends every Claude Code process, e.g. when the user exits from the notification. */
     fun close() = conversations.closeAll()
 
     private fun publish() {
@@ -277,7 +255,6 @@ class ChatController private constructor(private val context: Context) {
         fun get(context: Context): ChatController =
             instance ?: synchronized(this) { instance ?: ChatController(context.applicationContext).also { instance = it } }
 
-        /** The chat if it was opened, without creating it. */
         fun existing(): ChatController? = instance
     }
 }

@@ -1,9 +1,5 @@
 package io.github.xlulx.pagurus.ui
 
-/**
- * What Settings shows after "Run test" ran `pagurus-selftest`: its first line (backend, rootfs, app), then
- * "All checks passed." or only the checks that failed, with their output.
- */
 internal object SelftestReport {
     const val COMMAND = "/usr/local/bin/pagurus-selftest"
     const val TIMEOUT_SECONDS = 180L

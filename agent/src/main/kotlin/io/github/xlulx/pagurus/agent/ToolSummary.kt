@@ -2,9 +2,7 @@ package io.github.xlulx.pagurus.agent
 
 import org.json.JSONObject
 
-/** How a tool call reads in the chat: its target on one line, and its details. */
 object ToolSummary {
-    /** What the call acts on: a command, a file, a pattern, a URL. Null when unknown. */
     fun target(name: String, input: JSONObject?): String? {
         if (input == null) return null
         val key = TARGET_KEYS[name] ?: TARGET_KEYS.values.firstOrNull { input.has(it) }
@@ -12,7 +10,6 @@ object ToolSummary {
         return value.lineSequence().first().let { if (it.length < value.length) "$it …" else it }
     }
 
-    /** The lines to show when the card is opened. */
     fun details(name: String, input: JSONObject?, output: String?): List<DetailLine> = buildList {
         when (name) {
             "Edit" -> if (input != null) addDiff(input.optString("old_string"), input.optString("new_string"))

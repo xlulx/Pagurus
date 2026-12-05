@@ -106,10 +106,6 @@ import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
 
-/**
- * The chat pane: header, entries, and the message box or the oldest permission card. The header's ⋮ opens a menu
- * with New chat and Conversations; Conversations lists earlier conversations in place of the chat until ✕ or back.
- */
 @Composable
 fun ChatPane(
     state: ChatState,
@@ -120,7 +116,6 @@ fun ChatPane(
     atLimit: Boolean = false,
     options: ChatOptions = ChatOptions(),
     usage: AccountUsage? = null,
-    /** Whether choosing "Accept everything" asks first (the first time). */
     warnBeforeBypass: Boolean = false,
 ) {
     var listing by rememberSaveable { mutableStateOf(false) }
@@ -215,10 +210,8 @@ fun ChatPane(
 }
 
 /**
- * Top-to-bottom list, like the Claude app's: a sent message slides to the top and the room below the last turn
- * shrinks as the reply grows, so nothing above moves. No following past the screen (↓ instead). If the chat gets
- * shorter while its end shows (keyboard), the end stays in view in the same frame. Opening a conversation shows
- * its end.
+ * A sent message slides to the top; the room below the last turn shrinks as the reply grows, so nothing above
+ * moves. No following past the screen (↓ instead).
  */
 @Composable
 private fun ChatList(state: ChatState, items: List<ChatItem>, actions: ChatActions, modifier: Modifier = Modifier) {
@@ -227,13 +220,10 @@ private fun ChatList(state: ChatState, items: List<ChatItem>, actions: ChatActio
     val density = LocalDensity.current
     val spacing = with(density) { ENTRY_SPACING.roundToPx() }
     val padding = with(density) { LIST_PADDING.roundToPx() }
-    // The measured height of each entry, for the room below the last turn.
     val heights = remember { mutableStateMapOf<String, Int>() }
     val track = remember { ListTrack() }
-    // The message the latest turn starts with, kept at the top while its reply comes in.
     val lastSent = items.lastOrNull { it is ChatItem.UserMessage && !it.sentWhileWorking }?.key
     if (track.fresh) {
-        // First shown: a turn that was just sent is pinned; an earlier conversation shows its end.
         track.fresh = false
         track.session = state.sessionId
         track.lastSent = lastSent
@@ -266,8 +256,7 @@ private fun ChatList(state: ChatState, items: List<ChatItem>, actions: ChatActio
                 (viewport - 2 * padding - tail).coerceAtLeast(0)
             }
         }
-        // The keyboard (or anything else) made the chat shorter while its end was shown: keep the end in view by
-        // scrolling as far as the room below the last turn does not shrink with it. Jumping to the end instead
+        // The chat got shorter (keyboard) while its end showed: keep the end in view. Jumping to the end instead
         // moved a pinned turn up past the list's padding.
         if (viewport != track.viewport) {
             val scroll = (track.viewport - viewport) - (track.room - room)
@@ -297,7 +286,6 @@ private fun ChatList(state: ChatState, items: List<ChatItem>, actions: ChatActio
         LaunchedEffect(below) {
             if (!below) unseen = false
         }
-        // A message just sent slides to the top.
         LaunchedEffect(pinned) {
             val index = items.indexOfFirst { it.key == pinned }
             if (pinned != null && index >= 0) {
@@ -341,7 +329,6 @@ private fun ChatList(state: ChatState, items: List<ChatItem>, actions: ChatActio
     }
 }
 
-/** What the chat list remembers between frames without causing them. */
 private class ListTrack {
     var fresh = true
     var session: String? = null
@@ -357,7 +344,6 @@ private val ENTRY_SPACING = 6.dp
 private val LIST_PADDING = 8.dp
 private const val ENTRY_FADE_MS = 220
 
-/** ↓ over the end of the chat; a dot when new output came while scrolled up. */
 @Composable
 private fun ScrollToEndButton(unseen: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(modifier) {
@@ -375,7 +361,6 @@ private fun ScrollToEndButton(unseen: Boolean, onClick: () -> Unit, modifier: Mo
     }
 }
 
-/** "Sonnet ▾" over "High · Ask first": the conversation's model, effort and permission mode. */
 @Composable
 private fun ChatHeading(state: ChatState, options: ChatOptions, modifier: Modifier, onClick: () -> Unit) {
     val description = stringResource(R.string.chat_options)
@@ -404,7 +389,6 @@ private fun ChatHeading(state: ChatState, options: ChatOptions, modifier: Modifi
     }
 }
 
-/** Copy text per finished turn, keyed by its last reply: the turn's replies as Markdown. */
 internal fun turnCopies(items: List<ChatItem>, working: Boolean): Map<String, String> {
     val copies = mutableMapOf<String, String>()
     val turns = mutableListOf<MutableList<ChatItem.AssistantText>>(mutableListOf())
@@ -423,7 +407,6 @@ internal fun turnCopies(items: List<ChatItem>, working: Boolean): Map<String, St
     return copies
 }
 
-/** One entry; [sendNow] is set on the last queued message, [copy] on the last reply of a finished turn. */
 @Composable
 private fun ChatEntry(item: ChatItem, sendNow: (() -> Unit)? = null, copy: String? = null) {
     when (item) {
@@ -431,7 +414,6 @@ private fun ChatEntry(item: ChatItem, sendNow: (() -> Unit)? = null, copy: Strin
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
                 shape = RoundedCornerShape(16.dp),
-                // A queued message is faded until Claude Code hands it to the agent.
                 modifier = Modifier.widthIn(max = 560.dp).padding(start = 40.dp).alpha(if (item.queued) 0.55f else 1f),
             ) {
                 SelectionContainer {
@@ -476,7 +458,6 @@ private fun ThinkingEntry(item: ChatItem.Thinking) {
     }
 }
 
-/** A tool call on one line: tool, target and result. Tapping shows its output or diff. */
 @Composable
 private fun ToolCard(item: ChatItem.ToolCall) {
     var open by rememberSaveable(item.key) { mutableStateOf(false) }
@@ -525,7 +506,6 @@ private fun ToolStateMark(state: ToolState) {
     }
 }
 
-/** Monospaced lines, coloured like a diff; scrolls sideways rather than wrapping. */
 @Composable
 private fun DetailLines(lines: List<DetailLine>, modifier: Modifier = Modifier) {
     val added = Color(0xFF2E7D32)
@@ -550,7 +530,6 @@ private fun DetailLines(lines: List<DetailLine>, modifier: Modifier = Modifier) 
     }
 }
 
-/** Takes the message box's place while the agent waits for an answer. */
 @Composable
 private fun PermissionCard(request: AgentEvent.PermissionRequest, waiting: Int, actions: ChatActions) {
     var denying by rememberSaveable(request.requestId) { mutableStateOf(false) }
@@ -594,7 +573,6 @@ private fun PermissionCard(request: AgentEvent.PermissionRequest, waiting: Int, 
     }
 }
 
-/** What a permission request shows of the call: the command, the change or the target. */
 internal fun permissionPreview(toolName: String, input: JSONObject): List<DetailLine> = when (toolName) {
     "Bash" -> input.optString("command").lines().map { DetailLine("$ $it", DetailLine.Kind.COMMAND) }
     "Edit", "MultiEdit", "Write" -> buildList {
@@ -607,7 +585,6 @@ internal fun permissionPreview(toolName: String, input: JSONObject): List<Detail
 
 private const val PREVIEW_LINES = 40
 
-/** "Queued", and "Send now" under the last queued message. */
 @Composable
 private fun QueuedLine(sendNow: (() -> Unit)?) {
     Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -629,10 +606,6 @@ private fun QueuedLine(sendNow: (() -> Unit)?) {
     }
 }
 
-/**
- * A rounded field (up to six lines) and one button: send, or stop while working with an empty box; messages sent
- * while working are queued.
- */
 @Composable
 private fun MessageBox(text: String, working: Boolean, canStart: Boolean, actions: ChatActions) {
     val stop = working && text.isBlank()
@@ -699,7 +672,6 @@ internal fun sendsOnEnter(shift: Boolean, physicalKeyboard: Boolean): Boolean = 
 private fun isPhysicalKeyboard(event: android.view.KeyEvent): Boolean =
     InputDevice.getDevice(event.deviceId)?.let { !it.isVirtual } ?: false
 
-/** A chat with every kind of entry, for previews and screenshots. */
 internal fun sampleChat(): ChatState {
     val bash = JSONObject().put("command", "npm test").put("description", "Run the tests")
     val edit = JSONObject().put("file_path", "/root/sum/src/sum.js").put("old_string", "return a - b").put("new_string", "return a + b")
@@ -721,7 +693,6 @@ internal fun sampleChat(): ChatState {
     return state
 }
 
-/** A finished turn whose reply uses Markdown, for previews and screenshots. */
 internal fun markdownChat(): ChatState {
     val reply = """
         |Found it: `sum` subtracts instead of adding.

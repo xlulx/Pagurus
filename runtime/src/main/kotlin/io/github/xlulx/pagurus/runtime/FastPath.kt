@@ -59,7 +59,6 @@ object FastPath {
         return if (fast > 0) null else "the library answered no calls"
     }
 
-    /** What [GUEST_CHECK_LOG] holds after a check. */
     fun checkLog(result: FastPathCheck.Result, output: String): String = buildString {
         append("Pagurus fast path check\n")
         append("result: ${if (result.passed) "passed" else "failed"}\n")
@@ -87,7 +86,6 @@ object FastPath {
 
 /** Whether the fast path is used, as Settings shows it; [id] is what the guest sees in PAGURUS_FASTPATH. */
 sealed class FastPathStatus(val id: String) {
-    /** The user turned it off. */
     data object Off : FastPathStatus("off")
 
     /** Not checked yet for this app, library and rootfs; plain proot until then. */
@@ -95,7 +93,6 @@ sealed class FastPathStatus(val id: String) {
 
     data object On : FastPathStatus("on")
 
-    /** The check failed: plain proot. */
     data class Failed(val reason: String) : FastPathStatus("failed")
 }
 
@@ -114,7 +111,6 @@ class FastPathCheck(private val file: File) {
         }
     }
 
-    /** The result for [id], or null when there is none for it. */
     fun resultFor(id: String): Result? = read()?.takeIf { it.id == id }
 
     fun write(result: Result) {

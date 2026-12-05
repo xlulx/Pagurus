@@ -5,12 +5,10 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 
-/** A past conversation that can be opened again and continued with `--resume`. */
 data class SessionSummary(
     val id: String,
     /** Its title, or the start of its first message. */
     val title: String,
-    /** When it was last written to, in milliseconds since the epoch. */
     val lastActivity: Long,
 )
 
@@ -19,25 +17,21 @@ data class SessionSummary(
  * Undocumented format, read leniently, in file order (rewound branches show too).
  */
 object Transcripts {
-    /** Where the transcripts of conversations started in [cwd] are, in [home] in the guest's [rootfs]. */
     fun directory(rootfs: File, home: String, cwd: String = home): File =
         File(rootfs, "${home.removePrefix("/")}/.claude/projects/${projectKey(cwd)}")
 
     /** Each conversation's own folder, where it runs: `~/agents/<id>`. Deleted with the conversation. */
     fun folder(home: String, id: String): String = "$home/$FOLDERS/$id"
 
-    /** Whether [id] looks like a session id: no path in it. */
     fun isSessionId(id: String): Boolean = SESSION_FILE.matches("$id.jsonl")
 
     /** Where [id]'s transcript is: its folder's project, or the home's (conversations from before folders). */
     fun directoryOf(rootfs: File, home: String, id: String): File? =
         listOf(directory(rootfs, home, folder(home, id)), directory(rootfs, home)).firstOrNull { File(it, "$id.jsonl").isFile }
 
-    /** Where conversation [id] runs again: its folder if it started there, otherwise the home. */
     fun cwdOf(rootfs: File, home: String, id: String): String =
         if (File(directory(rootfs, home, folder(home, id)), "$id.jsonl").isFile) folder(home, id) else home
 
-    /** Every conversation, most recent first: those in the home's project and each in its folder's. */
     fun listAll(rootfs: File, home: String): List<SessionSummary> {
         val projects = directory(rootfs, home).parentFile!!
         val prefix = projectKey(folder(home, ""))
@@ -53,13 +47,12 @@ object Transcripts {
     /** Claude Code's name for a working directory: every character but letters and digits becomes '-'. */
     fun projectKey(cwd: String): String = cwd.replace(NOT_ALPHANUMERIC, "-")
 
-    /** The conversations in [directory], most recent first. Conversations without a message are left out. */
+    /** Conversations without a message are left out. */
     fun list(directory: File): List<SessionSummary> {
         val files = directory.listFiles { file -> file.isFile && SESSION_FILE.matches(file.name) } ?: return emptyList()
         return files.mapNotNull(::summary).sortedByDescending { it.lastActivity }
     }
 
-    /** The conversation in [file], or null when it has no message from the user. */
     fun summary(file: File): SessionSummary? {
         var customTitle: String? = null
         var aiTitle: String? = null
@@ -85,7 +78,6 @@ object Transcripts {
         return SessionSummary(file.name.removeSuffix(".jsonl"), title.take(MAX_TITLE), file.lastModified())
     }
 
-    /** Reads the conversation [id] in [directory] back into a chat, or null when there is none. */
     fun load(directory: File, id: String): ChatState? {
         if (!SESSION_FILE.matches("$id.jsonl")) return null
         val file = File(directory, "$id.jsonl")
@@ -97,7 +89,6 @@ object Transcripts {
         }
     }
 
-    /** Deletes [id]'s transcript and the folder beside it; true if the transcript existed. */
     fun delete(directory: File, id: String): Boolean {
         if (!SESSION_FILE.matches("$id.jsonl")) return false
         File(directory, id).takeIf { it.isDirectory }?.deleteRecursively()
@@ -117,7 +108,6 @@ object Transcripts {
         return true
     }
 
-    /** Builds the chat of session [id] from the lines of its transcript. */
     fun read(lines: Sequence<String>, id: String): ChatState {
         var state = ChatState()
         var model: String? = null

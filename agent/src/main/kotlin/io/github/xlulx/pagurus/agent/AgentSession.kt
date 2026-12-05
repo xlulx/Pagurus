@@ -3,16 +3,13 @@ package io.github.xlulx.pagurus.agent
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
-/** How to start a chat session; see [ClaudeCode.chatCommand]. */
 data class ChatOptions(
     /** A model alias such as "sonnet", or a full model name; null for Claude Code's default. */
     val model: String? = null,
     val permissionMode: PermissionMode = PermissionMode.MANUAL,
     /** One of [ClaudeCode.EFFORTS]; null for the model's default. Only taken at start. */
     val effort: String? = null,
-    /** A session to continue, from [AgentEvent.SessionStarted.sessionId]. */
     val resume: String? = null,
-    /** Added to the end of Claude Code's own system prompt, e.g. [EnvironmentPrompt.text]. */
     val appendSystemPrompt: String? = null,
     /**
      * Whether [PermissionMode.BYPASS] may be used: Claude Code refuses it as root, so only where the agent runs as a
@@ -21,7 +18,6 @@ data class ChatOptions(
     val bypassAllowed: Boolean = false,
     /** The guest user's home; with it, each conversation runs in its own folder ([Transcripts.folder]). */
     val home: String? = null,
-    /** The id a new conversation starts with (`--session-id`). */
     val sessionId: String? = null,
     /** Where Claude Code runs, made if missing; null for the guest's default. */
     val cwd: String? = null,
@@ -70,7 +66,6 @@ class AgentSession private constructor(
 
     fun send(text: String) = write(AgentInput.userMessage(text))
 
-    /** Lets the tool run; with [forSession], also for calls like it for the rest of the session. */
     fun allow(request: AgentEvent.PermissionRequest, forSession: Boolean = false) = write(
         AgentInput.allow(request.requestId, request.input, if (forSession) AgentInput.sessionRules(request.suggestions) else null),
     )
@@ -97,7 +92,6 @@ class AgentSession private constructor(
         }, "agent-session-close").apply { isDaemon = true }.start()
     }
 
-    /** Waits for the session to end; for tests. */
     internal fun join(timeoutMs: Long) = reader.join(timeoutMs)
 
     private fun nextRequestId() = "pagurus-${requestIds.incrementAndGet()}"
@@ -115,7 +109,6 @@ class AgentSession private constructor(
         private const val KEPT_LINES = 20
         private const val CLOSE_GRACE_MS = 5_000L
 
-        /** Starts Claude Code through [shell]. Blocks while the process starts. */
         fun start(shell: GuestShell, options: ChatOptions, onEvent: (AgentEvent) -> Unit): AgentSession =
             AgentSession(shell.start(ClaudeCode.chatCommand(options)), onEvent)
     }

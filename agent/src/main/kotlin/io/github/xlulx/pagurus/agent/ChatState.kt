@@ -2,9 +2,7 @@ package io.github.xlulx.pagurus.agent
 
 import org.json.JSONObject
 
-/** One entry in the chat. */
 sealed interface ChatItem {
-    /** Stable within a chat; used as the list key. */
     val key: String
 
     /** Set for what a subagent did inside the tool call with this id. */
@@ -13,9 +11,7 @@ sealed interface ChatItem {
     data class UserMessage(
         override val key: String,
         val text: String,
-        /** Sent while the agent was working. */
         val sentWhileWorking: Boolean = false,
-        /** Claude Code has given it to the agent. */
         val delivered: Boolean = true,
     ) : ChatItem {
         override val parentToolUseId: String? get() = null
@@ -24,7 +20,6 @@ sealed interface ChatItem {
         val queued: Boolean get() = sentWhileWorking && !delivered
     }
 
-    /** Assistant text; [streaming] until Claude Code sends the whole block. */
     data class AssistantText(
         override val key: String,
         val messageId: String,
@@ -45,7 +40,6 @@ sealed interface ChatItem {
         override val key: String,
         val toolUseId: String,
         val name: String,
-        /** Null while the input is streaming. */
         val input: JSONObject?,
         val state: ToolState,
         val output: String? = null,
@@ -65,27 +59,21 @@ enum class TaskStatus { PENDING, IN_PROGRESS, COMPLETED }
 /** A task of the agent's task list; [activeForm] is what it shows while in progress, e.g. "Running tests". */
 data class AgentTask(val id: String, val subject: String, val activeForm: String?, val status: TaskStatus)
 
-/** The chat, built from [AgentEvent]s by [reduce]; immutable. */
 data class ChatState(
     val items: List<ChatItem> = emptyList(),
     /** Permission requests waiting for the user, oldest first. */
     val permissions: List<AgentEvent.PermissionRequest> = emptyList(),
-    /** True from sending a message until the turn ends. */
     val working: Boolean = false,
     val sessionId: String? = null,
     /** Where Claude Code runs this conversation, once known (it resumes there). */
     val cwd: String? = null,
     val model: String? = null,
     val permissionMode: PermissionMode? = null,
-    /** The effort the conversation last ran with, when known (from its transcript). */
     val effort: String? = null,
-    /** How full the context window was after the last turn. */
     val context: ContextUsage? = null,
-    /** The agent's task list, from its task tools; see [TASK_TOOLS]. */
     val tasks: List<AgentTask> = emptyList(),
     /** Set when the usage limit was hit, until the next turn starts. */
     val rateLimited: AgentEvent.RateLimit? = null,
-    /** False once Claude Code has exited. */
     val running: Boolean = true,
     private val nextKey: Int = 0,
 ) {
@@ -105,16 +93,13 @@ data class ChatState(
             tasks = if (tasks.isNotEmpty() && tasks.all { it.status == TaskStatus.COMPLETED }) emptyList() else tasks,
         )
 
-    /** Messages waiting in Claude Code's queue, oldest first. */
     val queued: List<ChatItem.UserMessage> get() = items.filterIsInstance<ChatItem.UserMessage>().filter { it.queued }
 
     fun permissionModeChanged(mode: PermissionMode): ChatState = copy(permissionMode = mode)
 
-    /** Something went wrong outside Claude Code, e.g. it could not start. */
     fun failed(message: String): ChatState =
         finishStreaming().copy(working = false, permissions = emptyList()).let { it.add(ChatItem.Notice(it.key(), message, isError = true)) }
 
-    /** The user answered [requestId]; a denied tool shows as such. */
     fun permissionAnswered(requestId: String, allowed: Boolean): ChatState {
         val request = permissions.firstOrNull { it.requestId == requestId } ?: return this
         val next = copy(permissions = permissions - request)
@@ -122,7 +107,6 @@ data class ChatState(
         return next.updateTool(request.toolUseId) { it.copy(state = ToolState.DENIED) }
     }
 
-    /** Marks a tool call as denied, e.g. when reading it back from a transcript. */
     internal fun toolDenied(toolUseId: String): ChatState = updateTool(toolUseId) { it.copy(state = ToolState.DENIED) }
 
     /** A chat read back from session [id]'s transcript: nothing runs until the next message resumes it. */
@@ -322,11 +306,9 @@ data class ChatState(
         }
     }
 
-    /** Nothing is waiting in a queue any more, e.g. once Claude Code has exited. */
     private fun allDelivered(): ChatState =
         copy(items = items.map { if (it is ChatItem.UserMessage && !it.delivered) it.copy(delivered = true) else it })
 
-    /** Ends any streaming that will not finish, e.g. after an interrupt. */
     private fun finishStreaming(): ChatState = copy(
         items = items.map {
             when (it) {

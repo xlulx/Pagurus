@@ -24,7 +24,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 
-/** The look of the header's panels and of the ⋮ menu: soft corners, a thin outline, a light shadow. */
 @Composable
 fun PanelSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Surface(
@@ -37,10 +36,6 @@ fun PanelSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit)
     )
 }
 
-/**
- * A panel that grows down from below its anchor, the layout it is placed in ([anchorHeight] high), aligned with
- * its start or end ([alignment]). It scrolls when taller than the screen allows; a tap outside or back closes it.
- */
 @Composable
 fun HeaderPanel(
     anchorHeight: Int,
@@ -69,5 +64,4 @@ fun HeaderPanel(
 
 private val PANEL_GAP = 4.dp
 
-/** The panel stops this far down the screen and scrolls instead. */
 private const val MAX_SCREEN_FRACTION = 0.75f

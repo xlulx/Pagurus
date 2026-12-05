@@ -51,10 +51,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** How the conversation list groups conversations by their last activity. */
 enum class DateGroup { TODAY, YESTERDAY, PREVIOUS_7_DAYS, OLDER }
 
-/** [items] (most recent first) in date groups, in order; empty groups are left out. */
 internal fun conversationGroups(
     items: List<SessionSummary>,
     now: Long = System.currentTimeMillis(),
@@ -73,10 +71,6 @@ internal fun conversationGroups(
     return items.groupBy(::group).toSortedMap().map { (group, list) -> group to list }
 }
 
-/**
- * Earlier conversations by date with their status, in place of the chat; long press to rename or delete unless
- * working.
- */
 @Composable
 fun ConversationsScreen(
     list: ConversationList,
@@ -142,7 +136,6 @@ fun ConversationsScreen(
     }
 }
 
-/** A conversation in the list, with a menu on long press. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ConversationRow(
@@ -236,7 +229,6 @@ private val DateGroup.label: Int
         DateGroup.OLDER -> R.string.chat_older
     }
 
-/** A spinner while the agent works; a dot when it waits for permission or finished unseen. */
 @Composable
 private fun StatusMark(status: ConversationStatus) {
     val description = stringResource(

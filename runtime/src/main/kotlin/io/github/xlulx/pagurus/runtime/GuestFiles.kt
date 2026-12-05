@@ -29,7 +29,6 @@ object GuestFiles {
     fun writeFile(rootfs: File, guestPath: String, content: ByteArray) =
         installFile(File(rootfs, guestPath.removePrefix("/")), content, executable = false)
 
-    /** Adds the fast path library to /etc/ld.so.preload, or removes it; other lines stay. */
     fun writePreload(rootfs: File, enabled: Boolean) {
         val file = File(rootfs, "etc/ld.so.preload")
         val path = file.toPath()

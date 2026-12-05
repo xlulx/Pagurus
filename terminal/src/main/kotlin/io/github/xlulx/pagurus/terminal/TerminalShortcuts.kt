@@ -2,12 +2,10 @@ package io.github.xlulx.pagurus.terminal
 
 import android.view.KeyEvent
 
-/** App shortcuts on a physical keyboard. Everything else goes to the shell. */
 enum class TerminalShortcut {
     NEW_TAB, CLOSE_TAB, NEXT_TAB, PREVIOUS_TAB, COPY, PASTE, FONT_BIGGER, FONT_SMALLER, FONT_RESET;
 
     companion object {
-        /** The shortcut for a key press, or null to let the shell have it. */
         fun of(keyCode: Int, ctrl: Boolean, shift: Boolean, alt: Boolean): TerminalShortcut? {
             if (!ctrl || alt) return null
             return when {
@@ -28,7 +26,6 @@ enum class TerminalShortcut {
     }
 }
 
-/** Terminal font size in sp, kept within readable bounds. */
 object FontSize {
     const val DEFAULT = 14
     const val MIN = 6

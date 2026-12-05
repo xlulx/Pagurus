@@ -22,7 +22,6 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** A long-running step, shown while it runs. */
 sealed interface Busy {
     data object Checking : Busy
     data class Downloading(val done: Long, val total: Long) : Busy
@@ -32,10 +31,8 @@ sealed interface Busy {
     data object Removing : Busy
 }
 
-/** The Linux environment as the screens show it. */
 data class LinuxUiState(
     val installedVersion: String? = null,
-    /** A newer rootfs version in the catalog. */
     val update: String? = null,
     /** Null until Settings asks. */
     val fastPath: FastPathStatus? = null,
@@ -43,10 +40,6 @@ data class LinuxUiState(
     val output: String = "",
 )
 
-/**
- * Installing, testing and removing the Linux environment, shared by Settings and the terminal pane's "install
- * Linux" card.
- */
 class LinuxController(val environment: LinuxEnvironment, private val scope: CoroutineScope) {
     var state by mutableStateOf(LinuxUiState(environment.installer.installed()?.version))
         private set
@@ -54,7 +47,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
     /** Set by [rememberLinuxController]: opens the system file picker. */
     internal var pickArchive: () -> Unit = {}
 
-    /** Set by [rememberLinuxController]: closes terminals and conversations, which use the rootfs. Main thread. */
+    /** Set by [rememberLinuxController]. Main thread. */
     internal var stopSessions: () -> Unit = {}
 
     private var checkedForUpdate = false
@@ -63,10 +56,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
         setUpUser()
     }
 
-    /**
-     * Gets the rootfs's user ready in the background (the first time, root's home moves into the user's), so that
-     * opening a terminal does not wait for it.
-     */
+    /** In the background, so a terminal doesn't wait for it (the first time, root's home moves into the user's). */
     private fun setUpUser() {
         if (environment.installer.installed() == null) return
         scope.launch(Dispatchers.IO) {
@@ -78,7 +68,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
         }
     }
 
-    /** Looks in the catalog for a newer rootfs, once; offline it quietly does nothing. */
+    /** Once; offline it quietly does nothing. */
     fun checkForUpdate() {
         if (checkedForUpdate || state.installedVersion == null) return
         checkedForUpdate = true
@@ -89,10 +79,6 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
         }
     }
 
-    /**
-     * Shows whether the fast path is used, running its check first if it has not run; [recheck] forgets the last
-     * result first.
-     */
     fun refreshFastPath(recheck: Boolean = false) {
         if (state.installedVersion == null) return
         state = state.copy(fastPath = if (recheck) FastPathStatus.Checking else environment.fastPathStatus())
@@ -109,13 +95,9 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
         }
     }
 
-    /** After the user turned the fast path on or off: turning it on checks it again. */
     fun fastPathChanged(enabled: Boolean) = refreshFastPath(recheck = enabled)
 
-    /**
-     * Replaces the rootfs with the catalog's newer one. The home folder stays; terminals and conversations are
-     * closed just before the swap.
-     */
+    /** The home folder stays; terminals and conversations close just before the swap. */
     fun update() = work(Busy.Checking) {
         val rootfs = environment.latestRootfs() ?: throw IOException("the components catalog cannot be read")
         state = state.copy(busy = Busy.Downloading(0, rootfs.size))
@@ -128,7 +110,6 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
         "Updated to rootfs ${installed.version} (${installed.sha256.take(12)}…)"
     }
 
-    /** Downloads the current rootfs from the components catalog and installs it. */
     fun install() = work(Busy.Checking) {
         val rootfs = environment.rootfsComponent()
         state = state.copy(busy = Busy.Downloading(0, rootfs.size))
@@ -151,7 +132,6 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
         "Installed rootfs ${installed.version} (${installed.sha256.take(12)}…)"
     }
 
-    /** Runs `pagurus-selftest`; the output says whether every check passed, or shows the ones that failed. */
     fun runTest() = work(Busy.Running) {
         val process = environment.start(listOf(SelftestReport.COMMAND))
         process.outputStream.close()
@@ -192,7 +172,6 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
     }
 }
 
-/** The Linux environment with the user's settings. */
 fun linuxEnvironment(context: Context): LinuxEnvironment =
     LinuxEnvironment(
         context,

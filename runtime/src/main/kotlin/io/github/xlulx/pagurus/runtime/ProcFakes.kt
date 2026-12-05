@@ -30,7 +30,6 @@ object ProcFakes {
         Fake("/proc/sys/vm/overcommit_memory", "overcommit_memory", "0\n"),
     )
 
-    /** Writes the fakes for unreadable paths into [dir] and returns proot bind specs (`HOST:GUEST`) for them. */
     fun binds(dir: File, readable: (String) -> Boolean = ::canRead): List<String> {
         val missing = ALL.filterNot { readable(it.guestPath) }
         if (missing.isEmpty()) return emptyList()

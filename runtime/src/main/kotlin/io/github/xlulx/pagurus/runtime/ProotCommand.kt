@@ -8,11 +8,8 @@ import java.io.File
  * library needs (see [FastPath]).
  */
 data class ProotCommand(
-    /** libproot.so in the app's native library directory. */
     val proot: File,
-    /** libproot-loader.so next to it. */
     val loader: File,
-    /** A private, writable directory for proot's own temporary files. */
     val tmpDir: File,
     val rootfs: File,
     val user: GuestUser = GuestUser.ROOT,
@@ -34,7 +31,6 @@ data class ProotCommand(
 
     private val fastPathKey: String by lazy { FastPath.key(rootfs.path, binds) }
 
-    /** The full command line: proot, its options, then [command] inside the guest. */
     fun argv(command: List<String>): List<String> = buildList {
         add(proot.path)
         add("--kill-on-exit")
@@ -57,7 +53,6 @@ data class ProotCommand(
         addAll(command)
     }
 
-    /** Environment changes for the proot process itself (not the guest). */
     fun hostEnv(base: Map<String, String>): Map<String, String> = buildMap {
         putAll(base)
         // Android or a parent process may set these; they must not reach proot.

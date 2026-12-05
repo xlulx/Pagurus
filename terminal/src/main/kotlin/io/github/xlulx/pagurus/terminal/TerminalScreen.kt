@@ -49,7 +49,6 @@ import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
 
-/** A key in the rows above the soft keyboard; [icon] replaces the label where set. */
 sealed interface ExtraKey {
     val label: String
     val icon: Int? get() = null
@@ -59,7 +58,6 @@ sealed interface ExtraKey {
     data class Modifier(override val label: String, val ctrl: Boolean) : ExtraKey
 
     companion object {
-        /** Two rows of seven, the arrows grouped as on a keyboard. */
         val ROWS = listOf(
             listOf(
                 Code("ESC", KeyEvent.KEYCODE_ESCAPE),
@@ -83,7 +81,6 @@ sealed interface ExtraKey {
     }
 }
 
-/** The terminal: tabs on top, the current tab's screen, and extra keys. */
 @Composable
 fun TerminalScreen(
     onNewTab: () -> Unit,
@@ -181,7 +178,6 @@ fun TerminalScreen(
     }
 }
 
-/** The tabs as pills, each with its close button, and the new tab button at the end. */
 @Composable
 private fun TabRow(tabs: List<TerminalTab>, selected: Int, palette: TerminalPalette, onNewTab: () -> Unit) {
     Row(
@@ -232,7 +228,6 @@ private fun TabPill(tab: TerminalTab, selected: Boolean, palette: TerminalPalett
     }
 }
 
-/** What the terminal shows without tabs. */
 @Composable
 private fun EmptyTerminal(palette: TerminalPalette, onNewTab: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -257,7 +252,6 @@ private fun EmptyTerminal(palette: TerminalPalette, onNewTab: () -> Unit, modifi
     }
 }
 
-/** The extra keys: two rows of equal keys; CTRL and ALT stay lit while on. */
 @Composable
 private fun ExtraKeys(ctrl: Boolean, alt: Boolean, palette: TerminalPalette, onKey: (ExtraKey) -> Unit) {
     Column(
@@ -303,7 +297,6 @@ private fun spToPx(context: Context, sp: Int): Int = Math.round(
     TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp.toFloat(), context.resources.displayMetrics),
 )
 
-/** Clipboard access for the terminal. */
 internal object TerminalTabsClipboard {
     fun copy(context: Context, text: String) {
         val clipboard = context.getSystemService(android.content.ClipboardManager::class.java) ?: return
@@ -317,7 +310,7 @@ internal object TerminalTabsClipboard {
     }
 }
 
-/** The Termux view, set up for the app. Text size first: setTypeface() before it crashed (no renderer yet). */
+/** Text size first: setTypeface() before it crashed (no renderer yet). */
 internal fun createTerminalView(context: Context, client: TerminalViewClient, textSizePx: Int): TerminalView =
     TerminalView(context, null).apply {
         setTextSize(textSizePx)
@@ -327,7 +320,6 @@ internal fun createTerminalView(context: Context, client: TerminalViewClient, te
         keepScreenOn = true
     }
 
-/** Connects Termux's view to the app: keyboard, modifiers, shortcuts, zoom. */
 internal class PagurusViewClient(
     private val context: Context,
     private val readCtrl: () -> Boolean,

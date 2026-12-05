@@ -6,7 +6,6 @@ object NativeInfo {
 
     private external fun nativeDescribe(): String
 
-    /** A one-line description of the native library, or why it did not load. */
     fun describe(): String = loaded.fold(
         onSuccess = { nativeDescribe() },
         onFailure = { "native library not loaded: ${it.message}" },
