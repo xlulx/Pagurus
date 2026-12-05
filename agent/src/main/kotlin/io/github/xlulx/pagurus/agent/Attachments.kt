@@ -47,10 +47,20 @@ object Attachments {
     /** [text] followed by the attached files' paths, one per line. */
     fun message(text: String, paths: List<String>): String {
         if (paths.isEmpty()) return text
-        val list = paths.joinToString("\n", prefix = "Attached files:\n")
+        val list = paths.joinToString("\n", prefix = HEADER)
         return if (text.isBlank()) list else "${text.trimEnd()}\n\n$list"
     }
 
+    /** What the user wrote, and the files [message] lists after it (see [message]). */
+    fun split(message: String): Pair<String, List<String>> {
+        val at = if (message.startsWith(HEADER)) 0 else message.lastIndexOf("\n\n$HEADER").takeIf { it >= 0 }?.plus(2)
+        if (at == null) return message to emptyList()
+        val paths = message.substring(at + HEADER.length).lines()
+        if (paths.any { !it.startsWith("/") }) return message to emptyList()
+        return message.substring(0, at).trimEnd() to paths
+    }
+
+    private const val HEADER = "Attached files:\n"
     private const val MAX_NAME = 120
     private val CONTROL = Regex("[\\p{Cntrl}]")
 }

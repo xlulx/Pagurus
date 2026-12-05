@@ -185,4 +185,13 @@ class TranscriptsTest {
         assertFalse(Transcripts.isSessionId("../../../../etc/passwd-is-36-chars-x"))
         assertTrue(Transcripts.listAll(File(dir, "none"), home).isEmpty())
     }
+
+    @Test
+    fun `a conversation that began with only files is named after them`() {
+        val id = "44444444-4444-4444-4444-444444444444"
+        val text = Attachments.message("", listOf("/home/pagurus/agents/$id/attachments/a.png", "/home/pagurus/agents/$id/attachments/b.txt"))
+        val line = JSONObject().put("type", "user").put("message", JSONObject().put("role", "user").put("content", text))
+        File(dir, "$id.jsonl").writeText("$line\n")
+        assertEquals("a.png, b.txt", Transcripts.list(dir).single().title)
+    }
 }

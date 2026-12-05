@@ -48,6 +48,16 @@ class AttachmentsTest {
     }
 
     @Test
+    fun `a message splits back into its text and files`() {
+        val paths = listOf("/home/pagurus/agents/x/attachments/a.png", "/home/pagurus/agents/x/attachments/b c.txt")
+        assertEquals("look" to paths, Attachments.split(Attachments.message("look", paths)))
+        assertEquals("" to paths, Attachments.split(Attachments.message("", paths)))
+        assertEquals("just text" to emptyList<String>(), Attachments.split("just text"))
+        val written = "My notes\n\nAttached files:\nnot a path"
+        assertEquals(written to emptyList<String>(), Attachments.split(written))
+    }
+
+    @Test
     fun `a file is copied into a folder the shell makes`() {
         val target = Attachments.dir(File(dir, "agents/x").path)
         Attachments.copy(shell, target, "it's a \"file\" (1).txt", "hello\n".byteInputStream())

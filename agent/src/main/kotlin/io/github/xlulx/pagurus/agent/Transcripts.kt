@@ -74,7 +74,9 @@ internal object Transcripts {
             return null
         }
         val message = firstMessage ?: return null
-        val title = customTitle ?: aiTitle ?: message.lineSequence().first { it.isNotBlank() }.trim()
+        val (text, files) = Attachments.split(message)
+        val written = text.ifBlank { files.joinToString(", ") { it.substringAfterLast('/') } }
+        val title = customTitle ?: aiTitle ?: written.lineSequence().first { it.isNotBlank() }.trim()
         return SessionSummary(file.name.removeSuffix(".jsonl"), title.take(MAX_TITLE), file.lastModified())
     }
 
