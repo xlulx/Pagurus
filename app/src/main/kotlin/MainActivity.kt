@@ -50,6 +50,7 @@ import io.github.xlulx.pagurus.ui.SplitPanes
 import io.github.xlulx.pagurus.ui.TerminalPane
 import io.github.xlulx.pagurus.ui.pagerPageFocus
 import io.github.xlulx.pagurus.ui.rememberAgentController
+import io.github.xlulx.pagurus.ui.rememberDiagnostics
 import io.github.xlulx.pagurus.ui.rememberLinuxController
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
 import kotlinx.coroutines.launch
@@ -79,6 +80,7 @@ private fun PagurusApp(settings: AppSettings) {
     val context = LocalContext.current
     val linux = rememberLinuxController()
     val agent = rememberAgentController(linux)
+    val diagnostics = rememberDiagnostics(linux.environment) { agent.state.status }
     LaunchedEffect(linux.state.installedVersion) { agent.refresh() }
     var destination by rememberSaveable { mutableStateOf(Destination.TERMINAL) }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -100,7 +102,7 @@ private fun PagurusApp(settings: AppSettings) {
     val chat = @Composable { modifier: Modifier -> AgentRoute(linux, agent, modifier) }
     val terminal = @Composable { modifier: Modifier -> TerminalPane(linux, settings, ::newTab, modifier) }
     val settingsPane = @Composable { modifier: Modifier ->
-        SettingsRoute(linux, agent, settings, BuildConfig.VERSION_NAME, NativeInfo.describe(), modifier)
+        SettingsRoute(linux, agent, diagnostics, settings, BuildConfig.VERSION_NAME, NativeInfo.describe(), modifier)
     }
 
     if (wide) {

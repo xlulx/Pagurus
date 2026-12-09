@@ -4,18 +4,22 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import io.github.xlulx.pagurus.adb.PhantomProcesses
 import io.github.xlulx.pagurus.agent.AgentStatus
 import io.github.xlulx.pagurus.ui.AgentUiState
+import io.github.xlulx.pagurus.ui.DiagnosticsUiState
 import io.github.xlulx.pagurus.ui.LinuxActions
 import io.github.xlulx.pagurus.ui.LinuxUiState
 import io.github.xlulx.pagurus.ui.SettingsScreen
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,7 +29,9 @@ import org.robolectric.RobolectricTestRunner
 class SettingsTabsTest {
     @get:Rule val compose = createComposeRule()
 
-    private fun show(linux: LinuxUiState) = compose.setContent {
+    private var diagnosticsSaves = 0
+
+    private fun show(linux: LinuxUiState, diagnostics: DiagnosticsUiState = DiagnosticsUiState()) = compose.setContent {
         PagurusTheme {
             Surface {
                 SettingsScreen(
@@ -41,6 +47,8 @@ class SettingsTabsTest {
                     sharedStorage = false, sharedStorageGranted = false, onSharedStorage = {}, onAllowSharedStorage = {},
                     fastPath = true, onFastPath = {},
                     onOpenDeveloperOptions = {},
+                    diagnostics = diagnostics,
+                    onSaveDiagnostics = { diagnosticsSaves++ },
                 )
             }
         }
@@ -82,5 +90,19 @@ class SettingsTabsTest {
         tab("Linux environment").performClick()
         compose.onNodeWithText("Back up").assertDoesNotExist()
         compose.onNodeWithText("Options").assertDoesNotExist()
+    }
+
+    @Test
+    fun `diagnostics are saved from General`() {
+        show(LinuxUiState())
+        compose.onNodeWithText("Save diagnostics…").performScrollTo().performClick()
+        assertEquals(1, diagnosticsSaves)
+    }
+
+    @Test
+    fun `diagnostics show progress while collecting`() {
+        show(LinuxUiState(), DiagnosticsUiState(busy = true))
+        compose.onNodeWithText("Save diagnostics…").assertIsNotEnabled()
+        compose.onNodeWithText("Collecting", substring = true).assertExists()
     }
 }
