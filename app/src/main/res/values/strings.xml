@@ -31,7 +31,6 @@
     <string name="settings_background">Background</string>
     <string name="settings_notifications">Notifications</string>
     <string name="settings_notifications_hint">Allow notifications so terminals and the agent keep running with the screen off. The notification shows what is running and can stop it.</string>
-    <string name="settings_notifications_allow">Allow notifications</string>
     <string name="settings_battery">Battery</string>
     <string name="settings_battery_hint">Android may pause terminals and the agent in the background to save battery. Set Pagurus\'s battery use to Unrestricted so long jobs keep running.</string>
     <string name="settings_battery_open">Open app settings</string>

@@ -7,6 +7,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -33,6 +34,7 @@ class SettingsTabsTest {
 
     private var batteryOpens = 0
     private var notificationAsks = 0
+    private var notificationOffs = 0
 
     private fun show(
         linux: LinuxUiState,
@@ -60,11 +62,13 @@ class SettingsTabsTest {
                     batteryUnrestricted = batteryUnrestricted,
                     onBatterySettings = { batteryOpens++ },
                     backgroundNotifications = notifications,
-                    onAllowNotifications = { notificationAsks++ },
+                    onNotifications = { on -> if (on) notificationAsks++ else notificationOffs++ },
                 )
             }
         }
     }
+
+    private fun notificationsSwitch() = compose.onAllNodes(isToggleable())[1]
 
     private fun tab(text: String) =
         compose.onNode(hasText(text) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
@@ -119,17 +123,19 @@ class SettingsTabsTest {
     }
 
     @Test
-    fun `no background card while nothing holds the app back`() {
+    fun `the background card always has the notifications switch`() {
         show(LinuxUiState(installedVersion = "4"))
-        compose.onNodeWithText("Background").assertDoesNotExist()
+        compose.onNodeWithText("Background").assertExists()
+        notificationsSwitch().performScrollTo().performClick()
+        assertEquals(1, notificationOffs)
+        compose.onNodeWithText("Open app settings").assertDoesNotExist()
     }
 
     @Test
-    fun `the background card on General asks for notifications and unrestricted battery use`() {
+    fun `the background card asks for notifications and unrestricted battery use`() {
         show(LinuxUiState(installedVersion = "4"), batteryUnrestricted = false, notifications = false)
-        compose.onNodeWithText("Background").assertExists()
         compose.onNodeWithText("keep running with the screen off", substring = true).assertExists()
-        compose.onNodeWithText("Allow notifications").performScrollTo().performClick()
+        notificationsSwitch().performScrollTo().performClick()
         assertEquals(1, notificationAsks)
         compose.onNodeWithText("Unrestricted", substring = true).assertExists()
         compose.onNodeWithText("Open app settings").performScrollTo().performClick()

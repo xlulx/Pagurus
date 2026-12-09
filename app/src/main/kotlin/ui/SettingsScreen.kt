@@ -187,7 +187,7 @@ fun SettingsRoute(
         diagnostics = diagnostics.state,
         batteryUnrestricted = batteryUnrestricted,
         backgroundNotifications = backgroundNotifications,
-        onAllowNotifications = allowNotifications,
+        onNotifications = { on -> if (on) allowNotifications() else openNotificationSettings() },
         onBatterySettings = {
             batterySettings.launch(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()),
@@ -255,7 +255,8 @@ fun SettingsScreen(
     batteryUnrestricted: Boolean = true,
     onBatterySettings: () -> Unit = {},
     backgroundNotifications: Boolean = true,
-    onAllowNotifications: () -> Unit = {},
+    /** Apps cannot turn their own notifications off: off opens the system's notification settings. */
+    onNotifications: (Boolean) -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(SettingsTab.GENERAL) }
     // fillMaxWidth after widthIn, so that wide screens get at most 720 dp, centred.
@@ -280,14 +281,10 @@ fun SettingsScreen(
                     Section(stringResource(R.string.settings_appearance), width) {
                         MaterialYouRow(materialYou, onMaterialYou)
                     }
-                    if (!backgroundNotifications || !batteryUnrestricted) {
-                        Section(stringResource(R.string.settings_background), width) {
-                            if (!backgroundNotifications) NotificationsRow(onAllowNotifications)
-                            if (!batteryUnrestricted) BatteryRow(onBatterySettings)
-                        }
-                    }
-                    if (phantom == PhantomProcesses.Status.ACTIVE) {
-                        Section(stringResource(R.string.phantom_title), width) { PhantomSection(onOpenDeveloperOptions) }
+                    Section(stringResource(R.string.settings_background), width) {
+                        NotificationsRow(backgroundNotifications, onNotifications)
+                        if (phantom == PhantomProcesses.Status.ACTIVE) PhantomSection(onOpenDeveloperOptions)
+                        if (!batteryUnrestricted) BatteryRow(onBatterySettings)
                     }
                     Section(stringResource(R.string.settings_about), width) {
                         Text("${stringResource(R.string.app_name)} $version", style = MaterialTheme.typography.bodyMedium)
@@ -351,12 +348,13 @@ private fun MaterialYouRow(materialYou: Boolean, onMaterialYou: (Boolean) -> Uni
 
 @Composable
 private fun PhantomSection(onOpenDeveloperOptions: () -> Unit) {
-    Text(stringResource(R.string.phantom_body), style = MaterialTheme.typography.bodyMedium)
+    Text(stringResource(R.string.phantom_title), style = MaterialTheme.typography.bodyLarge)
+    Text(stringResource(R.string.phantom_body), style = MaterialTheme.typography.bodySmall)
     if (PhantomProcesses.hasDeveloperOption()) {
-        Text(stringResource(R.string.phantom_steps_14), style = MaterialTheme.typography.bodyMedium)
-        Button(onClick = onOpenDeveloperOptions) { Text(stringResource(R.string.phantom_open_developer)) }
+        Text(stringResource(R.string.phantom_steps_14), style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = onOpenDeveloperOptions) { Text(stringResource(R.string.phantom_open_developer)) }
     } else {
-        Text(stringResource(R.string.phantom_steps_12), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.phantom_steps_12), style = MaterialTheme.typography.bodySmall)
         SelectionContainer {
             Text(
                 PhantomProcesses.ADB_COMMANDS.joinToString("\n"),
@@ -431,11 +429,13 @@ fun LinuxSection(
 
 /** Without the session notification, nothing keeps running with the screen off: it is how users see what runs. */
 @Composable
-fun NotificationsRow(onAllow: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(stringResource(R.string.settings_notifications), style = MaterialTheme.typography.bodyLarge)
-        Text(stringResource(R.string.settings_notifications_hint), style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = onAllow) { Text(stringResource(R.string.settings_notifications_allow)) }
+fun NotificationsRow(enabled: Boolean, onEnabled: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
+            Text(stringResource(R.string.settings_notifications), style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.settings_notifications_hint), style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = enabled, onCheckedChange = onEnabled)
     }
 }
 
