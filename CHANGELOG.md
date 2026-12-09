@@ -5,6 +5,25 @@ open a pull request that sets `pagurus.version` in `gradle.properties`, adds
 its section here and has the `release` label; merging it builds and publishes
 the signed APK.
 
+## 0.5.0 — 2026-12-09
+
+The Linux home folder in Android's file manager, backups, and long jobs that keep running with the screen off.
+
+**This is still an alpha.** Expect rough edges, and back up anything important in the Linux environment.
+
+### What's new
+
+- **Linux files in Android** — the home folder shows up in Android's file manager and file pickers as Pagurus, so other apps can open, save and share files there.
+- **Back up and restore** — Settings, Linux environment: save the home folder to a single file and restore it later. The agent's sign-in is left out of the backup.
+- **Disk usage** — a coloured bar shows how much space the system, your home folder and leftovers take. Leftovers can be cleaned up, and the environment can be reset or removed, each after a confirmation.
+- **Keeps running with the screen off** — with notifications on, terminals and the agent keep working while the phone sleeps; the notification shows what is running and can stop it. Settings, General, Background has the switch, along with battery and Android 12+ tips.
+- **Diagnostics file** — Settings, General, About saves app, device and Linux details, a self-test and the app's log to one text file for problem reports. Nothing is sent; attach it yourself.
+
+### Fixes
+
+- Scrolling the terminal up or down switched to another page when the finger drifted sideways.
+- Scrolling past the end of the terminal tabs switched to another page.
+
 ## 0.4.0 — 2026-12-05
 
 Attach files in the chat, get files back from the agent, and, if you allow it, let the agent work on the device itself.
