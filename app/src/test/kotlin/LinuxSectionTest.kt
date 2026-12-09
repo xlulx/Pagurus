@@ -1,11 +1,13 @@
 package io.github.xlulx.pagurus
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Surface
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import io.github.xlulx.pagurus.runtime.DiskUsage
+import io.github.xlulx.pagurus.ui.BackupSection
 import io.github.xlulx.pagurus.ui.LinuxActions
 import io.github.xlulx.pagurus.ui.LinuxSection
 import io.github.xlulx.pagurus.ui.LinuxUiState
@@ -32,10 +34,7 @@ class LinuxSectionTest {
                 Surface {
                     LinuxSection(
                         state,
-                        LinuxActions(
-                            reset = { resets++ }, remove = { removes++ }, cleanUp = { cleanUps++ },
-                            backUp = { backUps++ }, restore = { restores++ },
-                        ),
+                        LinuxActions(reset = { resets++ }, remove = { removes++ }, cleanUp = { cleanUps++ }),
                     )
                 }
             }
@@ -98,7 +97,15 @@ class LinuxSectionTest {
 
     @Test
     fun `back up goes straight to saving, restore asks first and says what stays`() {
-        show(installed)
+        compose.setContent {
+            PagurusTheme {
+                Surface {
+                    Column {
+                        BackupSection(installed, LinuxActions(backUp = { backUps++ }, restore = { restores++ }))
+                    }
+                }
+            }
+        }
 
         compose.onNodeWithText("Back up").performClick()
         assertEquals(1, backUps)
@@ -115,8 +122,8 @@ class LinuxSectionTest {
     }
 
     @Test
-    fun `no backup without Linux`() {
-        show(LinuxUiState())
+    fun `the Linux card has no backup buttons`() {
+        show(installed)
         compose.onNodeWithText("Back up").assertDoesNotExist()
     }
 }

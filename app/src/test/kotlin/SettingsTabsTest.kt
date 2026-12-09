@@ -59,6 +59,8 @@ class SettingsTabsTest {
         tab("Linux environment").performClick()
         tab("Linux environment").assertIsSelected()
         compose.onNodeWithText("Fast path").assertExists()
+        compose.onNodeWithText("Backup").assertExists()
+        compose.onNodeWithText("Back up").assertExists()
         compose.onNodeWithText("Material You").assertDoesNotExist()
 
         tab("Agent").performClick()
@@ -71,5 +73,12 @@ class SettingsTabsTest {
         tab("Agent").performClick()
         compose.onNodeWithText("Install the Linux environment first.").assertExists()
         compose.onNodeWithText("Sign out").assertDoesNotExist()
+    }
+
+    @Test
+    fun `no backup card without Linux`() {
+        show(LinuxUiState())
+        tab("Linux environment").performClick()
+        compose.onNodeWithText("Back up").assertDoesNotExist()
     }
 }

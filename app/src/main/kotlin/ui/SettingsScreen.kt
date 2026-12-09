@@ -233,14 +233,19 @@ fun SettingsScreen(
                         Text(nativeInfo, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                SettingsTab.LINUX -> Section(stringResource(R.string.settings_linux), width) {
-                    LinuxSection(linux, linuxActions)
-                    linux.update?.let {
-                        RootfsUpdateRow(it, linux.home.orEmpty(), enabled = linux.busy == null, onUpdate = linuxActions.update)
+                SettingsTab.LINUX -> {
+                    Section(stringResource(R.string.settings_linux), width) {
+                        LinuxSection(linux, linuxActions)
+                        linux.update?.let {
+                            RootfsUpdateRow(it, linux.home.orEmpty(), enabled = linux.busy == null, onUpdate = linuxActions.update)
+                        }
+                        if (linux.installedVersion != null) {
+                            SharedStorageRow(sharedStorage, sharedStorageGranted, onSharedStorage, onAllowSharedStorage)
+                            FastPathRow(fastPath, linux.fastPath, onFastPath)
+                        }
                     }
                     if (linux.installedVersion != null) {
-                        SharedStorageRow(sharedStorage, sharedStorageGranted, onSharedStorage, onAllowSharedStorage)
-                        FastPathRow(fastPath, linux.fastPath, onFastPath)
+                        Section(stringResource(R.string.settings_backup), width) { BackupSection(linux, linuxActions) }
                     }
                 }
                 SettingsTab.AGENT -> {
@@ -333,16 +338,7 @@ fun LinuxSection(
                 }
             }
         }
-        if (linux.installedVersion != null) {
-            Text(stringResource(R.string.env_backup_hint), style = MaterialTheme.typography.bodySmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = actions.backUp, enabled = idle) { Text(stringResource(R.string.env_back_up)) }
-                TextButton(onClick = { confirming = LinuxAction.RESTORE }, enabled = idle) {
-                    Text(stringResource(R.string.env_restore))
-                }
-            }
-        }
-        linux.busy?.let { Text(busyText(it), style = MaterialTheme.typography.bodyMedium) }
+        linux.busy?.takeUnless { it.isBackup }?.let { Text(busyText(it), style = MaterialTheme.typography.bodyMedium) }
         if (linux.output.isNotEmpty()) {
             Text(
                 linux.output,
@@ -367,18 +363,38 @@ fun LinuxSection(
             onConfirm = actions.remove,
             onDismiss = { confirming = null },
         )
-        LinuxAction.RESTORE -> ConfirmDialog(
-            title = stringResource(R.string.env_restore_title),
-            body = stringResource(R.string.env_restore_body, home),
-            confirm = stringResource(R.string.env_restore_confirm),
-            onConfirm = actions.restore,
-            onDismiss = { confirming = null },
-        )
         null -> Unit
     }
 }
 
-private enum class LinuxAction { RESET, REMOVE, RESTORE }
+private enum class LinuxAction { RESET, REMOVE }
+
+private val Busy.isBackup get() = this is Busy.BackingUp || this is Busy.Restoring
+
+/** Back up and restore the home folder; Linux must be installed. */
+@Composable
+fun BackupSection(linux: LinuxUiState, actions: LinuxActions) {
+    var confirming by rememberSaveable { mutableStateOf(false) }
+    val idle = linux.busy == null
+    Text(stringResource(R.string.env_backup_hint), style = MaterialTheme.typography.bodyMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = actions.backUp, enabled = idle) { Text(stringResource(R.string.env_back_up)) }
+        TextButton(onClick = { confirming = true }, enabled = idle) { Text(stringResource(R.string.env_restore)) }
+    }
+    linux.busy?.takeIf { it.isBackup }?.let { Text(busyText(it), style = MaterialTheme.typography.bodyMedium) }
+    if (linux.backupOutput.isNotEmpty()) {
+        Text(linux.backupOutput, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+    }
+    if (confirming) {
+        ConfirmDialog(
+            title = stringResource(R.string.env_restore_title),
+            body = stringResource(R.string.env_restore_body, linux.home.orEmpty()),
+            confirm = stringResource(R.string.env_restore_confirm),
+            onConfirm = actions.restore,
+            onDismiss = { confirming = false },
+        )
+    }
+}
 
 /** Closes itself before [onConfirm]. */
 @Composable

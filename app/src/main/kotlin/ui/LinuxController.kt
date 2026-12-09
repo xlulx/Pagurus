@@ -64,6 +64,8 @@ data class LinuxUiState(
     val diskUsage: DiskUsage? = null,
     val busy: Busy? = null,
     val output: String = "",
+    /** The last backup's or restore's result, shown on its own card. */
+    val backupOutput: String = "",
 )
 
 class LinuxController(val environment: LinuxEnvironment, private val scope: CoroutineScope) {
@@ -182,7 +184,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
 
     fun backUp() = pickBackupTarget(HomeBackup.fileName(LocalDate.now()))
 
-    internal fun backUpTo(uri: Uri) = work(Busy.BackingUp(0)) {
+    internal fun backUpTo(uri: Uri) = work(Busy.BackingUp(0), backup = true) {
         val bytes = environment.backUpHome(uri) { state = state.copy(busy = Busy.BackingUp(it)) }
         "Backed up: ${megabytes(bytes)} MB."
     }
@@ -190,7 +192,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
     fun restore() = pickBackup()
 
     /** Terminals and conversations close first: they could write over what is being restored. */
-    internal fun restoreFrom(uri: Uri) = work(Busy.Restoring(0)) {
+    internal fun restoreFrom(uri: Uri) = work(Busy.Restoring(0), backup = true) {
         runBlocking(Dispatchers.Main) { stopSessions() }
         val bytes = environment.restoreHome(uri) { state = state.copy(busy = Busy.Restoring(it)) }
         "Restored: ${megabytes(bytes)} MB."
@@ -240,7 +242,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
 
     private fun home(): String? = if (environment.installer.installed() == null) null else environment.guestUser().home
 
-    private fun work(step: Busy, block: suspend () -> String) {
+    private fun work(step: Busy, backup: Boolean = false, block: suspend () -> String) {
         if (state.busy != null) return
         state = state.copy(busy = step)
         scope.launch {
@@ -252,7 +254,8 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
             val version = environment.installer.installed()?.version
             state = state.copy(
                 busy = null,
-                output = output,
+                output = if (backup) state.output else output,
+                backupOutput = if (backup) output else state.backupOutput,
                 installedVersion = version,
                 update = state.update?.takeIf { it != version },
                 fastPath = if (version == null) null else state.fastPath,
