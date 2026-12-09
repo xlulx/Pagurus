@@ -1,11 +1,13 @@
 package io.github.xlulx.pagurus.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,8 +52,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import io.github.xlulx.pagurus.PairingService
 import io.github.xlulx.pagurus.R
+import io.github.xlulx.pagurus.SessionService
 import io.github.xlulx.pagurus.adb.PhantomProcesses
 import io.github.xlulx.pagurus.agent.AgentStatus
 import io.github.xlulx.pagurus.agent.ChatOptions
@@ -78,6 +82,40 @@ fun SettingsRoute(
     }
     val allFilesAccess = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         storageGranted = SharedStorage.granted(context)
+    }
+    val power = remember { context.getSystemService(PowerManager::class.java) }
+    val unrestricted = { power?.isIgnoringBatteryOptimizations(context.packageName) != false }
+    var batteryUnrestricted by remember { mutableStateOf(unrestricted()) }
+    val batterySettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        batteryUnrestricted = unrestricted()
+    }
+    var backgroundNotifications by remember { mutableStateOf(SessionService.notificationsShown(context)) }
+    val recheckNotifications = {
+        backgroundNotifications = SessionService.notificationsShown(context)
+        SessionService.refresh(context)
+    }
+    val notificationSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        recheckNotifications()
+    }
+    val openNotificationSettings = {
+        notificationSettings.launch(
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+        )
+    }
+    val backgroundPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        recheckNotifications()
+        // Android shows its dialog no more once it was declined twice: then only the app's settings can allow it.
+        val activity = context as? Activity
+        if (!granted && activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == false) {
+            openNotificationSettings()
+        }
+    }
+    val allowNotifications = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            backgroundPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            openNotificationSettings()
+        }
     }
     val allowStorage = {
         if (Build.VERSION.SDK_INT >= 30) {
@@ -147,6 +185,14 @@ fun SettingsRoute(
         nativeInfo = nativeInfo,
         linuxActions = linux.actions,
         diagnostics = diagnostics.state,
+        batteryUnrestricted = batteryUnrestricted,
+        backgroundNotifications = backgroundNotifications,
+        onNotifications = { on -> if (on) allowNotifications() else openNotificationSettings() },
+        onBatterySettings = {
+            batterySettings.launch(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()),
+            )
+        },
         onSaveDiagnostics = diagnostics::save,
         onMaterialYou = settings::updateMaterialYou,
         sharedStorage = settings.sharedStorage,
@@ -206,6 +252,11 @@ fun SettingsScreen(
     deviceActions: DeviceControlActions = DeviceControlActions(),
     diagnostics: DiagnosticsUiState = DiagnosticsUiState(),
     onSaveDiagnostics: () -> Unit = {},
+    batteryUnrestricted: Boolean = true,
+    onBatterySettings: () -> Unit = {},
+    backgroundNotifications: Boolean = true,
+    /** Apps cannot turn their own notifications off: off opens the system's notification settings. */
+    onNotifications: (Boolean) -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(SettingsTab.GENERAL) }
     // fillMaxWidth after widthIn, so that wide screens get at most 720 dp, centred.
@@ -230,8 +281,10 @@ fun SettingsScreen(
                     Section(stringResource(R.string.settings_appearance), width) {
                         MaterialYouRow(materialYou, onMaterialYou)
                     }
-                    if (phantom == PhantomProcesses.Status.ACTIVE) {
-                        Section(stringResource(R.string.phantom_title), width) { PhantomSection(onOpenDeveloperOptions) }
+                    Section(stringResource(R.string.settings_background), width) {
+                        NotificationsRow(backgroundNotifications, onNotifications)
+                        if (phantom == PhantomProcesses.Status.ACTIVE) PhantomSection(onOpenDeveloperOptions)
+                        if (!batteryUnrestricted) BatteryRow(onBatterySettings)
                     }
                     Section(stringResource(R.string.settings_about), width) {
                         Text("${stringResource(R.string.app_name)} $version", style = MaterialTheme.typography.bodyMedium)
@@ -295,12 +348,16 @@ private fun MaterialYouRow(materialYou: Boolean, onMaterialYou: (Boolean) -> Uni
 
 @Composable
 private fun PhantomSection(onOpenDeveloperOptions: () -> Unit) {
-    Text(stringResource(R.string.phantom_body), style = MaterialTheme.typography.bodyMedium)
+    Text(stringResource(R.string.phantom_title), style = MaterialTheme.typography.bodyLarge)
     if (PhantomProcesses.hasDeveloperOption()) {
-        Text(stringResource(R.string.phantom_steps_14), style = MaterialTheme.typography.bodyMedium)
-        Button(onClick = onOpenDeveloperOptions) { Text(stringResource(R.string.phantom_open_developer)) }
+        Text(
+            stringResource(R.string.phantom_body) + " " + stringResource(R.string.phantom_steps_14),
+            style = MaterialTheme.typography.bodySmall,
+        )
+        OutlinedButton(onClick = onOpenDeveloperOptions) { Text(stringResource(R.string.phantom_open_developer)) }
     } else {
-        Text(stringResource(R.string.phantom_steps_12), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.phantom_body), style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.phantom_steps_12), style = MaterialTheme.typography.bodySmall)
         SelectionContainer {
             Text(
                 PhantomProcesses.ADB_COMMANDS.joinToString("\n"),
@@ -370,6 +427,28 @@ fun LinuxSection(
             onDismiss = { confirming = null },
         )
         null -> Unit
+    }
+}
+
+/** Without the session notification, nothing keeps running with the screen off: it is how users see what runs. */
+@Composable
+fun NotificationsRow(enabled: Boolean, onEnabled: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
+            Text(stringResource(R.string.settings_notifications), style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.settings_notifications_hint), style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = enabled, onCheckedChange = onEnabled)
+    }
+}
+
+/** Android can still hold the app back in the background, wake lock or not, unless its battery use is unrestricted. */
+@Composable
+fun BatteryRow(onOpen: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.settings_battery), style = MaterialTheme.typography.bodyLarge)
+        Text(stringResource(R.string.settings_battery_hint), style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = onOpen) { Text(stringResource(R.string.settings_battery_open)) }
     }
 }
 

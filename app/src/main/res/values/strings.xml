@@ -28,6 +28,12 @@
     <string name="env_cleaning">Cleaning up…</string>
     <string name="env_backup_hint">Back up your home folder to a .tar.gz file.</string>
     <string name="settings_options">Options</string>
+    <string name="settings_background">Background</string>
+    <string name="settings_notifications">Notifications</string>
+    <string name="settings_notifications_hint">Keeps terminals and the agent running with the screen off.</string>
+    <string name="settings_battery">Battery</string>
+    <string name="settings_battery_hint">Set battery use to Unrestricted so long jobs aren\'t paused.</string>
+    <string name="settings_battery_open">Open app settings</string>
     <string name="diagnostics_hint">For a problem report: app, device and Linux details, a self-test and the app\'s log, in one text file. Nothing is sent; attach it yourself.</string>
     <string name="diagnostics_save">Save diagnostics…</string>
     <string name="diagnostics_collecting">Collecting: the self-test can take a minute…</string>
@@ -55,8 +61,8 @@
     </plurals>
     <string name="nav_terminal">Terminal</string>
     <string name="phantom_title">Android may stop long tasks</string>
-    <string name="phantom_body">Android 12 and later stop apps\' child processes when there are many of them, and every Linux process counts. apt, npm or a build can be killed halfway. Turning this limit off keeps them running.</string>
-    <string name="phantom_steps_14">Turn on Developer options (tap Build number 7 times in About phone), then enable \"Disable child process restrictions\".</string>
+    <string name="phantom_body">Android 12+ can kill apt, builds and other long Linux tasks.</string>
+    <string name="phantom_steps_14">In Developer options, enable \"Disable child process restrictions\".</string>
     <string name="phantom_open_developer">Open Developer options</string>
     <string name="phantom_steps_12">On Android 12 and 13 this needs adb, from a computer or over wireless debugging. Run:</string>
     <string name="nav_chat">Agent</string>

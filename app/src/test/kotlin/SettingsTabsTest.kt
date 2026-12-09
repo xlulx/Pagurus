@@ -7,6 +7,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -31,7 +32,16 @@ class SettingsTabsTest {
 
     private var diagnosticsSaves = 0
 
-    private fun show(linux: LinuxUiState, diagnostics: DiagnosticsUiState = DiagnosticsUiState()) = compose.setContent {
+    private var batteryOpens = 0
+    private var notificationAsks = 0
+    private var notificationOffs = 0
+
+    private fun show(
+        linux: LinuxUiState,
+        diagnostics: DiagnosticsUiState = DiagnosticsUiState(),
+        batteryUnrestricted: Boolean = true,
+        notifications: Boolean = true,
+    ) = compose.setContent {
         PagurusTheme {
             Surface {
                 SettingsScreen(
@@ -49,10 +59,16 @@ class SettingsTabsTest {
                     onOpenDeveloperOptions = {},
                     diagnostics = diagnostics,
                     onSaveDiagnostics = { diagnosticsSaves++ },
+                    batteryUnrestricted = batteryUnrestricted,
+                    onBatterySettings = { batteryOpens++ },
+                    backgroundNotifications = notifications,
+                    onNotifications = { on -> if (on) notificationAsks++ else notificationOffs++ },
                 )
             }
         }
     }
+
+    private fun notificationsSwitch() = compose.onAllNodes(isToggleable())[1]
 
     private fun tab(text: String) =
         compose.onNode(hasText(text) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
@@ -104,5 +120,28 @@ class SettingsTabsTest {
         show(LinuxUiState(), DiagnosticsUiState(busy = true))
         compose.onNodeWithText("Save diagnostics…").assertIsNotEnabled()
         compose.onNodeWithText("Collecting", substring = true).assertExists()
+    }
+
+    @Test
+    fun `the background card always has the notifications switch`() {
+        show(LinuxUiState(installedVersion = "4"))
+        compose.onNodeWithText("Background").assertExists()
+        notificationsSwitch().performScrollTo().performClick()
+        assertEquals(1, notificationOffs)
+        compose.onNodeWithText("Open app settings").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the background card asks for notifications and unrestricted battery use`() {
+        show(LinuxUiState(installedVersion = "4"), batteryUnrestricted = false, notifications = false)
+        compose.onNodeWithText("running with the screen off", substring = true).assertExists()
+        notificationsSwitch().performScrollTo().performClick()
+        assertEquals(1, notificationAsks)
+        compose.onNodeWithText("Unrestricted", substring = true).assertExists()
+        compose.onNodeWithText("Open app settings").performScrollTo().performClick()
+        assertEquals(1, batteryOpens)
+
+        tab("Linux environment").performClick()
+        compose.onNodeWithText("Open app settings").assertDoesNotExist()
     }
 }
