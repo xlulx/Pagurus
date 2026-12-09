@@ -105,7 +105,7 @@ class LinuxEnvironment(
         unpack: RootfsArchive.Progress? = null,
         beforeReplace: () -> Unit = {},
     ): RootfsInstaller.Installed {
-        val file = File(File(context.cacheDir, "downloads"), rootfs.fileName)
+        val file = File(File(context.cacheDir, DOWNLOADS), rootfs.fileName)
         Downloader.download(rootfs.url, file, rootfs.size, download)
         try {
             return installer.install(file, rootfs.sha256, rootfs.version, unpack, beforeReplace)
@@ -117,6 +117,13 @@ class LinuxEnvironment(
             if (installer.installed()?.sha256 == rootfs.sha256) file.delete()
         }
     }
+
+    private val leftovers: List<File> get() = listOf(File(context.cacheDir, DOWNLOADS)) + installer.leftovers()
+
+    fun diskUsage(): DiskUsage = DiskUsage.measure(installer.rootfsDir, leftovers, context.filesDir)
+
+    /** Interrupted downloads and installs. Not while an install runs. */
+    fun cleanUp() = leftovers.forEach { FileTrees.deleteRecursively(it) }
 
     fun installFromDocument(
         uri: Uri,
@@ -246,6 +253,8 @@ class LinuxEnvironment(
             val to = latest.version.toIntOrNull() ?: return false
             return to > from && latest.sha256 != installed.sha256
         }
+
+        private const val DOWNLOADS = "downloads"
 
         private val GUEST_TOOLS = listOf("pagurus-bench", "pagurus-selftest")
 

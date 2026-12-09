@@ -269,4 +269,12 @@ class RootfsInstallerTest {
         assertNull(installer.installed())
         assertTrue(base.list()!!.isEmpty())
     }
+
+    @Test
+    fun `leftovers are an interrupted install's, never the kept home folders`() {
+        val names = installer.leftovers().map { it.name }
+
+        assertEquals(listOf("rootfs.staging", "rootfs.old"), names)
+        assertTrue(installer.leftovers().none { it.name.contains("keep") || it == installer.rootfsDir })
+    }
 }

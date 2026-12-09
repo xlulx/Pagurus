@@ -130,6 +130,9 @@ class RootfsInstaller(private val baseDir: File) {
         }
     }
 
+    /** What an install cut short leaves; deleting it while an install runs would break that install. */
+    fun leftovers(): List<File> = listOf(stagingDir, oldDir)
+
     fun uninstall() {
         marker.delete()
         FileTrees.deleteRecursively(keepDir)
