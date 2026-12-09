@@ -32,6 +32,11 @@ body:
     validations:
       required: true
   - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Settings → General → About → Save diagnostics…, then attach the file here (drag it in, or tap the box and choose it). Read it first if you like; it has no conversations or files.
+  - type: textarea
     id: logs
     attributes:
       label: Output or screenshots

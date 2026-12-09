@@ -65,6 +65,7 @@ import io.github.xlulx.pagurus.ui.theme.materialYouAvailable
 fun SettingsRoute(
     linux: LinuxController,
     agent: AgentController,
+    diagnostics: DiagnosticsController,
     settings: AppSettings,
     version: String,
     nativeInfo: String,
@@ -145,6 +146,8 @@ fun SettingsRoute(
         version = version,
         nativeInfo = nativeInfo,
         linuxActions = linux.actions,
+        diagnostics = diagnostics.state,
+        onSaveDiagnostics = diagnostics::save,
         onMaterialYou = settings::updateMaterialYou,
         sharedStorage = settings.sharedStorage,
         sharedStorageGranted = storageGranted,
@@ -201,6 +204,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     device: DeviceControlUi = DeviceControlUi(),
     deviceActions: DeviceControlActions = DeviceControlActions(),
+    diagnostics: DiagnosticsUiState = DiagnosticsUiState(),
+    onSaveDiagnostics: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(SettingsTab.GENERAL) }
     // fillMaxWidth after widthIn, so that wide screens get at most 720 dp, centred.
@@ -231,6 +236,7 @@ fun SettingsScreen(
                     Section(stringResource(R.string.settings_about), width) {
                         Text("${stringResource(R.string.app_name)} $version", style = MaterialTheme.typography.bodyMedium)
                         Text(nativeInfo, style = MaterialTheme.typography.bodySmall)
+                        DiagnosticsRow(diagnostics, onSaveDiagnostics)
                     }
                 }
                 SettingsTab.LINUX -> {
@@ -364,6 +370,16 @@ fun LinuxSection(
             onDismiss = { confirming = null },
         )
         null -> Unit
+    }
+}
+
+@Composable
+private fun DiagnosticsRow(state: DiagnosticsUiState, onSave: () -> Unit) {
+    Text(stringResource(R.string.diagnostics_hint), style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(onClick = onSave, enabled = !state.busy) { Text(stringResource(R.string.diagnostics_save)) }
+    if (state.busy) Text(stringResource(R.string.diagnostics_collecting), style = MaterialTheme.typography.bodyMedium)
+    if (state.output.isNotEmpty()) {
+        Text(state.output, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
     }
 }
 

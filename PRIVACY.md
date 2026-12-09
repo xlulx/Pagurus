@@ -2,7 +2,7 @@
 
 *Türkçesi aşağıda.*
 
-**Effective:** 1 December 2026.
+**Effective:** 9 December 2026.
 
 Pagurus is an open-source development kit for Android, with a Linux
 environment at its core, developed by xlulx. This policy explains what happens to your data
@@ -52,14 +52,18 @@ removes the agent's adb key from the Linux environment.
 
 ## Diagnostics
 
-Not in the app yet. When it comes: if you choose to share a diagnostics bundle (logs, device model, Android
-version), you decide where it goes. It is not sent automatically.
+**Save diagnostics** in Settings writes one text file, where you choose, for a
+problem report: the app's version, the device model and Android version, the
+Linux environment's version and settings, a self-test's output, whether the
+agent is installed and signed in, and the app's own recent log lines. It holds
+no conversations, file contents, account details or keys. The app never sends
+it; you decide whether to share it and with whom.
 
 ---
 
 # Gizlilik Politikası — Pagurus
 
-**Yürürlük:** 1 Aralık 2026.
+**Yürürlük:** 9 Aralık 2026.
 
 Pagurus, xlulx tarafından açık kaynak olarak geliştirilen, temelinde bir
 Linux ortamı bulunan Android geliştirme kitidir. Bu politika, uygulamayı kullanırken
@@ -111,6 +115,10 @@ Kapattığınızda ajanın adb anahtarı Linux ortamından silinir.
 
 ## Tanı bilgileri
 
-Henüz uygulamada yok. Geldiğinde: bir tanı paketi (loglar, cihaz modeli, Android sürümü) paylaşmayı
-seçerseniz nereye gideceğine siz karar verirsiniz. Otomatik olarak
-gönderilmez.
+Ayarlar'daki **Save diagnostics**, bir sorun bildirimi için seçtiğiniz yere tek
+bir metin dosyası yazar: uygulamanın sürümü, cihaz modeli ve Android sürümü,
+Linux ortamının sürümü ve ayarları, bir öz testin çıktısı, ajanın kurulu ve
+oturum açık olup olmadığı ve uygulamanın kendi son log satırları. Dosyada
+sohbetler, dosya içerikleri, hesap bilgileri ya da anahtarlar yoktur. Uygulama
+onu hiçbir yere göndermez; paylaşıp paylaşmayacağınıza ve kiminle
+paylaşacağınıza siz karar verirsiniz.
