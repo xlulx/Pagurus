@@ -349,11 +349,14 @@ private fun MaterialYouRow(materialYou: Boolean, onMaterialYou: (Boolean) -> Uni
 @Composable
 private fun PhantomSection(onOpenDeveloperOptions: () -> Unit) {
     Text(stringResource(R.string.phantom_title), style = MaterialTheme.typography.bodyLarge)
-    Text(stringResource(R.string.phantom_body), style = MaterialTheme.typography.bodySmall)
     if (PhantomProcesses.hasDeveloperOption()) {
-        Text(stringResource(R.string.phantom_steps_14), style = MaterialTheme.typography.bodySmall)
+        Text(
+            stringResource(R.string.phantom_body) + " " + stringResource(R.string.phantom_steps_14),
+            style = MaterialTheme.typography.bodySmall,
+        )
         OutlinedButton(onClick = onOpenDeveloperOptions) { Text(stringResource(R.string.phantom_open_developer)) }
     } else {
+        Text(stringResource(R.string.phantom_body), style = MaterialTheme.typography.bodySmall)
         Text(stringResource(R.string.phantom_steps_12), style = MaterialTheme.typography.bodySmall)
         SelectionContainer {
             Text(

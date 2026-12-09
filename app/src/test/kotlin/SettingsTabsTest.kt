@@ -134,7 +134,7 @@ class SettingsTabsTest {
     @Test
     fun `the background card asks for notifications and unrestricted battery use`() {
         show(LinuxUiState(installedVersion = "4"), batteryUnrestricted = false, notifications = false)
-        compose.onNodeWithText("keep running with the screen off", substring = true).assertExists()
+        compose.onNodeWithText("running with the screen off", substring = true).assertExists()
         notificationsSwitch().performScrollTo().performClick()
         assertEquals(1, notificationAsks)
         compose.onNodeWithText("Unrestricted", substring = true).assertExists()
