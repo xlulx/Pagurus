@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,6 +51,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import io.github.xlulx.pagurus.PairingService
 import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.adb.PhantomProcesses
@@ -78,6 +80,12 @@ fun SettingsRoute(
     }
     val allFilesAccess = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         storageGranted = SharedStorage.granted(context)
+    }
+    val power = remember { context.getSystemService(PowerManager::class.java) }
+    val unrestricted = { power?.isIgnoringBatteryOptimizations(context.packageName) != false }
+    var batteryUnrestricted by remember { mutableStateOf(unrestricted()) }
+    val batterySettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        batteryUnrestricted = unrestricted()
     }
     val allowStorage = {
         if (Build.VERSION.SDK_INT >= 30) {
@@ -147,6 +155,12 @@ fun SettingsRoute(
         nativeInfo = nativeInfo,
         linuxActions = linux.actions,
         diagnostics = diagnostics.state,
+        batteryUnrestricted = batteryUnrestricted,
+        onBatterySettings = {
+            batterySettings.launch(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()),
+            )
+        },
         onSaveDiagnostics = diagnostics::save,
         onMaterialYou = settings::updateMaterialYou,
         sharedStorage = settings.sharedStorage,
@@ -206,6 +220,8 @@ fun SettingsScreen(
     deviceActions: DeviceControlActions = DeviceControlActions(),
     diagnostics: DiagnosticsUiState = DiagnosticsUiState(),
     onSaveDiagnostics: () -> Unit = {},
+    batteryUnrestricted: Boolean = true,
+    onBatterySettings: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(SettingsTab.GENERAL) }
     // fillMaxWidth after widthIn, so that wide screens get at most 720 dp, centred.
@@ -250,6 +266,7 @@ fun SettingsScreen(
                         Section(stringResource(R.string.settings_options), width) {
                             SharedStorageRow(sharedStorage, sharedStorageGranted, onSharedStorage, onAllowSharedStorage)
                             FastPathRow(fastPath, linux.fastPath, onFastPath)
+                            if (!batteryUnrestricted) BatteryRow(onBatterySettings)
                         }
                         Section(stringResource(R.string.settings_backup), width) { BackupSection(linux, linuxActions) }
                     }
@@ -370,6 +387,16 @@ fun LinuxSection(
             onDismiss = { confirming = null },
         )
         null -> Unit
+    }
+}
+
+/** Android can still hold the app back in the background, wake lock or not, unless its battery use is unrestricted. */
+@Composable
+fun BatteryRow(onOpen: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.settings_battery), style = MaterialTheme.typography.bodyLarge)
+        Text(stringResource(R.string.settings_battery_hint), style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = onOpen) { Text(stringResource(R.string.settings_battery_open)) }
     }
 }
 

@@ -31,7 +31,13 @@ class SettingsTabsTest {
 
     private var diagnosticsSaves = 0
 
-    private fun show(linux: LinuxUiState, diagnostics: DiagnosticsUiState = DiagnosticsUiState()) = compose.setContent {
+    private var batteryOpens = 0
+
+    private fun show(
+        linux: LinuxUiState,
+        diagnostics: DiagnosticsUiState = DiagnosticsUiState(),
+        batteryUnrestricted: Boolean = true,
+    ) = compose.setContent {
         PagurusTheme {
             Surface {
                 SettingsScreen(
@@ -49,6 +55,8 @@ class SettingsTabsTest {
                     onOpenDeveloperOptions = {},
                     diagnostics = diagnostics,
                     onSaveDiagnostics = { diagnosticsSaves++ },
+                    batteryUnrestricted = batteryUnrestricted,
+                    onBatterySettings = { batteryOpens++ },
                 )
             }
         }
@@ -104,5 +112,21 @@ class SettingsTabsTest {
         show(LinuxUiState(), DiagnosticsUiState(busy = true))
         compose.onNodeWithText("Save diagnostics…").assertIsNotEnabled()
         compose.onNodeWithText("Collecting", substring = true).assertExists()
+    }
+
+    @Test
+    fun `a battery hint only while Android may hold the app back`() {
+        show(LinuxUiState(installedVersion = "4"))
+        tab("Linux environment").performClick()
+        compose.onNodeWithText("Open app settings").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the battery hint opens the app's settings`() {
+        show(LinuxUiState(installedVersion = "4"), batteryUnrestricted = false)
+        tab("Linux environment").performClick()
+        compose.onNodeWithText("Unrestricted", substring = true).assertExists()
+        compose.onNodeWithText("Open app settings").performScrollTo().performClick()
+        assertEquals(1, batteryOpens)
     }
 }
