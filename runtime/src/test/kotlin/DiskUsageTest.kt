@@ -28,6 +28,13 @@ class DiskUsageTest {
         assertEquals(320L, usage.home)
         assertEquals(50L, usage.leftovers)
         assertTrue(usage.free > 0)
+        assertTrue(usage.total >= usage.free)
+    }
+
+    @Test
+    fun `other is what the rest of the device takes, never below zero`() {
+        assertEquals(400L, DiskUsage(system = 100, home = 50, leftovers = 50, free = 400, total = 1000).other)
+        assertEquals(0L, DiskUsage(system = 100, home = 50, leftovers = 50, free = 400, total = 0).other)
     }
 
     @Test

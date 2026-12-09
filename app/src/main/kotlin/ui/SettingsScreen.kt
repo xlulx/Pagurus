@@ -7,7 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationManagerCompat
@@ -57,7 +56,6 @@ import io.github.xlulx.pagurus.adb.PhantomProcesses
 import io.github.xlulx.pagurus.agent.AgentStatus
 import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.PermissionMode
-import io.github.xlulx.pagurus.runtime.DiskUsage
 import io.github.xlulx.pagurus.runtime.FastPathStatus
 import io.github.xlulx.pagurus.runtime.SharedStorage
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
@@ -337,7 +335,7 @@ fun LinuxSection(
             Text(stringResource(R.string.env_install_hint), style = MaterialTheme.typography.bodyMedium)
         }
         val idle = linux.busy == null
-        if (linux.installedVersion != null) DiskUsageRows(linux.diskUsage, enabled = idle, onCleanUp = onCleanUp)
+        if (linux.installedVersion != null) StorageUsage(linux.diskUsage, enabled = idle, onCleanUp = onCleanUp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (linux.installedVersion == null) {
                 Button(onClick = onInstall, enabled = idle) { Text(stringResource(R.string.env_install)) }
@@ -382,28 +380,6 @@ fun LinuxSection(
 }
 
 private enum class LinuxAction { RESET, REMOVE }
-
-@Composable
-private fun DiskUsageRows(usage: DiskUsage?, enabled: Boolean, onCleanUp: () -> Unit) {
-    val context = LocalContext.current
-    val size = { bytes: Long -> Formatter.formatShortFileSize(context, bytes) }
-    val style = MaterialTheme.typography.bodySmall
-    if (usage == null) {
-        Text(stringResource(R.string.env_disk_measuring), style = style)
-        return
-    }
-    Column {
-        Text(stringResource(R.string.env_disk_system, size(usage.system)), style = style)
-        Text(stringResource(R.string.env_disk_home, size(usage.home)), style = style)
-        if (usage.leftovers > 0) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.env_disk_leftovers, size(usage.leftovers)), style = style, modifier = Modifier.weight(1f))
-                TextButton(onClick = onCleanUp, enabled = enabled) { Text(stringResource(R.string.env_clean_up)) }
-            }
-        }
-        Text(stringResource(R.string.env_disk_free, size(usage.free)), style = style)
-    }
-}
 
 /** Closes itself before [onConfirm]. */
 @Composable

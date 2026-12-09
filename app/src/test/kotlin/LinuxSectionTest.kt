@@ -64,9 +64,12 @@ class LinuxSectionTest {
 
     @Test
     fun `disk usage, without clean up when nothing is left over`() {
-        show(installed.copy(diskUsage = DiskUsage(system = 0, home = 0, leftovers = 0, free = 0)))
+        show(installed.copy(diskUsage = DiskUsage(system = 3, home = 2, leftovers = 0, free = 40, total = 128)))
         compose.onNodeWithText("Linux system", substring = true).assertExists()
         compose.onNodeWithText("Home folder", substring = true).assertExists()
+        compose.onNodeWithText("Android, other apps and their files", substring = true).assertExists()
+        compose.onNodeWithText("Free on this device", substring = true).assertExists()
+        compose.onNodeWithText("Unfinished downloads", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Clean up").assertDoesNotExist()
     }
 

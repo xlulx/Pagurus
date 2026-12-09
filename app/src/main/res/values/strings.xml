@@ -22,6 +22,7 @@
     <string name="env_disk_system">Linux system: %1$s</string>
     <string name="env_disk_home">Home folder: %1$s</string>
     <string name="env_disk_leftovers">Unfinished downloads and installs: %1$s</string>
+    <string name="env_disk_other">Android, other apps and their files: %1$s</string>
     <string name="env_disk_free">Free on this device: %1$s</string>
     <string name="env_clean_up">Clean up</string>
     <string name="env_cleaning">Cleaning up…</string>    <string name="env_installing">Copying the archive…</string>
