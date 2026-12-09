@@ -59,6 +59,7 @@ class SettingsTabsTest {
         tab("Linux environment").performClick()
         tab("Linux environment").assertIsSelected()
         compose.onNodeWithText("Fast path").assertExists()
+        compose.onNodeWithText("Options").assertExists()
         compose.onNodeWithText("Backup").assertExists()
         compose.onNodeWithText("Back up").assertExists()
         compose.onNodeWithText("Material You").assertDoesNotExist()
@@ -76,9 +77,10 @@ class SettingsTabsTest {
     }
 
     @Test
-    fun `no backup card without Linux`() {
+    fun `no options or backup cards without Linux`() {
         show(LinuxUiState())
         tab("Linux environment").performClick()
         compose.onNodeWithText("Back up").assertDoesNotExist()
+        compose.onNodeWithText("Options").assertDoesNotExist()
     }
 }

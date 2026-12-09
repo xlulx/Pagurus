@@ -27,6 +27,7 @@
     <string name="env_clean_up">Clean up</string>
     <string name="env_cleaning">Cleaning up…</string>
     <string name="env_backup_hint">Back up your home folder to a .tar.gz file.</string>
+    <string name="settings_options">Options</string>
     <string name="settings_backup">Backup</string>
     <string name="env_back_up">Back up</string>
     <string name="env_restore">Restore…</string>

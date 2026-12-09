@@ -239,12 +239,12 @@ fun SettingsScreen(
                         linux.update?.let {
                             RootfsUpdateRow(it, linux.home.orEmpty(), enabled = linux.busy == null, onUpdate = linuxActions.update)
                         }
-                        if (linux.installedVersion != null) {
+                    }
+                    if (linux.installedVersion != null) {
+                        Section(stringResource(R.string.settings_options), width) {
                             SharedStorageRow(sharedStorage, sharedStorageGranted, onSharedStorage, onAllowSharedStorage)
                             FastPathRow(fastPath, linux.fastPath, onFastPath)
                         }
-                    }
-                    if (linux.installedVersion != null) {
                         Section(stringResource(R.string.settings_backup), width) { BackupSection(linux, linuxActions) }
                     }
                 }
