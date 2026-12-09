@@ -32,11 +32,13 @@ class SettingsTabsTest {
     private var diagnosticsSaves = 0
 
     private var batteryOpens = 0
+    private var notificationAsks = 0
 
     private fun show(
         linux: LinuxUiState,
         diagnostics: DiagnosticsUiState = DiagnosticsUiState(),
         batteryUnrestricted: Boolean = true,
+        notifications: Boolean = true,
     ) = compose.setContent {
         PagurusTheme {
             Surface {
@@ -57,6 +59,8 @@ class SettingsTabsTest {
                     onSaveDiagnostics = { diagnosticsSaves++ },
                     batteryUnrestricted = batteryUnrestricted,
                     onBatterySettings = { batteryOpens++ },
+                    backgroundNotifications = notifications,
+                    onAllowNotifications = { notificationAsks++ },
                 )
             }
         }
@@ -115,18 +119,23 @@ class SettingsTabsTest {
     }
 
     @Test
-    fun `a battery hint only while Android may hold the app back`() {
+    fun `no background card while nothing holds the app back`() {
         show(LinuxUiState(installedVersion = "4"))
-        tab("Linux environment").performClick()
-        compose.onNodeWithText("Open app settings").assertDoesNotExist()
+        compose.onNodeWithText("Background").assertDoesNotExist()
     }
 
     @Test
-    fun `the battery hint opens the app's settings`() {
-        show(LinuxUiState(installedVersion = "4"), batteryUnrestricted = false)
-        tab("Linux environment").performClick()
+    fun `the background card on General asks for notifications and unrestricted battery use`() {
+        show(LinuxUiState(installedVersion = "4"), batteryUnrestricted = false, notifications = false)
+        compose.onNodeWithText("Background").assertExists()
+        compose.onNodeWithText("keep running with the screen off", substring = true).assertExists()
+        compose.onNodeWithText("Allow notifications").performScrollTo().performClick()
+        assertEquals(1, notificationAsks)
         compose.onNodeWithText("Unrestricted", substring = true).assertExists()
         compose.onNodeWithText("Open app settings").performScrollTo().performClick()
         assertEquals(1, batteryOpens)
+
+        tab("Linux environment").performClick()
+        compose.onNodeWithText("Open app settings").assertDoesNotExist()
     }
 }

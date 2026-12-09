@@ -1,6 +1,7 @@
 package io.github.xlulx.pagurus.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -54,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import io.github.xlulx.pagurus.PairingService
 import io.github.xlulx.pagurus.R
+import io.github.xlulx.pagurus.SessionService
 import io.github.xlulx.pagurus.adb.PhantomProcesses
 import io.github.xlulx.pagurus.agent.AgentStatus
 import io.github.xlulx.pagurus.agent.ChatOptions
@@ -86,6 +88,34 @@ fun SettingsRoute(
     var batteryUnrestricted by remember { mutableStateOf(unrestricted()) }
     val batterySettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         batteryUnrestricted = unrestricted()
+    }
+    var backgroundNotifications by remember { mutableStateOf(SessionService.notificationsShown(context)) }
+    val recheckNotifications = {
+        backgroundNotifications = SessionService.notificationsShown(context)
+        SessionService.refresh(context)
+    }
+    val notificationSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        recheckNotifications()
+    }
+    val openNotificationSettings = {
+        notificationSettings.launch(
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+        )
+    }
+    val backgroundPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        recheckNotifications()
+        // Android shows its dialog no more once it was declined twice: then only the app's settings can allow it.
+        val activity = context as? Activity
+        if (!granted && activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == false) {
+            openNotificationSettings()
+        }
+    }
+    val allowNotifications = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            backgroundPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            openNotificationSettings()
+        }
     }
     val allowStorage = {
         if (Build.VERSION.SDK_INT >= 30) {
@@ -156,6 +186,8 @@ fun SettingsRoute(
         linuxActions = linux.actions,
         diagnostics = diagnostics.state,
         batteryUnrestricted = batteryUnrestricted,
+        backgroundNotifications = backgroundNotifications,
+        onAllowNotifications = allowNotifications,
         onBatterySettings = {
             batterySettings.launch(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()),
@@ -222,6 +254,8 @@ fun SettingsScreen(
     onSaveDiagnostics: () -> Unit = {},
     batteryUnrestricted: Boolean = true,
     onBatterySettings: () -> Unit = {},
+    backgroundNotifications: Boolean = true,
+    onAllowNotifications: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(SettingsTab.GENERAL) }
     // fillMaxWidth after widthIn, so that wide screens get at most 720 dp, centred.
@@ -246,6 +280,12 @@ fun SettingsScreen(
                     Section(stringResource(R.string.settings_appearance), width) {
                         MaterialYouRow(materialYou, onMaterialYou)
                     }
+                    if (!backgroundNotifications || !batteryUnrestricted) {
+                        Section(stringResource(R.string.settings_background), width) {
+                            if (!backgroundNotifications) NotificationsRow(onAllowNotifications)
+                            if (!batteryUnrestricted) BatteryRow(onBatterySettings)
+                        }
+                    }
                     if (phantom == PhantomProcesses.Status.ACTIVE) {
                         Section(stringResource(R.string.phantom_title), width) { PhantomSection(onOpenDeveloperOptions) }
                     }
@@ -266,7 +306,6 @@ fun SettingsScreen(
                         Section(stringResource(R.string.settings_options), width) {
                             SharedStorageRow(sharedStorage, sharedStorageGranted, onSharedStorage, onAllowSharedStorage)
                             FastPathRow(fastPath, linux.fastPath, onFastPath)
-                            if (!batteryUnrestricted) BatteryRow(onBatterySettings)
                         }
                         Section(stringResource(R.string.settings_backup), width) { BackupSection(linux, linuxActions) }
                     }
@@ -387,6 +426,16 @@ fun LinuxSection(
             onDismiss = { confirming = null },
         )
         null -> Unit
+    }
+}
+
+/** Without the session notification, nothing keeps running with the screen off: it is how users see what runs. */
+@Composable
+fun NotificationsRow(onAllow: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.settings_notifications), style = MaterialTheme.typography.bodyLarge)
+        Text(stringResource(R.string.settings_notifications_hint), style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = onAllow) { Text(stringResource(R.string.settings_notifications_allow)) }
     }
 }
 

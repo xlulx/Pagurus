@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import io.github.xlulx.pagurus.terminal.TerminalTabs
@@ -27,7 +28,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Keeps terminals and the agent running in the background. It runs only while a terminal is open or the agent works,
- * and holds a wake lock all that time: without it, Android suspends the CPU once the screen is off.
+ * and, while its notification can be shown, holds a wake lock: without it, Android suspends the CPU once the screen
+ * is off. The notification shows what runs; without it, nothing keeps running unseen.
  */
 class SessionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -35,17 +37,14 @@ class SessionService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    // No timeout: the lock lasts as long as the service, which stops when nothing runs.
-    @SuppressLint("WakelockTimeout")
     override fun onCreate() {
         super.onCreate()
+        running = true
         wakeLock = getSystemService(PowerManager::class.java)
             ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
-            ?.apply {
-                setReferenceCounted(false)
-                acquire()
-            }
+            ?.apply { setReferenceCounted(false) }
         createChannel()
+        updateWakeLock()
         ServiceCompat.startForeground(
             this, NOTIFICATION_ID, notification(TerminalTabs.tabs.value.size, agentWorking(), agentWaiting()),
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -64,6 +63,7 @@ class SessionService : Service() {
                         stopSelf()
                     } else {
                         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(tabs, isWorking, isWaiting))
+                        updateWakeLock()
                     }
                 }
         }
@@ -74,14 +74,27 @@ class SessionService : Service() {
             ChatController.existing()?.close()
             TerminalTabs.closeAll()
         }
+        updateWakeLock()
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        wakeLock?.release()
+        running = false
+        wakeLock?.takeIf { it.isHeld }?.release()
         wakeLock = null
         scope.cancel()
         super.onDestroy()
+    }
+
+    // Held across calls on purpose, with no timeout: onDestroy releases it once nothing runs.
+    @SuppressLint("WakelockTimeout", "Wakelock")
+    private fun updateWakeLock() {
+        val lock = wakeLock ?: return
+        if (notificationsShown(this)) {
+            if (!lock.isHeld) lock.acquire()
+        } else if (lock.isHeld) {
+            lock.release()
+        }
     }
 
     private fun createChannel() {
@@ -127,6 +140,20 @@ class SessionService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val ACTION_EXIT = "io.github.xlulx.pagurus.EXIT"
         private const val WAKE_LOCK_TAG = "pagurus:sessions"
+
+        @Volatile private var running = false
+
+        /** Whether the session notification can be shown: the app's notifications and its channel are on. */
+        fun notificationsShown(context: Context): Boolean {
+            val manager = NotificationManagerCompat.from(context)
+            val channel = manager.getNotificationChannel(CHANNEL_ID)
+            return manager.areNotificationsEnabled() && channel?.importance != NotificationManager.IMPORTANCE_NONE
+        }
+
+        /** The notification permission may have changed: a running service takes or drops its wake lock. */
+        fun refresh(context: Context) {
+            if (running) context.startService(Intent(context, SessionService::class.java))
+        }
 
         fun ensureRunning(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, SessionService::class.java))

@@ -83,7 +83,9 @@ private fun PagurusApp(settings: AppSettings) {
     val diagnostics = rememberDiagnostics(linux.environment) { agent.state.status }
     LaunchedEffect(linux.state.installedVersion) { agent.refresh() }
     var destination by rememberSaveable { mutableStateOf(Destination.TERMINAL) }
-    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        SessionService.refresh(context)
+    }
     val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
     val wide = windowWidth >= SIDE_BY_SIDE_MIN_WIDTH
 
