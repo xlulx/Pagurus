@@ -12,8 +12,20 @@
     <string name="env_update_available">Debian rootfs %1$s is available.</string>
     <string name="env_update">Update</string>
     <string name="env_update_title">Update the Linux environment?</string>
-    <string name="env_update_body">Pagurus downloads Debian rootfs %1$s and replaces the current one.\n\nYour home folder (/root) stays: your projects, conversations and the agent\'s sign-in.\n\nPackages you installed with apt and changes outside /root are removed; install them again afterwards. Open terminals and conversations are closed.</string>
-    <string name="env_installing">Copying the archive…</string>
+    <string name="env_update_body">Pagurus downloads Debian rootfs %1$s and replaces the current one.\n\nYour home folder (%2$s) stays: your projects, conversations and the agent\'s sign-in.\n\nPackages you installed with apt and changes outside your home folder are removed; install them again afterwards. Open terminals and conversations are closed.</string>
+    <string name="env_reset">Reset</string>
+    <string name="env_reset_title">Reset the Linux environment?</string>
+    <string name="env_reset_body">Pagurus downloads Debian again and installs a fresh copy.\n\nYour home folder (%1$s) stays: your projects, conversations and the agent\'s sign-in.\n\nPackages you installed with apt and changes outside your home folder are removed. Open terminals and conversations are closed.</string>
+    <string name="env_remove_title">Remove the Linux environment?</string>
+    <string name="env_remove_body">Everything in it is deleted, your home folder (%1$s) too: projects, conversations and the agent\'s sign-in. This cannot be undone.</string>
+    <string name="env_disk_measuring">Measuring storage…</string>
+    <string name="env_disk_system">Linux system: %1$s</string>
+    <string name="env_disk_home">Home folder: %1$s</string>
+    <string name="env_disk_leftovers">Unfinished downloads and installs: %1$s</string>
+    <string name="env_disk_other">Android, other apps and their files: %1$s</string>
+    <string name="env_disk_free">Free on this device: %1$s</string>
+    <string name="env_clean_up">Clean up</string>
+    <string name="env_cleaning">Cleaning up…</string>    <string name="env_installing">Copying the archive…</string>
     <plurals name="env_unpacking">
         <item quantity="one">Unpacking: %1$d file</item>
         <item quantity="other">Unpacking: %1$d files</item>

@@ -11,12 +11,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import io.github.xlulx.pagurus.runtime.DiskUsage
 import io.github.xlulx.pagurus.runtime.FastPathStatus
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
 import io.github.xlulx.pagurus.storage.HomeDocumentsProvider
 import io.github.xlulx.pagurus.terminal.TerminalTabs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -30,6 +32,7 @@ sealed interface Busy {
     data class Unpacking(val files: Int) : Busy
     data object Running : Busy
     data object Removing : Busy
+    data object Cleaning : Busy
 }
 
 data class LinuxUiState(
@@ -37,13 +40,19 @@ data class LinuxUiState(
     val update: String? = null,
     /** Null until Settings asks. */
     val fastPath: FastPathStatus? = null,
+    /** The guest user's home folder; null while Linux is not installed. */
+    val home: String? = null,
+    /** Null until measured. */
+    val diskUsage: DiskUsage? = null,
     val busy: Busy? = null,
     val output: String = "",
 )
 
 class LinuxController(val environment: LinuxEnvironment, private val scope: CoroutineScope) {
-    var state by mutableStateOf(LinuxUiState(environment.installer.installed()?.version))
+    var state by mutableStateOf(LinuxUiState(environment.installer.installed()?.version, home = home()))
         private set
+
+    private var measuring: Job? = null
 
     /** Set by [rememberLinuxController]: opens the system file picker. */
     internal var pickArchive: () -> Unit = {}
@@ -83,6 +92,16 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
         }
     }
 
+    /** In the background: a rootfs has tens of thousands of files. */
+    fun refreshDiskUsage() {
+        measuring?.cancel()
+        if (state.installedVersion == null) return
+        measuring = scope.launch {
+            val usage = withContext(Dispatchers.IO) { runCatching { environment.diskUsage() }.getOrNull() }
+            state = state.copy(diskUsage = usage)
+        }
+    }
+
     fun refreshFastPath(recheck: Boolean = false) {
         if (state.installedVersion == null) return
         state = state.copy(fastPath = if (recheck) FastPathStatus.Checking else environment.fastPathStatus())
@@ -112,6 +131,24 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
             beforeReplace = { runBlocking(Dispatchers.Main) { stopSessions() } },
         )
         "Updated to rootfs ${installed.version} (${installed.sha256.take(12)}…)"
+    }
+
+    /** A fresh copy of the current rootfs (the latest one, if an update is waiting); the home folders stay. */
+    fun reset() = work(Busy.Checking) {
+        val rootfs = environment.rootfsComponent()
+        state = state.copy(busy = Busy.Downloading(0, rootfs.size))
+        val installed = environment.downloadAndInstall(
+            rootfs,
+            download = { done, total -> state = state.copy(busy = Busy.Downloading(done, total)) },
+            unpack = { count -> state = state.copy(busy = Busy.Unpacking(count)) },
+            beforeReplace = { runBlocking(Dispatchers.Main) { stopSessions() } },
+        )
+        "Reset to rootfs ${installed.version} (${installed.sha256.take(12)}…)"
+    }
+
+    fun cleanUp() = work(Busy.Cleaning) {
+        environment.cleanUp()
+        "Cleaned up."
     }
 
     fun install() = work(Busy.Checking) {
@@ -154,6 +191,8 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
         "Removed."
     }
 
+    private fun home(): String? = if (environment.installer.installed() == null) null else environment.guestUser().home
+
     private fun work(step: Busy, block: suspend () -> String) {
         if (state.busy != null) return
         state = state.copy(busy = step)
@@ -170,7 +209,10 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
                 installedVersion = version,
                 update = state.update?.takeIf { it != version },
                 fastPath = if (version == null) null else state.fastPath,
+                home = home(),
+                diskUsage = null,
             )
+            refreshDiskUsage()
             rootfsChanged()
             setUpUser()
         }
