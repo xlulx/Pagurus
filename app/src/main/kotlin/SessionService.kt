@@ -1,5 +1,6 @@
 package io.github.xlulx.pagurus
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,6 +11,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -23,14 +25,26 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
-/** No wake lock yet: a battery decision still to make. */
+/**
+ * Keeps terminals and the agent running in the background. It runs only while a terminal is open or the agent works,
+ * and holds a wake lock all that time: without it, Android suspends the CPU once the screen is off.
+ */
 class SessionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    // No timeout: the lock lasts as long as the service, which stops when nothing runs.
+    @SuppressLint("WakelockTimeout")
     override fun onCreate() {
         super.onCreate()
+        wakeLock = getSystemService(PowerManager::class.java)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+            ?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
         createChannel()
         ServiceCompat.startForeground(
             this, NOTIFICATION_ID, notification(TerminalTabs.tabs.value.size, agentWorking(), agentWaiting()),
@@ -64,6 +78,8 @@ class SessionService : Service() {
     }
 
     override fun onDestroy() {
+        wakeLock?.release()
+        wakeLock = null
         scope.cancel()
         super.onDestroy()
     }
@@ -110,6 +126,7 @@ class SessionService : Service() {
         private const val CHANNEL_ID = "sessions"
         private const val NOTIFICATION_ID = 1
         private const val ACTION_EXIT = "io.github.xlulx.pagurus.EXIT"
+        private const val WAKE_LOCK_TAG = "pagurus:sessions"
 
         fun ensureRunning(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, SessionService::class.java))
