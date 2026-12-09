@@ -25,7 +25,15 @@
     <string name="env_disk_other">Android, other apps and their files: %1$s</string>
     <string name="env_disk_free">Free on this device: %1$s</string>
     <string name="env_clean_up">Clean up</string>
-    <string name="env_cleaning">Cleaning up…</string>    <string name="env_installing">Copying the archive…</string>
+    <string name="env_cleaning">Cleaning up…</string>
+    <string name="env_backup_hint">Back up your home folder to a .tar.gz file. The agent\'s sign-in is left out: sign in again after restoring.</string>
+    <string name="env_back_up">Back up</string>
+    <string name="env_restore">Restore…</string>
+    <string name="env_restore_title">Restore a backup?</string>
+    <string name="env_restore_body">Files in the backup replace those with the same name in your home folder (%1$s); other files stay. Open terminals and conversations are closed.</string>
+    <string name="env_restore_confirm">Choose backup</string>
+    <string name="env_backing_up">Backing up: %1$d MB</string>
+    <string name="env_restoring">Restoring: %1$d MB</string>    <string name="env_installing">Copying the archive…</string>
     <plurals name="env_unpacking">
         <item quantity="one">Unpacking: %1$d file</item>
         <item quantity="other">Unpacking: %1$d files</item>

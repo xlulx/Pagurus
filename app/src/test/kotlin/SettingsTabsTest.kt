@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performClick
 import io.github.xlulx.pagurus.adb.PhantomProcesses
 import io.github.xlulx.pagurus.agent.AgentStatus
 import io.github.xlulx.pagurus.ui.AgentUiState
+import io.github.xlulx.pagurus.ui.LinuxActions
 import io.github.xlulx.pagurus.ui.LinuxUiState
 import io.github.xlulx.pagurus.ui.SettingsScreen
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
@@ -35,7 +36,7 @@ class SettingsTabsTest {
                     phantom = PhantomProcesses.Status.NOT_APPLICABLE,
                     version = "1.0.0",
                     nativeInfo = "native: ok",
-                    onInstall = {}, onInstallFromFile = {}, onRunTest = {}, onReset = {}, onRemove = {}, onCleanUp = {}, onUpdate = {},
+                    linuxActions = LinuxActions(),
                     onMaterialYou = {},
                     sharedStorage = false, sharedStorageGranted = false, onSharedStorage = {}, onAllowSharedStorage = {},
                     fastPath = true, onFastPath = {},

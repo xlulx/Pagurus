@@ -144,13 +144,7 @@ fun SettingsRoute(
         phantom = remember { PhantomProcesses.status(context) },
         version = version,
         nativeInfo = nativeInfo,
-        onInstall = linux::install,
-        onInstallFromFile = linux::installFromFile,
-        onRunTest = linux::runTest,
-        onReset = linux::reset,
-        onRemove = linux::remove,
-        onCleanUp = linux::cleanUp,
-        onUpdate = linux::update,
+        linuxActions = linux.actions,
         onMaterialYou = settings::updateMaterialYou,
         sharedStorage = settings.sharedStorage,
         sharedStorageGranted = storageGranted,
@@ -195,13 +189,7 @@ fun SettingsScreen(
     phantom: PhantomProcesses.Status,
     version: String,
     nativeInfo: String,
-    onInstall: () -> Unit,
-    onInstallFromFile: () -> Unit,
-    onRunTest: () -> Unit,
-    onReset: () -> Unit,
-    onRemove: () -> Unit,
-    onCleanUp: () -> Unit,
-    onUpdate: () -> Unit,
+    linuxActions: LinuxActions,
     onMaterialYou: (Boolean) -> Unit,
     sharedStorage: Boolean,
     sharedStorageGranted: Boolean,
@@ -246,9 +234,9 @@ fun SettingsScreen(
                     }
                 }
                 SettingsTab.LINUX -> Section(stringResource(R.string.settings_linux), width) {
-                    LinuxSection(linux, onInstall, onInstallFromFile, onRunTest, onReset, onRemove, onCleanUp)
+                    LinuxSection(linux, linuxActions)
                     linux.update?.let {
-                        RootfsUpdateRow(it, linux.home.orEmpty(), enabled = linux.busy == null, onUpdate = onUpdate)
+                        RootfsUpdateRow(it, linux.home.orEmpty(), enabled = linux.busy == null, onUpdate = linuxActions.update)
                     }
                     if (linux.installedVersion != null) {
                         SharedStorageRow(sharedStorage, sharedStorageGranted, onSharedStorage, onAllowSharedStorage)
@@ -316,12 +304,7 @@ private fun PhantomSection(onOpenDeveloperOptions: () -> Unit) {
 @Composable
 fun LinuxSection(
     linux: LinuxUiState,
-    onInstall: () -> Unit,
-    onInstallFromFile: () -> Unit,
-    onRunTest: () -> Unit,
-    onReset: () -> Unit,
-    onRemove: () -> Unit,
-    onCleanUp: () -> Unit,
+    actions: LinuxActions,
 ) {
     var confirming by rememberSaveable { mutableStateOf<LinuxAction?>(null) }
     val home = linux.home.orEmpty()
@@ -335,18 +318,27 @@ fun LinuxSection(
             Text(stringResource(R.string.env_install_hint), style = MaterialTheme.typography.bodyMedium)
         }
         val idle = linux.busy == null
-        if (linux.installedVersion != null) StorageUsage(linux.diskUsage, enabled = idle, onCleanUp = onCleanUp)
+        if (linux.installedVersion != null) StorageUsage(linux.diskUsage, enabled = idle, onCleanUp = actions.cleanUp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (linux.installedVersion == null) {
-                Button(onClick = onInstall, enabled = idle) { Text(stringResource(R.string.env_install)) }
-                TextButton(onClick = onInstallFromFile, enabled = idle) { Text(stringResource(R.string.env_install_file)) }
+                Button(onClick = actions.install, enabled = idle) { Text(stringResource(R.string.env_install)) }
+                TextButton(onClick = actions.installFromFile, enabled = idle) { Text(stringResource(R.string.env_install_file)) }
             } else {
-                Button(onClick = onRunTest, enabled = idle) { Text(stringResource(R.string.env_run_test)) }
+                Button(onClick = actions.runTest, enabled = idle) { Text(stringResource(R.string.env_run_test)) }
                 OutlinedButton(onClick = { confirming = LinuxAction.RESET }, enabled = idle) {
                     Text(stringResource(R.string.env_reset))
                 }
                 OutlinedButton(onClick = { confirming = LinuxAction.REMOVE }, enabled = idle) {
                     Text(stringResource(R.string.env_remove))
+                }
+            }
+        }
+        if (linux.installedVersion != null) {
+            Text(stringResource(R.string.env_backup_hint), style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = actions.backUp, enabled = idle) { Text(stringResource(R.string.env_back_up)) }
+                TextButton(onClick = { confirming = LinuxAction.RESTORE }, enabled = idle) {
+                    Text(stringResource(R.string.env_restore))
                 }
             }
         }
@@ -365,21 +357,28 @@ fun LinuxSection(
             title = stringResource(R.string.env_reset_title),
             body = stringResource(R.string.env_reset_body, home),
             confirm = stringResource(R.string.env_reset),
-            onConfirm = onReset,
+            onConfirm = actions.reset,
             onDismiss = { confirming = null },
         )
         LinuxAction.REMOVE -> ConfirmDialog(
             title = stringResource(R.string.env_remove_title),
             body = stringResource(R.string.env_remove_body, home),
             confirm = stringResource(R.string.env_remove),
-            onConfirm = onRemove,
+            onConfirm = actions.remove,
+            onDismiss = { confirming = null },
+        )
+        LinuxAction.RESTORE -> ConfirmDialog(
+            title = stringResource(R.string.env_restore_title),
+            body = stringResource(R.string.env_restore_body, home),
+            confirm = stringResource(R.string.env_restore_confirm),
+            onConfirm = actions.restore,
             onDismiss = { confirming = null },
         )
         null -> Unit
     }
 }
 
-private enum class LinuxAction { RESET, REMOVE }
+private enum class LinuxAction { RESET, REMOVE, RESTORE }
 
 /** Closes itself before [onConfirm]. */
 @Composable
@@ -510,6 +509,8 @@ private fun busyText(busy: Busy): String = when (busy) {
     Busy.Running -> stringResource(R.string.env_running)
     Busy.Removing -> stringResource(R.string.env_removing)
     Busy.Cleaning -> stringResource(R.string.env_cleaning)
+    is Busy.BackingUp -> stringResource(R.string.env_backing_up, busy.bytes / MB)
+    is Busy.Restoring -> stringResource(R.string.env_restoring, busy.bytes / MB)
 }
 
 @Preview(widthDp = 400, heightDp = 900)
@@ -524,7 +525,7 @@ private fun SettingsScreenPreview() {
             phantom = PhantomProcesses.Status.ACTIVE,
             version = "0.0.0-dev",
             nativeInfo = "native: ok",
-            onInstall = {}, onInstallFromFile = {}, onRunTest = {}, onReset = {}, onRemove = {}, onCleanUp = {}, onUpdate = {}, onMaterialYou = {},
+            linuxActions = LinuxActions(), onMaterialYou = {},
             sharedStorage = true, sharedStorageGranted = false, onSharedStorage = {}, onAllowSharedStorage = {},
             fastPath = true, onFastPath = {},
             onOpenDeveloperOptions = {},

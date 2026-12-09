@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import io.github.xlulx.pagurus.runtime.DiskUsage
 import io.github.xlulx.pagurus.runtime.FastPathStatus
+import io.github.xlulx.pagurus.runtime.HomeBackup
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
 import io.github.xlulx.pagurus.storage.HomeDocumentsProvider
 import io.github.xlulx.pagurus.terminal.TerminalTabs
@@ -23,6 +24,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.time.LocalDate
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 sealed interface Busy {
@@ -33,7 +36,22 @@ sealed interface Busy {
     data object Running : Busy
     data object Removing : Busy
     data object Cleaning : Busy
+    data class BackingUp(val bytes: Long) : Busy
+    data class Restoring(val bytes: Long) : Busy
 }
+
+/** What the Linux section of Settings can do. The defaults do nothing, for previews and tests. */
+data class LinuxActions(
+    val install: () -> Unit = {},
+    val installFromFile: () -> Unit = {},
+    val runTest: () -> Unit = {},
+    val reset: () -> Unit = {},
+    val remove: () -> Unit = {},
+    val cleanUp: () -> Unit = {},
+    val update: () -> Unit = {},
+    val backUp: () -> Unit = {},
+    val restore: () -> Unit = {},
+)
 
 data class LinuxUiState(
     val installedVersion: String? = null,
@@ -56,6 +74,12 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
 
     /** Set by [rememberLinuxController]: opens the system file picker. */
     internal var pickArchive: () -> Unit = {}
+
+    /** Set by [rememberLinuxController]: the system's "save as" for a backup with this name. */
+    internal var pickBackupTarget: (String) -> Unit = {}
+
+    /** Set by [rememberLinuxController]: the system file picker, for a backup. */
+    internal var pickBackup: () -> Unit = {}
 
     /** Set by [rememberLinuxController]. Main thread. */
     internal var stopSessions: () -> Unit = {}
@@ -151,6 +175,29 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
         "Cleaned up."
     }
 
+    val actions: LinuxActions
+        get() = LinuxActions(
+            ::install, ::installFromFile, ::runTest, ::reset, ::remove, ::cleanUp, ::update, ::backUp, ::restore,
+        )
+
+    fun backUp() = pickBackupTarget(HomeBackup.fileName(LocalDate.now()))
+
+    internal fun backUpTo(uri: Uri) = work(Busy.BackingUp(0)) {
+        val bytes = environment.backUpHome(uri) { state = state.copy(busy = Busy.BackingUp(it)) }
+        "Backed up: ${megabytes(bytes)} MB."
+    }
+
+    fun restore() = pickBackup()
+
+    /** Terminals and conversations close first: they could write over what is being restored. */
+    internal fun restoreFrom(uri: Uri) = work(Busy.Restoring(0)) {
+        runBlocking(Dispatchers.Main) { stopSessions() }
+        val bytes = environment.restoreHome(uri) { state = state.copy(busy = Busy.Restoring(it)) }
+        "Restored: ${megabytes(bytes)} MB."
+    }
+
+    private fun megabytes(bytes: Long) = String.format(Locale.ROOT, "%.1f", bytes / 1_048_576.0)
+
     fun install() = work(Busy.Checking) {
         val rootfs = environment.rootfsComponent()
         state = state.copy(busy = Busy.Downloading(0, rootfs.size))
@@ -236,6 +283,14 @@ fun rememberLinuxController(): LinuxController {
     }
     controller.pickArchive = { picker.launch(arrayOf("application/x-xz", "application/octet-stream", "*/*")) }
     controller.rootfsChanged = { HomeDocumentsProvider.rootsChanged(context.applicationContext) }
+    val backupTarget = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(HomeBackup.MIME_TYPE)) { uri ->
+        if (uri != null) controller.backUpTo(uri)
+    }
+    val backup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) controller.restoreFrom(uri)
+    }
+    controller.pickBackupTarget = { name -> backupTarget.launch(name) }
+    controller.pickBackup = { backup.launch(arrayOf(HomeBackup.MIME_TYPE, "application/x-gzip", "application/octet-stream", "*/*")) }
     controller.stopSessions = {
         TerminalTabs.closeAll()
         ChatController.existing()?.close()
