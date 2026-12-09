@@ -17,7 +17,7 @@ class LinuxEnvironment(
 ) {
     data class Launch(val argv: List<String>, val env: Map<String, String>, val cwd: String)
 
-    private val baseDir = File(context.filesDir, "linux")
+    private val baseDir = baseDir(context)
     val installer = RootfsInstaller(baseDir)
     private val fastPathCheck = FastPathCheck(File(baseDir, "fastpath.properties"))
 
@@ -237,6 +237,9 @@ class LinuxEnvironment(
     }
 
     companion object {
+        /** Where the rootfs and the app's records of it live. */
+        fun baseDir(context: Context): File = File(context.filesDir, "linux")
+
         /** Versions are numbers; a rootfs whose version is not one is never offered as an update. */
         fun updateAvailable(installed: RootfsInstaller.Installed, latest: Component): Boolean {
             val from = installed.version.toIntOrNull() ?: return false

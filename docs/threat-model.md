@@ -48,7 +48,9 @@ device. Even so: whoever controls this shell controls the phone in practice.
 3. **Mistakes.** The agent misreads a request and uninstalls an app or changes
    a setting nobody asked for.
 4. **Other apps.** They cannot read the app's private files, so they cannot
-   get the key. They can connect to the wireless debugging port on the device, but
+   get the key. They reach the Linux home folder only through the system file
+   picker, after the user picks it, and links there never lead outside Linux.
+   They can connect to the wireless debugging port on the device, but
    Android refuses clients without a paired key.
 5. **The network.** While wireless debugging is on, its port is open on the
    Wi-Fi network; connections are TLS and need a paired key or the pairing

@@ -14,7 +14,7 @@ build: Pagurus runs Debian inside Android.
 
 | | |
 |---|---|
-| **Linux** | Debian trixie (arm64) without root, under a patched and faster proot. One tap to install; updates keep your home folder. |
+| **Linux** | Debian trixie (arm64) without root, under a patched and faster proot. One tap to install; updates keep your home folder, which also shows in Android's Files app and other apps' file pickers. |
 | **Terminal** | Tabs, hardware keyboard shortcuts, copy and paste; sessions keep running in the background. |
 | **Agents** | Claude Code, installed inside Linux and signed in with your Claude account (Pro or Max), in a chat screen: streaming replies, tool calls with their output or diff, a permission card before changes, attached files. Each conversation has its own folder; several can work at once. More agents later. |
 | **Device control** | Off by default (Android 11+): pair with wireless debugging once, and the agent can run adb commands on the device, with a permission card like its other tools. See the [threat model](docs/threat-model.md). |
@@ -87,7 +87,7 @@ runtime/      Rootfs, launchers (proot, fast path), processes
 terminal/     Terminal emulator and its Compose wrapper
 agent/        Agent bridge, chat, permissions, conversations
 adb/          Device settings help, wireless debugging (Kadb)
-storage/      Later: file access
+storage/      The Linux home folder in Android's file manager
 native/       C code (built by :runtime)
 rootfs/       Debian rootfs build (mmdebstrap) and overlay
 docs/         Design notes
