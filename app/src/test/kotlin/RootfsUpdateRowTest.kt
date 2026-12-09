@@ -21,12 +21,12 @@ class RootfsUpdateRowTest {
     @Test
     fun `an update starts only once the user confirms what stays and what goes`() {
         var updates = 0
-        compose.setContent { PagurusTheme { Surface { RootfsUpdateRow("4", enabled = true, onUpdate = { updates++ }) } } }
+        compose.setContent { PagurusTheme { Surface { RootfsUpdateRow("4", "/home/pagurus", enabled = true, onUpdate = { updates++ }) } } }
         compose.onNodeWithText("Debian rootfs 4 is available.").assertExists()
 
         compose.onNodeWithText("Update").performClick()
         compose.onNodeWithText("Update the Linux environment?").assertExists()
-        compose.onNodeWithText("Your home folder (/root) stays", substring = true).assertExists()
+        compose.onNodeWithText("Your home folder (/home/pagurus) stays", substring = true).assertExists()
         compose.onNodeWithText("Packages you installed with apt", substring = true).assertExists()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Update the Linux environment?").assertDoesNotExist()
@@ -43,7 +43,7 @@ class RootfsUpdateRowTest {
 
     @Test
     fun `no update while other work runs`() {
-        compose.setContent { PagurusTheme { Surface { RootfsUpdateRow("4", enabled = false, onUpdate = {}) } } }
+        compose.setContent { PagurusTheme { Surface { RootfsUpdateRow("4", "/home/pagurus", enabled = false, onUpdate = {}) } } }
         compose.onNodeWithText("Update").assertIsNotEnabled()
     }
 }

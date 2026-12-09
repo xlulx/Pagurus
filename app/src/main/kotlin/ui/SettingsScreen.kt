@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationManagerCompat
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,6 +57,7 @@ import io.github.xlulx.pagurus.adb.PhantomProcesses
 import io.github.xlulx.pagurus.agent.AgentStatus
 import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.PermissionMode
+import io.github.xlulx.pagurus.runtime.DiskUsage
 import io.github.xlulx.pagurus.runtime.FastPathStatus
 import io.github.xlulx.pagurus.runtime.SharedStorage
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
@@ -93,6 +96,7 @@ fun SettingsRoute(
     LaunchedEffect(linux.state.installedVersion) {
         linux.checkForUpdate()
         linux.refreshFastPath()
+        linux.refreshDiskUsage()
     }
     val device = remember { DeviceControl.get(context) }
     val deviceState by device.state.collectAsState()
@@ -145,7 +149,9 @@ fun SettingsRoute(
         onInstall = linux::install,
         onInstallFromFile = linux::installFromFile,
         onRunTest = linux::runTest,
+        onReset = linux::reset,
         onRemove = linux::remove,
+        onCleanUp = linux::cleanUp,
         onUpdate = linux::update,
         onMaterialYou = settings::updateMaterialYou,
         sharedStorage = settings.sharedStorage,
@@ -194,7 +200,9 @@ fun SettingsScreen(
     onInstall: () -> Unit,
     onInstallFromFile: () -> Unit,
     onRunTest: () -> Unit,
+    onReset: () -> Unit,
     onRemove: () -> Unit,
+    onCleanUp: () -> Unit,
     onUpdate: () -> Unit,
     onMaterialYou: (Boolean) -> Unit,
     sharedStorage: Boolean,
@@ -240,8 +248,10 @@ fun SettingsScreen(
                     }
                 }
                 SettingsTab.LINUX -> Section(stringResource(R.string.settings_linux), width) {
-                    LinuxSection(linux, onInstall, onInstallFromFile, onRunTest, onRemove)
-                    linux.update?.let { RootfsUpdateRow(it, enabled = linux.busy == null, onUpdate = onUpdate) }
+                    LinuxSection(linux, onInstall, onInstallFromFile, onRunTest, onReset, onRemove, onCleanUp)
+                    linux.update?.let {
+                        RootfsUpdateRow(it, linux.home.orEmpty(), enabled = linux.busy == null, onUpdate = onUpdate)
+                    }
                     if (linux.installedVersion != null) {
                         SharedStorageRow(sharedStorage, sharedStorageGranted, onSharedStorage, onAllowSharedStorage)
                         FastPathRow(fastPath, linux.fastPath, onFastPath)
@@ -311,8 +321,12 @@ fun LinuxSection(
     onInstall: () -> Unit,
     onInstallFromFile: () -> Unit,
     onRunTest: () -> Unit,
+    onReset: () -> Unit,
     onRemove: () -> Unit,
+    onCleanUp: () -> Unit,
 ) {
+    var confirming by rememberSaveable { mutableStateOf<LinuxAction?>(null) }
+    val home = linux.home.orEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             linux.installedVersion?.let { stringResource(R.string.env_installed, it) }
@@ -322,14 +336,20 @@ fun LinuxSection(
         if (linux.installedVersion == null) {
             Text(stringResource(R.string.env_install_hint), style = MaterialTheme.typography.bodyMedium)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val idle = linux.busy == null
+        val idle = linux.busy == null
+        if (linux.installedVersion != null) DiskUsageRows(linux.diskUsage, enabled = idle, onCleanUp = onCleanUp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (linux.installedVersion == null) {
                 Button(onClick = onInstall, enabled = idle) { Text(stringResource(R.string.env_install)) }
                 TextButton(onClick = onInstallFromFile, enabled = idle) { Text(stringResource(R.string.env_install_file)) }
             } else {
                 Button(onClick = onRunTest, enabled = idle) { Text(stringResource(R.string.env_run_test)) }
-                OutlinedButton(onClick = onRemove, enabled = idle) { Text(stringResource(R.string.env_remove)) }
+                OutlinedButton(onClick = { confirming = LinuxAction.RESET }, enabled = idle) {
+                    Text(stringResource(R.string.env_reset))
+                }
+                OutlinedButton(onClick = { confirming = LinuxAction.REMOVE }, enabled = idle) {
+                    Text(stringResource(R.string.env_remove))
+                }
             }
         }
         linux.busy?.let { Text(busyText(it), style = MaterialTheme.typography.bodyMedium) }
@@ -342,10 +362,68 @@ fun LinuxSection(
             )
         }
     }
+    when (confirming) {
+        LinuxAction.RESET -> ConfirmDialog(
+            title = stringResource(R.string.env_reset_title),
+            body = stringResource(R.string.env_reset_body, home),
+            confirm = stringResource(R.string.env_reset),
+            onConfirm = onReset,
+            onDismiss = { confirming = null },
+        )
+        LinuxAction.REMOVE -> ConfirmDialog(
+            title = stringResource(R.string.env_remove_title),
+            body = stringResource(R.string.env_remove_body, home),
+            confirm = stringResource(R.string.env_remove),
+            onConfirm = onRemove,
+            onDismiss = { confirming = null },
+        )
+        null -> Unit
+    }
+}
+
+private enum class LinuxAction { RESET, REMOVE }
+
+@Composable
+private fun DiskUsageRows(usage: DiskUsage?, enabled: Boolean, onCleanUp: () -> Unit) {
+    val context = LocalContext.current
+    val size = { bytes: Long -> Formatter.formatShortFileSize(context, bytes) }
+    val style = MaterialTheme.typography.bodySmall
+    if (usage == null) {
+        Text(stringResource(R.string.env_disk_measuring), style = style)
+        return
+    }
+    Column {
+        Text(stringResource(R.string.env_disk_system, size(usage.system)), style = style)
+        Text(stringResource(R.string.env_disk_home, size(usage.home)), style = style)
+        if (usage.leftovers > 0) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.env_disk_leftovers, size(usage.leftovers)), style = style, modifier = Modifier.weight(1f))
+                TextButton(onClick = onCleanUp, enabled = enabled) { Text(stringResource(R.string.env_clean_up)) }
+            }
+        }
+        Text(stringResource(R.string.env_disk_free, size(usage.free)), style = style)
+    }
+}
+
+/** Closes itself before [onConfirm]. */
+@Composable
+private fun ConfirmDialog(title: String, body: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(body) },
+        confirmButton = {
+            TextButton(onClick = {
+                onDismiss()
+                onConfirm()
+            }) { Text(confirm) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 @Composable
-fun RootfsUpdateRow(version: String, enabled: Boolean, onUpdate: () -> Unit) {
+fun RootfsUpdateRow(version: String, home: String, enabled: Boolean, onUpdate: () -> Unit) {
     var confirming by rememberSaveable { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
@@ -356,17 +434,12 @@ fun RootfsUpdateRow(version: String, enabled: Boolean, onUpdate: () -> Unit) {
         Button(onClick = { confirming = true }, enabled = enabled) { Text(stringResource(R.string.env_update)) }
     }
     if (confirming) {
-        AlertDialog(
-            onDismissRequest = { confirming = false },
-            title = { Text(stringResource(R.string.env_update_title)) },
-            text = { Text(stringResource(R.string.env_update_body, version)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirming = false
-                    onUpdate()
-                }) { Text(stringResource(R.string.env_update)) }
-            },
-            dismissButton = { TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.cancel)) } },
+        ConfirmDialog(
+            title = stringResource(R.string.env_update_title),
+            body = stringResource(R.string.env_update_body, version, home),
+            confirm = stringResource(R.string.env_update),
+            onConfirm = onUpdate,
+            onDismiss = { confirming = false },
         )
     }
 }
@@ -460,6 +533,7 @@ private fun busyText(busy: Busy): String = when (busy) {
     is Busy.Unpacking -> pluralStringResource(R.plurals.env_unpacking, busy.files, busy.files)
     Busy.Running -> stringResource(R.string.env_running)
     Busy.Removing -> stringResource(R.string.env_removing)
+    Busy.Cleaning -> stringResource(R.string.env_cleaning)
 }
 
 @Preview(widthDp = 400, heightDp = 900)
@@ -474,7 +548,7 @@ private fun SettingsScreenPreview() {
             phantom = PhantomProcesses.Status.ACTIVE,
             version = "0.0.0-dev",
             nativeInfo = "native: ok",
-            onInstall = {}, onInstallFromFile = {}, onRunTest = {}, onRemove = {}, onUpdate = {}, onMaterialYou = {},
+            onInstall = {}, onInstallFromFile = {}, onRunTest = {}, onReset = {}, onRemove = {}, onCleanUp = {}, onUpdate = {}, onMaterialYou = {},
             sharedStorage = true, sharedStorageGranted = false, onSharedStorage = {}, onAllowSharedStorage = {},
             fastPath = true, onFastPath = {},
             onOpenDeveloperOptions = {},

@@ -45,7 +45,10 @@ fun TerminalPane(
         Box(modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
             Card(Modifier.widthIn(max = 480.dp)) {
                 Box(Modifier.padding(16.dp)) {
-                    LinuxSection(linux.state, linux::install, linux::installFromFile, linux::runTest, linux::remove)
+                    LinuxSection(
+                        linux.state, linux::install, linux::installFromFile, linux::runTest, linux::reset, linux::remove,
+                        linux::cleanUp,
+                    )
                 }
             }
         }
