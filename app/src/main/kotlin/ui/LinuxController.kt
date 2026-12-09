@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import io.github.xlulx.pagurus.runtime.FastPathStatus
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
+import io.github.xlulx.pagurus.storage.HomeDocumentsProvider
 import io.github.xlulx.pagurus.terminal.TerminalTabs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,9 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
 
     /** Set by [rememberLinuxController]. Main thread. */
     internal var stopSessions: () -> Unit = {}
+
+    /** Set by [rememberLinuxController]: Linux was installed, replaced or removed. */
+    internal var rootfsChanged: () -> Unit = {}
 
     private var checkedForUpdate = false
 
@@ -167,6 +171,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
                 update = state.update?.takeIf { it != version },
                 fastPath = if (version == null) null else state.fastPath,
             )
+            rootfsChanged()
             setUpUser()
         }
     }
@@ -188,6 +193,7 @@ fun rememberLinuxController(): LinuxController {
         if (uri != null) controller.installFromDocument(uri)
     }
     controller.pickArchive = { picker.launch(arrayOf("application/x-xz", "application/octet-stream", "*/*")) }
+    controller.rootfsChanged = { HomeDocumentsProvider.rootsChanged(context.applicationContext) }
     controller.stopSessions = {
         TerminalTabs.closeAll()
         ChatController.existing()?.close()
