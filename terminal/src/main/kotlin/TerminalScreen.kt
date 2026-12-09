@@ -3,6 +3,7 @@ package io.github.xlulx.pagurus.terminal
 import android.content.Context
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.util.TypedValue
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.background
@@ -185,7 +186,7 @@ private fun TabRow(tabs: List<TerminalTab>, selected: Int, palette: TerminalPale
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            Modifier.weight(1f).keepHorizontalScroll().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -318,6 +319,7 @@ internal fun createTerminalView(context: Context, client: TerminalViewClient, te
         isFocusable = true
         isFocusableInTouchMode = true
         keepScreenOn = true
+        setOnTouchListener(KeepVerticalDrags(ViewConfiguration.get(context).scaledTouchSlop))
     }
 
 internal class PagurusViewClient(
