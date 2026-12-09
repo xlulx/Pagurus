@@ -1,11 +1,14 @@
 package io.github.xlulx.pagurus
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Surface
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import io.github.xlulx.pagurus.runtime.DiskUsage
+import io.github.xlulx.pagurus.ui.BackupSection
+import io.github.xlulx.pagurus.ui.LinuxActions
 import io.github.xlulx.pagurus.ui.LinuxSection
 import io.github.xlulx.pagurus.ui.LinuxUiState
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
@@ -22,12 +25,17 @@ class LinuxSectionTest {
     private var resets = 0
     private var removes = 0
     private var cleanUps = 0
+    private var backUps = 0
+    private var restores = 0
 
     private fun show(state: LinuxUiState) {
         compose.setContent {
             PagurusTheme {
                 Surface {
-                    LinuxSection(state, {}, {}, {}, { resets++ }, { removes++ }, { cleanUps++ })
+                    LinuxSection(
+                        state,
+                        LinuxActions(reset = { resets++ }, remove = { removes++ }, cleanUp = { cleanUps++ }),
+                    )
                 }
             }
         }
@@ -85,5 +93,37 @@ class LinuxSectionTest {
     fun `storage shows as measuring until known`() {
         show(installed)
         compose.onNodeWithText("Measuring storage…").assertExists()
+    }
+
+    @Test
+    fun `back up goes straight to saving, restore asks first and says what stays`() {
+        compose.setContent {
+            PagurusTheme {
+                Surface {
+                    Column {
+                        BackupSection(installed, LinuxActions(backUp = { backUps++ }, restore = { restores++ }))
+                    }
+                }
+            }
+        }
+
+        compose.onNodeWithText("Back up").performClick()
+        assertEquals(1, backUps)
+
+        compose.onNodeWithText("Restore…").performClick()
+        compose.onNodeWithText("Restore a backup?").assertExists()
+        compose.onNodeWithText("your home folder (/home/pagurus); other files stay", substring = true).assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+        assertEquals(0, restores)
+
+        compose.onNodeWithText("Restore…").performClick()
+        compose.onNodeWithText("Choose backup").performClick()
+        assertEquals(1, restores)
+    }
+
+    @Test
+    fun `the Linux card has no backup buttons`() {
+        show(installed)
+        compose.onNodeWithText("Back up").assertDoesNotExist()
     }
 }

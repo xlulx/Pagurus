@@ -3,6 +3,7 @@ package io.github.xlulx.pagurus.runtime
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.system.Os
 import java.io.File
 import java.io.IOException
@@ -141,9 +142,28 @@ class LinuxEnvironment(
         }
     }
 
-    fun start(command: List<String>): Process {
+    /** Backs up the guest user's home folder into the document at [uri] ([HomeBackup]). Returns the bytes written. */
+    fun backUpHome(uri: Uri, progress: (Long) -> Unit): Long {
+        try {
+            val output = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("cannot open $uri")
+            return output.use { HomeBackup.backUp(start(HomeBackup.BACKUP_COMMAND, mergeErrors = false), it, progress) }
+        } catch (e: Exception) {
+            // A partial backup would look like a whole one.
+            runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
+            throw e
+        }
+    }
+
+    /** Restores the backup at [uri] into the guest user's home folder ([HomeBackup]). Returns the bytes read. */
+    fun restoreHome(uri: Uri, progress: (Long) -> Unit): Long {
+        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
+        return input.use { HomeBackup.restore(start(HomeBackup.RESTORE_COMMAND, mergeErrors = false), it, progress) }
+    }
+
+    /** [mergeErrors]: stderr into stdout, for commands whose output is only read. */
+    fun start(command: List<String>, mergeErrors: Boolean = true): Process {
         val launch = prepare(command, terminal = false)
-        val builder = ProcessBuilder(launch.argv).redirectErrorStream(true).directory(File(launch.cwd))
+        val builder = ProcessBuilder(launch.argv).redirectErrorStream(mergeErrors).directory(File(launch.cwd))
         val env = builder.environment()
         env.clear()
         env.putAll(launch.env)
