@@ -4,7 +4,11 @@
 # Pagurus benchmark, run inside the Linux
 # environment. The app installs it as /usr/local/bin/pagurus-bench.
 #
-#   pagurus-bench [--net] [REPO]
+#   pagurus-bench [--setup] [--net] [REPO]
+#
+# --setup first installs the tools the optional tests need: missing Debian
+# packages with apt, and Gradle (Debian's is too old for its JDK) into
+# PAGURUS_BENCH_DIR.
 #
 # REPO: a git repository for the git and ripgrep tests (e.g. a shallow clone of
 # a large project); without it they are skipped. --net adds the npm and pip
@@ -17,10 +21,49 @@
 # PAGURUS_BENCH_ONLY=name,... runs only those tests (used by the tests).
 set -u
 
-net=
-if [[ ${1:-} == --net ]]; then net=1; shift; fi
+setup= net=
+while [[ ${1:-} == --* ]]; do
+  case $1 in
+    --setup) setup=1 ;;
+    --net) net=1 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
 repo=${1:-}
 work=${PAGURUS_BENCH_DIR:-$HOME/.cache/pagurus-bench}
+gradle_version=9.9.3
+gradle_home=$work/gradle-$gradle_version
+
+install_packages() {
+  local missing=() pair
+  for pair in curl:curl unzip:unzip git:git rg:ripgrep npm:npm javac:default-jdk-headless; do
+    command -v "${pair%%:*}" >/dev/null || missing+=("${pair#*:}")
+  done
+  python3 -c 'import ensurepip' 2>/dev/null || missing+=(python3-venv)
+  (( ${#missing[@]} )) || return 0
+  echo "installing ${missing[*]}" >&2
+  local sudo=
+  (( $(id -u) == 0 )) || sudo=sudo
+  $sudo apt-get update -q >&2 && $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${missing[@]}" >&2
+}
+
+install_gradle() {
+  if command -v gradle >/dev/null || [[ -x $gradle_home/bin/gradle ]]; then return 0; fi
+  local url=https://services.gradle.org/distributions/gradle-$gradle_version-bin.zip zip=$work/gradle.zip
+  echo "downloading Gradle $gradle_version" >&2
+  mkdir -p "$work" &&
+    curl -fsSL -o "$zip" "$url" &&
+    echo "$(curl -fsSL "$url.sha256")  $zip" | sha256sum -c --quiet - &&
+    unzip -q -o "$zip" -d "$work" &&
+    rm -f "$zip"
+}
+
+if [[ -n $setup ]]; then
+  install_packages || { echo "installing packages failed" >&2; exit 1; }
+  install_gradle || { echo "installing Gradle failed" >&2; exit 1; }
+fi
+command -v gradle >/dev/null || PATH=$gradle_home/bin:$PATH
 
 now() { date +%s%N; }
 
