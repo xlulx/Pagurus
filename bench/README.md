@@ -7,22 +7,35 @@ as `/usr/local/bin/pagurus-bench`) and measures, in milliseconds:
 |---|---|
 | `spawn_true_x200` | 200 runs of `/usr/bin/true`: process start cost |
 | `git_status`, `git_log_1000` | `git status` and `git log -1000 --stat` in a repository you pass |
+| `rg_repo` | `rg -c TODO` over that repository |
 | `find_usr_files` | `find /usr -type f \| wc -l` |
 | `tar_usr_lib` | `tar -cf /dev/null /usr/lib` |
 | `sha256_200mb` | SHA-256 of 200 MB (CPU only, a reference) |
+| `npm_ci` | `npm ci --offline` of a small project (express, lodash, typescript) |
+| `pip_install` | `pip install --no-index` of requests and rich into a fresh venv |
+| `gradle_build` | `gradle --no-daemon --offline clean build` of a one-class Java project |
 
 ```bash
-pagurus-bench                 # without the git tests
+pagurus-bench                 # without the git and rg tests
 git clone --depth 1 https://github.com/torvalds/linux ~/linux
 pagurus-bench ~/linux
+pagurus-bench --net ~/linux   # also npm and pip
+```
+
+`--net` downloads the npm and pip packages once into `~/.cache/pagurus-bench`;
+the timed step installs from that copy, so it measures the file system, not
+the network. A test whose tool is missing is skipped. `--setup` installs the
+tools first: missing Debian packages (ripgrep, npm, python3-venv, a JDK) with
+apt, and Gradle into `~/.cache/pagurus-bench`, as Debian's is too old for its
+JDK. Run it once:
+
+```bash
+pagurus-bench --setup --net ~/linux
 ```
 
 It prints JSON with the device, Android version, app and rootfs versions and
 the backend, and saves it to `~/pagurus-bench-DATE.json`. Results we keep go
 in `results/`, named `DEVICE-BACKEND-DATE.json`.
-
-More benchmarks (ripgrep, npm, pip, a Gradle build) come with the
-performance work.
 
 ## Self-test
 
