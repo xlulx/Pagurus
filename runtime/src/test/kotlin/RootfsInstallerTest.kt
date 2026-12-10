@@ -10,6 +10,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
 
 class RootfsInstallerTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -55,6 +56,27 @@ class RootfsInstallerTest {
         assertEquals("1", installer.installed()?.version)
         assertEquals("#!bash good", File(base, "rootfs/usr/bin/bash").readText())
         assertFalse(File(base, "rootfs.staging").exists())
+    }
+
+    @Test
+    fun `installing again keeps the files behind the homes' hard links and drops the rest`() {
+        val (first, firstSha) = archive("first")
+        installer.install(first, firstSha, "1")
+        val rootfs = File(base, "rootfs")
+        val links = HardLinks.folder(rootfs).apply { mkdirs() }
+        for (name in listOf("mine", "system")) {
+            File(links, ".l2s.$name.10001.0002").writeText(name)
+            Files.createSymbolicLink(File(links, ".l2s.$name.10001").toPath(), File(links, "./.l2s.$name.10001.0002").toPath())
+        }
+        File(rootfs, "root").mkdirs()
+        Files.createSymbolicLink(File(rootfs, "root/mine").toPath(), File(links, ".l2s.mine.10001").toPath())
+        Files.createSymbolicLink(File(rootfs, "etc/system").toPath(), File(links, ".l2s.system.10001").toPath())
+        val (second, secondSha) = archive("second")
+
+        installer.install(second, secondSha, "2")
+
+        assertEquals("mine", File(rootfs, "root/mine").readText())
+        assertEquals(listOf(".l2s.mine.10001", ".l2s.mine.10001.0002"), HardLinks.folder(rootfs).list()!!.sorted())
     }
 
     @Test

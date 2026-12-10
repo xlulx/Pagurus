@@ -59,6 +59,7 @@ data class ProotCommand(
         for (key in listOf("LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", FastPath.PROOT_ENV)) remove(key)
         put("PROOT_LOADER", loader.path)
         put("PROOT_TMP_DIR", tmpDir.path)
+        put(HardLinks.ENV, HardLinks.folder(rootfs).path)
         // The library in the guest checks that its tracer has this before it skips proot.
         if (backend == RuntimeBackend.PROOT_FASTPATH) put(FastPath.PROOT_ENV, fastPathKey)
     }
