@@ -1,0 +1,26 @@
+Fast path: install the libc scan cache under -0 and --link2symlink
+
+The fast path scans libc for syscall sites in every new process and keeps
+what it found in /tmp, so later processes skip the scan. Under proot's -0
+or --link2symlink the library leaves renames and unlinks to proot, and the
+cache writer ignored that answer: the cache never took its place, every
+process scanned libc again and left its temporary file in /tmp.
+
+The writer now asks proot itself when the library leaves the call to it.
+
+diff --git a/tools/proot/fastpath/svc-cache.h b/tools/proot/fastpath/svc-cache.h
+--- a/tools/proot/fastpath/svc-cache.h
++++ b/tools/proot/fastpath/svc-cache.h
+@@ -85,6 +85,10 @@
+   if (fd < 0) return;
+   long written = sc(SYS_write, fd, (long)&table, sizeof table, 0, 0);
+   sc(SYS_close, fd, 0, 0, 0, 0);
+-  if (written == sizeof table) fp_rename(AT_FDCWD, temporary, AT_FDCWD, path, 0);
+-  fp_unlink(AT_FDCWD, temporary, 0);
++  // Under proot's -0 or --link2symlink the fast path leaves renames and unlinks to proot. libc is not
++  // patched yet here, so its syscall() still goes to proot.
++  long moved = written == sizeof table ? fp_rename(AT_FDCWD, temporary, AT_FDCWD, path, 0) : -1;
++  if (moved == FP_SLOW) moved = init_sys4(SYS_renameat, AT_FDCWD, (long)temporary, AT_FDCWD, (long)path);
++  if (moved == 0) return;
++  if (fp_unlink(AT_FDCWD, temporary, 0) == FP_SLOW) init_sys(SYS_unlinkat, AT_FDCWD, (long)temporary, 0);
+ }

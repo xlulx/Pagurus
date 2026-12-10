@@ -40,3 +40,7 @@ watch:
 - 0007-proot-l2s-last-unlink-already-gone.patch: adds a proot patch so that
   unlinking a hard link's last name succeeds when "rm -r" already deleted
   its hidden .l2s files (it answered EPERM and the name stayed).
+- 0008-fastpath-svc-cache-under-proot-writes.patch: under -0 and
+  --link2symlink the fast path library puts its libc scan cache in place
+  through proot (its rename was left to proot and ignored, so every process
+  scanned libc again and left a temporary file in /tmp).
