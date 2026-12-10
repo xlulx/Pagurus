@@ -6,6 +6,8 @@ as `/usr/local/bin/pagurus-bench`) and measures, in milliseconds:
 | Key | What |
 |---|---|
 | `spawn_true_x200` | 200 runs of `/usr/bin/true`: process start cost |
+| `spawn_true_par4_x200` | the same 200 runs from 4 shells at once |
+| `spawn_true_any_cpu_x200` | the same 200 runs from a shell that set its own CPU set, which proot leaves alone (it keeps a lone shell on its own CPU otherwise); needs `taskset` |
 | `spawn_true_no_patch_x200` | with the fast path: the same, without patching the program's system calls (`PROOT_FP_PATCH_SVC=0`) |
 | `spawn_true_fp_off_x200` | with the fast path: the same, with its library loaded but off (`PROOT_FP_OFF=1`) |
 | `git_status`, `git_log_1000` | `git status` and `git log -1000 --stat` in a repository you pass |
