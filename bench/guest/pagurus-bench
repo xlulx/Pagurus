@@ -4,8 +4,9 @@
 # Pagurus benchmark, run inside the Linux
 # environment. The app installs it as /usr/local/bin/pagurus-bench.
 #
-#   pagurus-bench [--setup] [--net] [REPO]
+#   pagurus-bench [--setup] [--net] [--repeat N] [REPO]
 #
+# Each test runs N times (default 3); the JSON has the median and every run.
 # --setup first installs the tools the optional tests need: missing Debian
 # packages with apt, and Gradle (Debian's is too old for its JDK) into
 # PAGURUS_BENCH_DIR.
@@ -21,11 +22,15 @@
 # PAGURUS_BENCH_ONLY=name,... runs only those tests (used by the tests).
 set -u
 
-setup= net=
+setup= net= repeat=3
 while [[ ${1:-} == --* ]]; do
   case $1 in
     --setup) setup=1 ;;
     --net) net=1 ;;
+    --repeat)
+      repeat=${2:-}
+      [[ $repeat =~ ^[1-9][0-9]*$ ]] || { echo "--repeat needs a number" >&2; exit 2; }
+      shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -72,25 +77,34 @@ now() { date +%s%N; }
 # time_ms NAME COMMAND...: runs COMMAND once, records its wall time in ms.
 results=()
 wanted() { [[ -z ${PAGURUS_BENCH_ONLY:-} || ,$PAGURUS_BENCH_ONLY, == *,$1,* ]]; }
+runs=()
 time_ms() {
   local name=$1; shift
   wanted "$name" || return 0
-  local start end
-  start=$(now)
-  if "$@" >/dev/null 2>&1; then
+  local times=() start end i median
+  for (( i = 0; i < repeat; i++ )); do
+    start=$(now)
+    if ! "$@" >/dev/null 2>&1; then
+      results+=("\"$name\": null")
+      printf '%-28s %8s\n' "$name" "failed" >&2
+      return
+    fi
     end=$(now)
-    local ms=$(( (end - start) / 1000000 ))
-    results+=("\"$name\": $ms")
-    printf '%-28s %8d ms\n' "$name" "$ms" >&2
-  else
-    results+=("\"$name\": null")
-    printf '%-28s %8s\n' "$name" "failed" >&2
-  fi
+    times+=($(( (end - start) / 1000000 )))
+  done
+  median=$(printf '%s\n' "${times[@]}" | sort -n | sed -n "$(( (repeat + 1) / 2 ))p")
+  results+=("\"$name\": $median")
+  runs+=("\"$name\": [$(IFS=,; echo "${times[*]}")]")
+  printf '%-28s %8d ms  (%s)\n' "$name" "$median" "${times[*]}" >&2
 }
 
 skip() { printf '%-28s %8s\n' "$1" "skipped ($2)" >&2; }
 
 spawn_200() { for _ in $(seq 200); do /usr/bin/true; done; }
+# With the fast path, its library starts in every program: it sets itself up, then patches the system calls in
+# the program's code. These leave out the patching, or both.
+spawn_no_patch_200() { for _ in $(seq 200); do PROOT_FP_PATCH_SVC=0 /usr/bin/true; done; }
+spawn_fp_off_200() { for _ in $(seq 200); do PROOT_FP_OFF=1 /usr/bin/true; done; }
 
 # rg exits 1 when nothing matches, which is still a full search.
 rg_todo() { rg --no-messages -c TODO "$1"; (( $? <= 1 )); }
@@ -110,14 +124,15 @@ npm_ci() { (cd "$work/npm" && npm ci --offline --no-audit --no-fund --cache "$wo
 
 pip_project() {
   local dir=$work/pip
-  mkdir -p "$dir" && rm -rf "$dir/venv" || return 1
+  mkdir -p "$dir" && rm -rf "$dir/venv" "$dir"/target.* || return 1
   python3 -m venv "$dir/venv" >/dev/null 2>&1 &&
     "$dir/venv/bin/pip" download -q --disable-pip-version-check -d "$dir/wheels" \
       requests==2.32.3 rich==13.9.4 >/dev/null 2>&1
 }
+# Into a new directory each run: a second install into the same one does nothing.
 pip_install() {
   "$work/pip/venv/bin/pip" install -q --disable-pip-version-check --no-index --find-links "$work/pip/wheels" \
-    requests==2.32.3 rich==13.9.4
+    --target "$(mktemp -d "$work/pip/target.XXXXXX")" requests==2.32.3 rich==13.9.4
 }
 
 gradle_project() {
@@ -139,6 +154,14 @@ gradle_build() {
 }
 
 time_ms spawn_true_x200 spawn_200
+if [[ ${PAGURUS_BACKEND:-} == proot-fastpath ]]; then
+  time_ms spawn_true_no_patch_x200 spawn_no_patch_200
+  time_ms spawn_true_fp_off_x200 spawn_fp_off_200
+else
+  for name in spawn_true_no_patch_x200 spawn_true_fp_off_x200; do
+    if wanted $name; then skip $name "fast path off"; fi
+  done
+fi
 if [[ -n $repo && -d $repo/.git ]]; then
   time_ms git_status git -C "$repo" status
   time_ms git_log_1000 git -C "$repo" log -1000 --stat
@@ -172,6 +195,7 @@ else time_ms gradle_build gradle_build; fi
 json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 
 body=$(IFS=,; echo "${results[*]}")
+all_runs=$(IFS=,; echo "${runs[*]}")
 out=$(cat <<JSON
 {
   "date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
@@ -181,7 +205,9 @@ out=$(cat <<JSON
   "app_version": "$(json_escape "${PAGURUS_APP_VERSION:-unknown}")",
   "rootfs": "$(json_escape "$(grep -s PAGURUS_ROOTFS_VERSION /etc/pagurus-release | cut -d= -f2)")",
   "kernel": "$(json_escape "$(uname -r)")",
-  "results_ms": {${body}}
+  "repeat": $repeat,
+  "results_ms": {${body}},
+  "runs_ms": {${all_runs}}
 }
 JSON
 )

@@ -6,6 +6,8 @@ as `/usr/local/bin/pagurus-bench`) and measures, in milliseconds:
 | Key | What |
 |---|---|
 | `spawn_true_x200` | 200 runs of `/usr/bin/true`: process start cost |
+| `spawn_true_no_patch_x200` | with the fast path: the same, without patching the program's system calls (`PROOT_FP_PATCH_SVC=0`) |
+| `spawn_true_fp_off_x200` | with the fast path: the same, with its library loaded but off (`PROOT_FP_OFF=1`) |
 | `git_status`, `git_log_1000` | `git status` and `git log -1000 --stat` in a repository you pass |
 | `rg_repo` | `rg -c TODO` over that repository |
 | `find_usr_files` | `find /usr -type f \| wc -l` |
@@ -33,7 +35,8 @@ JDK. Run it once:
 pagurus-bench --setup --net ~/linux
 ```
 
-It prints JSON with the device, Android version, app and rootfs versions and
+Each test runs three times (`--repeat N` changes it); the JSON has the
+median in `results_ms` and every run in `runs_ms`. It prints JSON with the device, Android version, app and rootfs versions and
 the backend, and saves it to `~/pagurus-bench-DATE.json`. Results we keep go
 in `results/`, named `DEVICE-BACKEND-DATE.json`.
 

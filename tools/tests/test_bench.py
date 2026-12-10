@@ -13,8 +13,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 SCRIPT = ROOT / "bench" / "guest" / "pagurus-bench"
 # What the script needs besides the tools the tests leave out.
-BASE_TOOLS = ["bash", "cat", "cut", "date", "env", "git", "grep", "id", "mkdir", "rm", "sed", "seq", "sha256sum", "tee",
-              "true", "uname"]
+BASE_TOOLS = ["bash", "cat", "cut", "date", "env", "git", "grep", "id", "mkdir", "rm", "sed", "seq", "sha256sum", "sort",
+              "tee", "true", "uname"]
 GRADLE_VERSION = re.search(r"^gradle_version=(\S+)$", SCRIPT.read_text(), re.M).group(1)
 
 
@@ -66,6 +66,31 @@ class BenchTest(unittest.TestCase):
         data, _ = self.run_bench("spawn_true_x200")
         self.assertEqual(["spawn_true_x200"], list(data["results_ms"]))
         self.assertIsInstance(data["results_ms"]["spawn_true_x200"], int)
+
+    def test_repeat_keeps_every_run_and_the_median(self):
+        data, err = self.run_bench("spawn_true_x200", "--repeat", "3")
+        self.assertEqual(3, data["repeat"])
+        runs = data["runs_ms"]["spawn_true_x200"]
+        self.assertEqual(3, len(runs))
+        self.assertEqual(sorted(runs)[1], data["results_ms"]["spawn_true_x200"])
+        self.assertIn("(" + " ".join(map(str, runs)) + ")", err)
+
+    def test_repeat_needs_a_number(self):
+        result = subprocess.run(["bash", str(SCRIPT), "--repeat", "x"], capture_output=True, text=True)
+        self.assertEqual(2, result.returncode)
+        self.assertIn("--repeat needs a number", result.stderr)
+
+    def test_fast_path_spawn_variants_need_the_fast_path(self):
+        data, err = self.run_bench("spawn_true_no_patch_x200,spawn_true_fp_off_x200", "--repeat", "1")
+        self.assertEqual({}, data["results_ms"])
+        self.assertIn("spawn_true_no_patch_x200     skipped (fast path off)", err)
+        self.assertIn("spawn_true_fp_off_x200       skipped (fast path off)", err)
+
+    def test_fast_path_spawn_variants_run_with_it(self):
+        os.environ["PAGURUS_BACKEND"] = "proot-fastpath"
+        self.addCleanup(os.environ.pop, "PAGURUS_BACKEND")
+        data, _ = self.run_bench("spawn_true_no_patch_x200,spawn_true_fp_off_x200", "--repeat", "1")
+        self.assertEqual(["spawn_true_no_patch_x200", "spawn_true_fp_off_x200"], list(data["results_ms"]))
 
     def test_tests_without_their_tool_are_skipped(self):
         data, err = self.run_bench("rg_repo,npm_ci,pip_install,gradle_build", "--net", str(self.make_repo()),
