@@ -40,6 +40,17 @@ class SelftestTest(unittest.TestCase):
         self.assertIn("PASS  link: unlink one name while chmod runs on the other", result.stdout)
         self.assertIn("PASS  link: the last name goes after its hidden file", result.stdout)
         self.assertIn("PASS  git: local clone", result.stdout)
+        self.assertIn("PASS  env: nproc sees every CPU", result.stdout)
+
+    def test_a_narrowed_cpu_set_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "nproc"
+            stub.write_text('#!/bin/sh\n[ "$1" = --all ] && echo 8 || echo 1\n')
+            stub.chmod(0o755)
+            env = dict(os.environ, PAGURUS_SELFTEST_DIR=str(Path(tmp) / "work"), PATH=f"{tmp}:{os.environ['PATH']}")
+            result = subprocess.run(["bash", "-c", 'umask 022 && exec "$@"', "sh", "bash", str(SCRIPT), "links"],
+                                    env=env, capture_output=True, text=True)
+        self.assertIn("FAIL  env: nproc sees every CPU\n      expected '8', got '1'", result.stdout)
 
     @unittest.skipUnless(os.geteuid() == 0 and shutil.which("runuser"), "needs root and runuser")
     def test_dpkg_and_apt_are_skipped_for_a_user_without_sudo(self):

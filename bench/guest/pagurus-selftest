@@ -267,6 +267,8 @@ owned=$work/owned; : > "$owned"
 me="$(id -u):$(id -g)"
 check "env: files look like $(id -un)'s" same "$(stat -c %u:%g /etc/passwd "$owned" | tr '\n' ' ')" "$me $me "
 check "env: chown succeeds" chown 1000:1000 "$owned"
+# proot may keep a lone process on one CPU; programs still see them all.
+check "env: nproc sees every CPU" same "$(nproc)" "$(nproc --all)"
 rm -f "$owned"
 for s in "${sections[@]}"; do "test_$s"; done
 if [[ $failed -eq 0 ]]; then echo "All checks passed."; else echo "Some checks failed."; fi
