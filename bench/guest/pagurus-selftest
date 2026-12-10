@@ -54,6 +54,7 @@ test_links() {
   echo one > a
   check "link: ln creates a hard link" ln a b
   check "link: both names count 2 links" same "$(links a) $(links b)" "2 2"
+  check "link: no hidden files beside the names" same "$(ls -A)" "$(printf 'a\nb')"
   check "link: a hard link looks like a regular file" test -f b -a ! -L b
   echo two >> b
   check "link: a write shows under both names" same "$(cat a)" "$(printf 'one\ntwo')"
@@ -187,6 +188,7 @@ test_git() {
   check "git: init and commit" git_history
   # A local clone hard-links the objects.
   check "git: local clone" "${g[@]}" clone -q repo clone
+  check "git: local clone of the clone" "${g[@]}" clone -q clone clone2
   check "git: gc --aggressive" "${g[@]}" -C clone gc -q --aggressive --prune=now
   check "git: gc in the original" "${g[@]}" -C repo gc -q --prune=now
   check "git: fsck (clone)" "${g[@]}" -C clone fsck --full --no-progress
