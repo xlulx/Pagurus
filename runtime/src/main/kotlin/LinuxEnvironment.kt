@@ -1,7 +1,6 @@
 package io.github.xlulx.pagurus.runtime
 
 import android.content.Context
-import android.net.ConnectivityManager
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.system.Os
@@ -20,6 +19,13 @@ class LinuxEnvironment(
 
     private val baseDir = baseDir(context)
     val installer = RootfsInstaller(baseDir)
+
+    init {
+        val rootfs = installer.rootfsDir
+        GuestDns.watch(context.applicationContext) { choice ->
+            if (installer.installed() != null) runCatching { GuestFiles.writeResolvConf(rootfs, choice.servers) }
+        }
+    }
     private val fastPathCheck = FastPathCheck(File(baseDir, "fastpath.properties"))
 
     private val fastPathLibrary: ByteArray? by lazy {
@@ -177,7 +183,7 @@ class LinuxEnvironment(
         check(installer.installed() != null) { "the Linux environment is not installed" }
         installer.migrate()
         val user = setUpUser()
-        GuestFiles.writeResolvConf(installer.rootfsDir, dnsServers())
+        GuestFiles.writeResolvConf(installer.rootfsDir, dns().servers)
         for (tool in GUEST_TOOLS) {
             context.assets.open(tool).use { GuestFiles.installTool(installer.rootfsDir, tool, it.readBytes()) }
         }
@@ -290,10 +296,6 @@ class LinuxEnvironment(
         private val checking = AtomicBoolean(false)
     }
 
-    private fun dnsServers(): List<String> {
-        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return emptyList()
-        val network = manager.activeNetwork ?: return emptyList()
-        val properties = manager.getLinkProperties(network) ?: return emptyList()
-        return properties.dnsServers.mapNotNull { it.hostAddress }
-    }
+    /** The DNS servers the guest gets, and why. */
+    fun dns(): GuestDns.Choice = GuestDns.servers(context)
 }
