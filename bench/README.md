@@ -24,14 +24,14 @@ pagurus-bench --net ~/linux   # also npm and pip
 
 `--net` downloads the npm and pip packages once into `~/.cache/pagurus-bench`;
 the timed step installs from that copy, so it measures the file system, not
-the network. A test whose tool is missing is skipped:
+the network. A test whose tool is missing is skipped. `--setup` installs the
+tools first: missing Debian packages (ripgrep, npm, python3-venv, a JDK) with
+apt, and Gradle into `~/.cache/pagurus-bench`, as Debian's is too old for its
+JDK. Run it once:
 
 ```bash
-sudo apt install ripgrep npm python3-venv default-jdk-headless
+pagurus-bench --setup --net ~/linux
 ```
-
-Debian's `gradle` is too old for its JDK; unpack a release from
-[gradle.org](https://gradle.org/releases/) and put its `bin` on `PATH`.
 
 It prints JSON with the device, Android version, app and rootfs versions and
 the backend, and saves it to `~/pagurus-bench-DATE.json`. Results we keep go
