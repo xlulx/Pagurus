@@ -33,3 +33,7 @@ watch:
 - 0005-fastpath-fake-owner-of-the-process.patch: the fast path shows files
   of the app's ids as owned by the process's fake saved ids, read from
   proot, as fake_id0 does (root's under -0, a user's after runuser).
+- 0006-proot-l2s-keep-final-name.patch: adds a proot patch so that
+  link2symlink keeps the hidden file's name when its link count changes (the
+  count moves into the intermediate symlink); renaming it failed calls other
+  threads had already translated, which broke npm's cache now and then.
