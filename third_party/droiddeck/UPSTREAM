@@ -37,3 +37,6 @@ watch:
   link2symlink keeps the hidden file's name when its link count changes (the
   count moves into the intermediate symlink); renaming it failed calls other
   threads had already translated, which broke npm's cache now and then.
+- 0007-proot-l2s-last-unlink-already-gone.patch: adds a proot patch so that
+  unlinking a hard link's last name succeeds when "rm -r" already deleted
+  its hidden .l2s files (it answered EPERM and the name stayed).
