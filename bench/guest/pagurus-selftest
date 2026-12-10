@@ -205,6 +205,17 @@ fastpath_answers() {
   grep -qE '^fastpath\[[0-9]+\] stat: [1-9][0-9]* fast' <<< "$out" && ! grep -q 'off:' <<< "$out"
 }
 
+# A later process reads the libc scan an earlier one left in /tmp, and no
+# process leaves its temporary file there.
+fastpath_scan_cache() {
+  local tmp=${PAGURUS_FASTPATH_TMP:-/tmp} out left
+  out=$(PROOT_FP_STATS=1 env true 2>&1 | grep -E '^fastpath-svc\[')
+  printf '%s\n' "$out"
+  [[ -n $out ]] && ! grep -vqE 'cache [1-9][0-9]* hit 0 miss$' <<< "$out" || return 1
+  left=$(find "$tmp" -maxdepth 1 -name '.droiddeck-svc-v*.part-*' | wc -l)
+  [[ $left == 0 ]] || { echo "$left temporary files left in $tmp"; return 1; }
+}
+
 test_fastpath() {
   local log=${PAGURUS_FASTPATH_LOG:-/var/lib/pagurus/fast-path-check}
   case ${PAGURUS_FASTPATH:-} in
@@ -212,6 +223,12 @@ test_fastpath() {
       check "fastpath: in use" same "${PAGURUS_BACKEND:-}" proot-fastpath
       check "fastpath: preloaded" grep -qxF /usr/local/lib/libpagurus-fastpath.so /etc/ld.so.preload
       check "fastpath: answers calls itself" fastpath_answers
+      # Patching libc is off on some CPUs (SVE) and with PROOT_FP_PATCH_SVC=0.
+      if PROOT_FP_STATS=1 env true 2>&1 | grep -q '^fastpath-svc\['; then
+        check "fastpath: later processes reuse the libc scan" fastpath_scan_cache
+      else
+        skip "fastpath: libc is not patched here"
+      fi
       ;;
     failed)
       fail "fastpath: the app's check failed"
