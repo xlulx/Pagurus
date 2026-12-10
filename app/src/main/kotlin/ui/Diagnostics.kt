@@ -103,6 +103,7 @@ object Diagnostics {
             "user: ${environment.guestUser().name}",
             "shared storage: ${AppSettings.sharedStorage(context)}",
             "fast path: ${AppSettings.fastPath(context)}, ${environment.fastPathStatus()}",
+            environment.dns().let { "dns: ${it.servers.joinToString()} (${it.note})" },
         )
         runCatching { environment.diskUsage() }.getOrNull()?.let {
             lines += "disk: system ${it.system / MB} MB, home ${it.home / MB} MB, leftovers ${it.leftovers / MB} MB, " +

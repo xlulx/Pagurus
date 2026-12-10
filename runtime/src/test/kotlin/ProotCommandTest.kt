@@ -101,8 +101,8 @@ class ProotCommandTest {
 
     @Test
     fun `resolvConf lists servers, drops zone ids and falls back when empty`() {
-        assertEquals("nameserver 10.0.0.1\nnameserver fe80::1\n", GuestFiles.resolvConf(listOf("10.0.0.1", "fe80::1%wlan0", "10.0.0.1")))
-        assertEquals("nameserver 1.1.1.1\nnameserver 8.8.8.8\n", GuestFiles.resolvConf(emptyList()))
+        assertEquals("nameserver 10.0.0.1\nnameserver fe80::1\noptions timeout:2\n", GuestFiles.resolvConf(listOf("10.0.0.1", "fe80::1%wlan0", "10.0.0.1")))
+        assertEquals("nameserver 1.1.1.1\nnameserver 8.8.8.8\noptions timeout:2\n", GuestFiles.resolvConf(emptyList()))
     }
 
     @Test
@@ -131,6 +131,7 @@ class ProotCommandTest {
 
         assertEquals("", outside.readText())
         assertFalse(Files.isSymbolicLink(File(rootfs, "etc/resolv.conf").toPath()))
-        assertEquals("nameserver 9.9.9.9\n", File(rootfs, "etc/resolv.conf").readText())
+        assertEquals("nameserver 9.9.9.9\noptions timeout:2\n", File(rootfs, "etc/resolv.conf").readText())
+        assertFalse(File(rootfs, "etc/resolv.conf.pagurus").exists())
     }
 }
