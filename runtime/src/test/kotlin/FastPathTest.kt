@@ -161,4 +161,25 @@ class FastPathTest {
         check.forget()
         assertNull(check.read())
     }
+
+    @Test
+    fun `removeScanLeftovers removes only the scan's temporary files in the guest's tmp`() {
+        val root = tmp.newFolder("rootfs")
+        val guestTmp = File(root, "tmp").apply { mkdirs() }
+        val leftovers = listOf(".droiddeck-svc-v3-0-ab12.part-123", ".droiddeck-svc-v3-34-cd.part-9")
+        leftovers.forEach { File(guestTmp, it).writeText("x") }
+        val kept = listOf(".droiddeck-svc-v3-0-ab12", "notes.part-12", ".droiddeck-svc-v3-0-ab12.part-x")
+        kept.forEach { File(guestTmp, it).writeText("x") }
+        File(guestTmp, ".droiddeck-svc-v3-0-dir.part-1").mkdir()
+        val target = File(tmp.root, "outside").apply { writeText("x") }
+        Files.createSymbolicLink(File(guestTmp, ".droiddeck-svc-v3-0-link.part-2").toPath(), target.toPath())
+
+        assertEquals(2, FastPath.removeScanLeftovers(root))
+        assertEquals(
+            (kept + ".droiddeck-svc-v3-0-dir.part-1" + ".droiddeck-svc-v3-0-link.part-2").sorted(),
+            guestTmp.list()!!.sorted(),
+        )
+        assertTrue(target.exists())
+        assertEquals(0, FastPath.removeScanLeftovers(tmp.newFolder("empty")))
+    }
 }

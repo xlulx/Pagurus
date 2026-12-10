@@ -1,6 +1,8 @@
 package io.github.xlulx.pagurus.runtime
 
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.MessageDigest
 import java.util.Properties
 
@@ -77,10 +79,20 @@ object FastPath {
         return if (lines.isEmpty()) null else lines.joinToString("\n", postfix = "\n")
     }
 
+    /**
+     * Removes the temporary files that older libraries left in the guest's /tmp, one or two per process: they could
+     * not put their libc scan in place under proot's -0 and --link2symlink. Returns how many went.
+     */
+    fun removeScanLeftovers(rootfs: File): Int =
+        File(rootfs, "tmp").listFiles().orEmpty().count {
+            SCAN_LEFTOVER.matches(it.name) && Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) && it.delete()
+        }
+
     fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private val STATS = Regex("""^fastpath\[\d+] \S+: (\d+) fast""")
+    private val SCAN_LEFTOVER = Regex("""^\.droiddeck-svc-v\d+-.+\.part-\d+$""")
     private val OFF = Regex("""^fastpath\[\d+] \S+: (?:.*, then )?off: (.+)$""")
 }
 

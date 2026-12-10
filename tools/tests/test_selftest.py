@@ -83,6 +83,33 @@ class SelftestTest(unittest.TestCase):
             self.assertIn("SKIP  fastpath: " + text, result.stdout)
             self.assertNotIn("FAIL  fastpath", result.stdout)
 
+    def run_fastpath_on(self, svc_line, leftover=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            stubs, guest_tmp = Path(tmp) / "bin", Path(tmp) / "tmp"
+            stubs.mkdir()
+            guest_tmp.mkdir()
+            stub = stubs / "true"
+            stub.write_text(f"#!/bin/sh\n[ -n \"$PROOT_FP_STATS\" ] && printf '%s\\n' '{svc_line}' >&2\nexit 0\n")
+            stub.chmod(0o755)
+            if leftover:
+                (guest_tmp / ".droiddeck-svc-v3-0-ab.part-77").write_text("x")
+            env = dict(os.environ, PAGURUS_SELFTEST_DIR=str(Path(tmp) / "work"), PAGURUS_FASTPATH="on",
+                       PAGURUS_BACKEND="proot-fastpath", PAGURUS_FASTPATH_TMP=str(guest_tmp),
+                       PATH=f"{stubs}:{os.environ['PATH']}")
+            return subprocess.run(["bash", "-c", 'umask 022 && exec "$@"', "sh", "bash", str(SCRIPT), "fastpath"],
+                                  env=env, capture_output=True, text=True)
+
+    def test_fastpath_scan_cache(self):
+        svc = "fastpath-svc[7]: 47 sites, 2 relay pages, 0 fast, 0 to proot; scan 0 us, patch 200 us, android 0, "
+        name = "fastpath: later processes reuse the libc scan"
+        self.assertIn("PASS  " + name, self.run_fastpath_on(svc + "cache 2 hit 0 miss").stdout)
+        missed = self.run_fastpath_on(svc + "cache 0 hit 2 miss")
+        self.assertIn("FAIL  " + name + "\n      " + svc + "cache 0 hit 2 miss", missed.stdout)
+        left = self.run_fastpath_on(svc + "cache 2 hit 0 miss", leftover=True)
+        self.assertIn("FAIL  " + name, left.stdout)
+        self.assertIn("1 temporary files left in", left.stdout)
+        self.assertIn("SKIP  fastpath: libc is not patched here", self.run_fastpath_on("").stdout)
+
     def test_unknown_section(self):
         result = self.run_selftest("nope")
         self.assertEqual(2, result.returncode)

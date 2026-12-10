@@ -263,6 +263,8 @@ class LinuxEnvironment(
             val verdict = FastPath.verdict(finished, if (finished) process.exitValue() else -1, text)
             val result = FastPathCheck.Result(id, verdict == null, verdict.orEmpty())
             GuestFiles.writeFile(installer.rootfsDir, FastPath.GUEST_CHECK_LOG, FastPath.checkLog(result, text).toByteArray())
+            // Here so that it runs once per app version, as the check does.
+            FastPath.removeScanLeftovers(installer.rootfsDir)
             return result
         } finally {
             output.delete()
