@@ -9,7 +9,7 @@ as soon as they wait for that CPU. Programs still see every CPU.
 
 diff --git a/tools/proot/patches/0033-same-cpu-while-sequential.patch b/tools/proot/patches/0033-same-cpu-while-sequential.patch
 new file mode 100644
-index 0000000..91ca193
+index 0000000..14724ef
 --- /dev/null
 +++ b/tools/proot/patches/0033-same-cpu-while-sequential.patch
 @@ -0,0 +1,610 @@
@@ -110,7 +110,7 @@ index 0000000..91ca193
 + 	{ PR_setxattr,		0 },
 +diff --git a/src/tracee/affinity.c b/src/tracee/affinity.c
 +new file mode 100644
-+index 0000000..e39b683
++index 0000000..d4d7589
 +--- /dev/null
 ++++ b/src/tracee/affinity.c
 +@@ -0,0 +1,372 @@
@@ -449,7 +449,7 @@ index 0000000..91ca193
 ++
 ++void affinity_wait_enter(Tracee *tracee)
 ++{
-++	if (!enabled || (peek_reg(tracee, CURRENT, SYSARG_3) & WNOHANG) != 0)
+++	if (!enabled || (peek_reg(tracee, ORIGINAL, SYSARG_3) & WNOHANG) != 0)
 ++		return;
 ++	tracee->affinity_waits = true;
 ++	update();
@@ -457,7 +457,7 @@ index 0000000..91ca193
 ++
 ++static Tracee *target_of(Tracee *tracee)
 ++{
-++	pid_t pid = (pid_t) peek_reg(tracee, CURRENT, SYSARG_1);
+++	pid_t pid = (pid_t) peek_reg(tracee, ORIGINAL, SYSARG_1);
 ++
 ++	return pid == 0 ? tracee : get_tracee(tracee, pid, false);
 ++}
@@ -476,7 +476,7 @@ index 0000000..91ca193
 ++void affinity_get_exit(Tracee *tracee)
 ++{
 ++	word_t result = peek_reg(tracee, CURRENT, SYSARG_RESULT);
-++	word_t address = peek_reg(tracee, CURRENT, SYSARG_3);
+++	word_t address = peek_reg(tracee, ORIGINAL, SYSARG_3);
 ++	Tracee *target;
 ++
 ++	if (!enabled || (long) result <= 0 || result > sizeof(original))
