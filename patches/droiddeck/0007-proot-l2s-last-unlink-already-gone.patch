@@ -1,0 +1,49 @@
+proot: let link2symlink's last name go when its hidden files are gone
+
+Adds a proot patch: "rm -r" may delete a hidden .l2s file before the last
+name that points to it; unlinking that name then answered EPERM and the
+name stayed, so removing a directory with hard links failed now and then.
+
+diff --git a/tools/proot/patches/0032-l2s-last-unlink-already-gone.patch b/tools/proot/patches/0032-l2s-last-unlink-already-gone.patch
+new file mode 100644
+index 0000000..d67d5eb
+--- /dev/null
++++ b/tools/proot/patches/0032-l2s-last-unlink-already-gone.patch
+@@ -0,0 +1,37 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Pagurus <pagurus@users.noreply.github.com>
++Date: Thu, 10 Dec 2026 00:00:00 +0000
++Subject: [PATCH] link2symlink: let the last name go when its hidden files are
++ already gone
++
++"rm -r" lists a directory's hidden .l2s files with the other names and
++may delete the final file first. Unlinking the last name then failed to
++delete it again, and the error came back as -1, which the tracee saw as
++EPERM, so the name stayed. A hidden file that is already gone is now
++fine, and other errors keep their errno.
++
++---
++diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2symlink/link2symlink.c
++index d9ab161..0fce480 100644
++--- a/src/extension/link2symlink/link2symlink.c
+++++ b/src/extension/link2symlink/link2symlink.c
++@@ -325,13 +325,12 @@ static int decrement_link_count(Tracee *tracee, Reg sysarg)
++ 		if (status < 0)
++ 			return status;
++ 	} else {
++-		/* If it is the last, delete the intermediate and final */
++-		status = unlink(intermediate);
++-		if (status < 0)
++-			return status;
++-		status = unlink(final);
++-		if (status < 0)
++-			return status;
+++		/* If it is the last, delete the intermediate and final;
+++		 * "rm -r" may have deleted either already.  */
+++		if (unlink(intermediate) < 0 && errno != ENOENT)
+++			return -errno;
+++		if (unlink(final) < 0 && errno != ENOENT)
+++			return -errno;
++ 		status = notify_extensions(tracee, LINK2SYMLINK_UNLINK, (intptr_t) final, 0);
++ 		if (status < 0)
++ 			return status;
