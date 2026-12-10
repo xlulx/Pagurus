@@ -67,6 +67,9 @@ test_links() {
   check "link: cp -l" cp -al src copy
   chmod 600 copy/f
   check "link: chmod shows under both names" same "$(stat -c %a src/f)" 600
+  # rm -r may delete the hidden file (see above) before the last name.
+  echo x > e && ln e f && rm e && rm -f .l2s.e*.0*
+  check "link: the last name goes after its hidden file" rm f
   if command -v python3 >/dev/null; then
     check "link: unlink one name while chmod runs on the other" parallel_links "$d/parallel"
   else

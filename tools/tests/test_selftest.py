@@ -38,6 +38,7 @@ class SelftestTest(unittest.TestCase):
             self.assertEqual([f"FAIL  env: files look like {user}'s", "FAIL  env: chown succeeds"], failed)
         self.assertIn("PASS  link: both names count 2 links", result.stdout)
         self.assertIn("PASS  link: unlink one name while chmod runs on the other", result.stdout)
+        self.assertIn("PASS  link: the last name goes after its hidden file", result.stdout)
         self.assertIn("PASS  git: local clone", result.stdout)
 
     @unittest.skipUnless(os.geteuid() == 0 and shutil.which("runuser"), "needs root and runuser")
