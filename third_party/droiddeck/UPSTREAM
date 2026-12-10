@@ -44,3 +44,8 @@ watch:
   --link2symlink the fast path library puts its libc scan cache in place
   through proot (its rename was left to proot and ignored, so every process
   scanned libc again and left a temporary file in /tmp).
+- 0009-proot-same-cpu-while-sequential.patch: adds a proot patch that
+  keeps proot and the one process that runs on the fastest CPU (each
+  syscall woke another, idle CPU on phones), gives every task its CPU set
+  back when they wait for that CPU, and reports the original set to
+  sched_getaffinity. PROOT_SAME_CPU=0 turns it off.
