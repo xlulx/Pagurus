@@ -9,16 +9,22 @@ object GuestFiles {
 
     fun resolvConf(servers: List<String>): String {
         val usable = servers.map { it.trim().substringBefore('%') }.filter { it.isNotEmpty() }.distinct()
-        return (usable.ifEmpty { FALLBACK_DNS }).joinToString("") { "nameserver $it\n" }
+        return (usable.ifEmpty { FALLBACK_DNS }).joinToString("") { "nameserver $it\n" } + "options timeout:2\n"
     }
 
-    /** Writes /etc/resolv.conf; a symlink there is replaced, not followed. */
+    /**
+     * Writes /etc/resolv.conf; a symlink there is replaced, not followed. Renamed into place, as running programs
+     * reread it when it changes.
+     */
+    @Synchronized
     fun writeResolvConf(rootfs: File, servers: List<String>) {
         val file = File(rootfs, "etc/resolv.conf")
         val text = resolvConf(servers)
         if (!java.nio.file.Files.isSymbolicLink(file.toPath()) && file.isFile && file.readText() == text) return
-        java.nio.file.Files.deleteIfExists(file.toPath())
-        file.writeText(text)
+        val temporary = File(file.parentFile, "resolv.conf.pagurus")
+        temporary.writeText(text)
+        java.nio.file.Files.move(temporary.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE)
     }
 
     /** Installs a tool as /usr/local/bin/[name] when it changed; a symlink there is replaced. */
