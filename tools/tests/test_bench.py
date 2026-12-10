@@ -117,11 +117,13 @@ if [[ $url == *.sha256 ]]; then cat "{self.tmp}/gradle.sha256"; else cp "{zip_pa
         self.assertFalse((self.tmp / "work" / "gradle.zip").exists())
 
     @unittest.skipUnless(shutil.which("unzip"), "unzip is not installed")
-    def test_setup_rejects_a_gradle_zip_with_the_wrong_checksum(self):
+    def test_setup_rejects_a_gradle_zip_with_the_wrong_checksum_and_goes_on(self):
         result = self.gradle_setup(checksum="0" * 64)
-        self.assertEqual(1, result.returncode)
-        self.assertIn("installing Gradle failed", result.stderr)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("installing Gradle failed; gradle_build will be skipped", result.stderr)
+        self.assertEqual({}, json.loads(result.stdout)["results_ms"])
         self.assertFalse((self.tmp / "work" / f"gradle-{GRADLE_VERSION}").exists())
+        self.assertFalse((self.tmp / "work" / "gradle.zip").exists())
 
     def test_unknown_option_fails(self):
         result = subprocess.run(["bash", str(SCRIPT), "--nope"], capture_output=True, text=True)

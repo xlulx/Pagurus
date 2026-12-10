@@ -54,14 +54,16 @@ install_gradle() {
   echo "downloading Gradle $gradle_version" >&2
   mkdir -p "$work" &&
     curl -fsSL -o "$zip" "$url" &&
-    echo "$(curl -fsSL "$url.sha256")  $zip" | sha256sum -c --quiet - &&
-    unzip -q -o "$zip" -d "$work" &&
-    rm -f "$zip"
+    echo "$(curl -fsSL "$url.sha256")  $zip" | sha256sum -c --quiet - >&2 &&
+    unzip -q -o "$zip" -d "$work"
+  local status=$?
+  rm -f "$zip"
+  return $status
 }
 
 if [[ -n $setup ]]; then
   install_packages || { echo "installing packages failed" >&2; exit 1; }
-  install_gradle || { echo "installing Gradle failed" >&2; exit 1; }
+  install_gradle || echo "installing Gradle failed; gradle_build will be skipped" >&2
 fi
 command -v gradle >/dev/null || PATH=$gradle_home/bin:$PATH
 
