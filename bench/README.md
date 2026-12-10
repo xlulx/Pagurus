@@ -6,6 +6,8 @@ as `/usr/local/bin/pagurus-bench`) and measures, in milliseconds:
 | Key | What |
 |---|---|
 | `spawn_true_x200` | 200 runs of `/usr/bin/true`: process start cost |
+| `spawn_true_no_preload_x200` | the same without the fast path library (only when it is preloaded) |
+| `spawn_static_x200` | 200 runs of the static `/sbin/ldconfig --version`: no dynamic loader, nothing preloaded |
 | `git_status`, `git_log_1000` | `git status` and `git log -1000 --stat` in a repository you pass |
 | `rg_repo` | `rg -c TODO` over that repository |
 | `find_usr_files` | `find /usr -type f \| wc -l` |
@@ -33,7 +35,8 @@ JDK. Run it once:
 pagurus-bench --setup --net ~/linux
 ```
 
-It prints JSON with the device, Android version, app and rootfs versions and
+Each test runs three times (`--repeat N` changes it); the JSON has the
+median in `results_ms` and every run in `runs_ms`. It prints JSON with the device, Android version, app and rootfs versions and
 the backend, and saves it to `~/pagurus-bench-DATE.json`. Results we keep go
 in `results/`, named `DEVICE-BACKEND-DATE.json`.
 
