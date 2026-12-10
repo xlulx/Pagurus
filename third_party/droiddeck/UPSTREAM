@@ -49,3 +49,8 @@ watch:
   syscall woke another, idle CPU on phones), gives every task its CPU set
   back when they wait for that CPU, and reports the original set to
   sched_getaffinity. PROOT_SAME_CPU=0 turns it off.
+- 0010-proot-link2symlink-shared-directory.patch: adds a proot patch that,
+  with PROOT_L2S_DIR, keeps link2symlink's files for a hard link in that
+  directory instead of next to the linked file ("git clone --local" copied
+  them and failed), and reserves their names atomically (two proot
+  processes raced, and the 1000th same-named link replaced a file).
