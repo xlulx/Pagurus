@@ -94,6 +94,7 @@ class ProotCommandTest {
         val env = command.hostEnv(mapOf("LD_PRELOAD" to "/x.so", "LD_LIBRARY_PATH" to "/x", "ANDROID_ROOT" to "/system"))
         assertEquals("/lib/libproot-loader.so", env["PROOT_LOADER"])
         assertEquals("/cache/proot-tmp", env["PROOT_TMP_DIR"])
+        assertEquals("/data/linux/rootfs/.l2s", env["PROOT_L2S_DIR"])
         assertFalse(env.containsKey("LD_PRELOAD"))
         assertFalse(env.containsKey("LD_LIBRARY_PATH"))
         assertEquals("/system", env["ANDROID_ROOT"])

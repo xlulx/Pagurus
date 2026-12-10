@@ -39,7 +39,48 @@ class SelftestTest(unittest.TestCase):
         self.assertIn("PASS  link: both names count 2 links", result.stdout)
         self.assertIn("PASS  link: unlink one name while chmod runs on the other", result.stdout)
         self.assertIn("PASS  link: the last name goes after its hidden file", result.stdout)
+        self.assertIn("PASS  link: no hidden files beside the names", result.stdout)
         self.assertIn("PASS  git: local clone", result.stdout)
+        self.assertIn("PASS  git: local clone of the clone", result.stdout)
+        self.assertIn("PASS  env: nproc sees every CPU", result.stdout)
+
+    def run_nproc(self, nproc, cpus=None):
+        """Runs the env checks with nproc printing [nproc] (8 with --all), and Android's cpuset listing [cpus]."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "nproc"
+            stub.write_text(f'#!/bin/sh\n[ "$1" = --all ] && echo 8 || echo {nproc}\n')
+            stub.chmod(0o755)
+            cpuset = Path(tmp) / "cpuset"
+            if cpus is not None:
+                try:
+                    group = Path("/proc/self/cpuset").read_text().strip()
+                except OSError:
+                    group = ""
+                folder = Path(str(cpuset) + group)
+                folder.mkdir(parents=True)
+                (folder / "cpus").write_text(cpus + "\n")
+            env = dict(os.environ, PAGURUS_SELFTEST_DIR=str(Path(tmp) / "work"), PAGURUS_CPUSET=str(cpuset),
+                       PATH=f"{tmp}:{os.environ['PATH']}")
+            return subprocess.run(["bash", "-c", 'umask 022 && exec "$@"', "sh", "bash", str(SCRIPT), "links"],
+                                  env=env, capture_output=True, text=True).stdout
+
+    def test_a_narrowed_cpu_set_fails(self):
+        self.assertIn("FAIL  env: nproc sees every CPU\n      expected '8', got '1'", self.run_nproc(1))
+        self.assertIn("FAIL  env: nproc sees every CPU\n      expected '5', got '1'", self.run_nproc(1, "0-3,6"))
+
+    def test_the_cpus_android_gives_the_app_pass(self):
+        self.assertIn("PASS  env: nproc sees every CPU", self.run_nproc(5, "0-3,6"))
+        self.assertIn("PASS  env: nproc sees every CPU", self.run_nproc(8, "0-7"))
+
+    def test_hidden_link_files_beside_the_names_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "ln"
+            stub.write_text(f'#!/bin/sh\n{shutil.which("ln")} "$@" && touch .l2s.a0001\n')
+            stub.chmod(0o755)
+            env = dict(os.environ, PAGURUS_SELFTEST_DIR=str(Path(tmp) / "work"), PATH=f"{tmp}:{os.environ['PATH']}")
+            result = subprocess.run(["bash", "-c", 'umask 022 && exec "$@"', "sh", "bash", str(SCRIPT), "links"],
+                                    env=env, capture_output=True, text=True)
+        self.assertIn("FAIL  link: no hidden files beside the names", result.stdout)
 
     @unittest.skipUnless(os.geteuid() == 0 and shutil.which("runuser"), "needs root and runuser")
     def test_dpkg_and_apt_are_skipped_for_a_user_without_sudo(self):

@@ -103,6 +103,13 @@ skip() { printf '%-28s %8s\n' "$1" "skipped ($2)" >&2; }
 spawn_200() { for _ in $(seq 200); do /usr/bin/true; done; }
 # With the fast path, its library starts in every program: it sets itself up, then patches the system calls in
 # the program's code. These leave out the patching, or both.
+# Four shells at once, which proot serves together.
+spawn_par4_200() { local k; for k in 1 2 3 4; do (for _ in $(seq 50); do /usr/bin/true; done) & done; wait; }
+# A shell that sets its own CPU set (here: all of them) is left where the scheduler puts it, while proot keeps a
+# lone shell on its own CPU.
+spawn_any_cpu_200() {
+  taskset -c "$(taskset -pc $$ | awk '{print $NF}')" bash -c 'for _ in $(seq 200); do /usr/bin/true; done'
+}
 spawn_no_patch_200() { for _ in $(seq 200); do PROOT_FP_PATCH_SVC=0 /usr/bin/true; done; }
 spawn_fp_off_200() { for _ in $(seq 200); do PROOT_FP_OFF=1 /usr/bin/true; done; }
 
@@ -154,6 +161,10 @@ gradle_build() {
 }
 
 time_ms spawn_true_x200 spawn_200
+time_ms spawn_true_par4_x200 spawn_par4_200
+if ! wanted spawn_true_any_cpu_x200; then :
+elif command -v taskset >/dev/null; then time_ms spawn_true_any_cpu_x200 spawn_any_cpu_200
+else skip spawn_true_any_cpu_x200 "no taskset"; fi
 if [[ ${PAGURUS_BACKEND:-} == proot-fastpath ]]; then
   time_ms spawn_true_no_patch_x200 spawn_no_patch_200
   time_ms spawn_true_fp_off_x200 spawn_fp_off_200

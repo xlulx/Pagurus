@@ -7,8 +7,8 @@ import java.util.Properties
 /**
  * Installs, replaces and removes the rootfs under [baseDir] (`rootfs/`, `rootfs.staging/`, `rootfs.properties`).
  * An install unpacks into staging and swaps in, so a failure never leaves a half-written rootfs. Replacing a rootfs
- * keeps its home folders (/root and /home): they wait in `rootfs.keep/` while the rootfs is swapped, so an install
- * cut short there finds them again.
+ * keeps its home folders (/root and /home) and the files behind their hard links ([HardLinks]): they wait in
+ * `rootfs.keep/` while the rootfs is swapped, so an install cut short there finds them again.
  */
 class RootfsInstaller(private val baseDir: File) {
     /** [format]: the layout version the app last brought this rootfs to (see [migrate]). */
@@ -71,6 +71,7 @@ class RootfsInstaller(private val baseDir: File) {
             }
             if (!stagingDir.renameTo(rootfsDir)) throw IOException("cannot move the new rootfs into place")
             moveHomesBack()
+            HardLinks.removeUnreferenced(rootfsDir, KEPT.filter { it.path != HardLinks.FOLDER }.map { File(rootfsDir, it.path) })
             writeMarker(version, actual)
             FileTrees.deleteRecursively(keepDir)
         } finally {
@@ -165,7 +166,11 @@ class RootfsInstaller(private val baseDir: File) {
 
     companion object {
         /** /root replaces the image's; each folder of /home replaces the image's folder of that name. */
-        private val KEPT = listOf(Kept("root", addImageEntries = false), Kept("home", addImageEntries = true))
+        private val KEPT = listOf(
+            Kept("root", addImageEntries = false),
+            Kept("home", addImageEntries = true),
+            Kept(HardLinks.FOLDER, addImageEntries = false),
+        )
 
         /** The rootfs layout this app expects; raise it with a step in [MIGRATIONS]. */
         const val FORMAT = 1

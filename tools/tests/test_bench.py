@@ -80,6 +80,18 @@ class BenchTest(unittest.TestCase):
         self.assertEqual(2, result.returncode)
         self.assertIn("--repeat needs a number", result.stderr)
 
+    def test_parallel_spawn_runs(self):
+        data, _ = self.run_bench("spawn_true_par4_x200", "--repeat", "1")
+        self.assertIsInstance(data["results_ms"]["spawn_true_par4_x200"], int)
+
+    def test_spawn_on_any_cpu_needs_taskset(self):
+        data, err = self.run_bench("spawn_true_any_cpu_x200", "--repeat", "1", path=self.make_bin(BASE_TOOLS))
+        self.assertEqual({}, data["results_ms"])
+        self.assertIn("spawn_true_any_cpu_x200      skipped (no taskset)", err)
+        data, _ = self.run_bench("spawn_true_any_cpu_x200", "--repeat", "1",
+                                 path=self.make_bin(["awk", "taskset"]))
+        self.assertIsInstance(data["results_ms"]["spawn_true_any_cpu_x200"], int)
+
     def test_fast_path_spawn_variants_need_the_fast_path(self):
         data, err = self.run_bench("spawn_true_no_patch_x200,spawn_true_fp_off_x200", "--repeat", "1")
         self.assertEqual({}, data["results_ms"])
