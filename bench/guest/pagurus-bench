@@ -4,22 +4,32 @@
 # Pagurus benchmark, run inside the Linux
 # environment. The app installs it as /usr/local/bin/pagurus-bench.
 #
-#   pagurus-bench [REPO]
+#   pagurus-bench [--net] [REPO]
 #
-# REPO: a git repository for the git tests (e.g. a shallow clone of a large
-# project); without it they are skipped. Prints the results as JSON and saves
-# them to ~/pagurus-bench-DATE.json. Copy that file to bench/results/ in the
-# Pagurus repository to keep it.
+# REPO: a git repository for the git and ripgrep tests (e.g. a shallow clone of
+# a large project); without it they are skipped. --net adds the npm and pip
+# tests, which download their packages once into PAGURUS_BENCH_DIR (default
+# ~/.cache/pagurus-bench) and then time an offline install. A test whose tool
+# is missing is skipped. Prints the results as JSON and saves them to
+# ~/pagurus-bench-DATE.json. Copy that file to bench/results/ in the Pagurus
+# repository to keep it.
+#
+# PAGURUS_BENCH_ONLY=name,... runs only those tests (used by the tests).
 set -u
 
+net=
+if [[ ${1:-} == --net ]]; then net=1; shift; fi
 repo=${1:-}
+work=${PAGURUS_BENCH_DIR:-$HOME/.cache/pagurus-bench}
 
 now() { date +%s%N; }
 
 # time_ms NAME COMMAND...: runs COMMAND once, records its wall time in ms.
 results=()
+wanted() { [[ -z ${PAGURUS_BENCH_ONLY:-} || ,$PAGURUS_BENCH_ONLY, == *,$1,* ]]; }
 time_ms() {
   local name=$1; shift
+  wanted "$name" || return 0
   local start end
   start=$(now)
   if "$@" >/dev/null 2>&1; then
@@ -33,18 +43,86 @@ time_ms() {
   fi
 }
 
+skip() { printf '%-28s %8s\n' "$1" "skipped ($2)" >&2; }
+
 spawn_200() { for _ in $(seq 200); do /usr/bin/true; done; }
+
+# rg exits 1 when nothing matches, which is still a full search.
+rg_todo() { rg --no-messages -c TODO "$1"; (( $? <= 1 )); }
+
+# The setup steps download once and are not timed; the timed step installs
+# from the local copy, so it measures the file system, not the network.
+npm_project() {
+  local dir=$work/npm
+  mkdir -p "$dir" && cd "$dir" || return 1
+  cat >package.json <<'EOF'
+{"name": "pagurus-bench", "version": "1.0.0", "private": true,
+ "dependencies": {"express": "4.21.2", "lodash": "4.17.21", "typescript": "5.7.2"}}
+EOF
+  npm install --no-audit --no-fund --cache "$work/npm-cache" >/dev/null 2>&1 && rm -rf node_modules
+}
+npm_ci() { (cd "$work/npm" && npm ci --offline --no-audit --no-fund --cache "$work/npm-cache"); }
+
+pip_project() {
+  local dir=$work/pip
+  mkdir -p "$dir" && rm -rf "$dir/venv" || return 1
+  python3 -m venv "$dir/venv" >/dev/null 2>&1 &&
+    "$dir/venv/bin/pip" download -q --disable-pip-version-check -d "$dir/wheels" \
+      requests==2.32.3 rich==13.9.4 >/dev/null 2>&1
+}
+pip_install() {
+  "$work/pip/venv/bin/pip" install -q --disable-pip-version-check --no-index --find-links "$work/pip/wheels" \
+    requests==2.32.3 rich==13.9.4
+}
+
+gradle_project() {
+  local dir=$work/gradle
+  mkdir -p "$dir/src/main/java/bench" || return 1
+  echo 'rootProject.name = "bench"' >"$dir/settings.gradle"
+  echo "plugins { id 'java' }" >"$dir/build.gradle"
+  cat >"$dir/src/main/java/bench/Main.java" <<'EOF'
+package bench;
+
+public class Main {
+  public static void main(String[] args) { System.out.println("bench"); }
+}
+EOF
+  gradle_build >/dev/null 2>&1
+}
+gradle_build() {
+  GRADLE_USER_HOME=$work/gradle-home gradle -p "$work/gradle" --no-daemon --offline -q clean build
+}
 
 time_ms spawn_true_x200 spawn_200
 if [[ -n $repo && -d $repo/.git ]]; then
   time_ms git_status git -C "$repo" status
   time_ms git_log_1000 git -C "$repo" log -1000 --stat
+  if ! wanted rg_repo; then :
+  elif command -v rg >/dev/null; then time_ms rg_repo rg_todo "$repo"
+  else skip rg_repo "no rg"; fi
 else
-  echo "git tests skipped (pass a git repository)" >&2
+  echo "git and rg tests skipped (pass a git repository)" >&2
 fi
 time_ms find_usr_files bash -c 'find /usr -type f | wc -l'
 time_ms tar_usr_lib tar -cf /dev/null /usr/lib
 time_ms sha256_200mb bash -c 'head -c 200M /dev/zero | sha256sum'
+
+if [[ -z $net ]]; then
+  echo "npm and pip tests skipped (pass --net)" >&2
+else
+  if ! wanted npm_ci; then :
+  elif ! command -v npm >/dev/null; then skip npm_ci "no npm"
+  elif ! (npm_project); then skip npm_ci "download failed"
+  else time_ms npm_ci npm_ci; fi
+  if ! wanted pip_install; then :
+  elif ! python3 -c 'import ensurepip' 2>/dev/null; then skip pip_install "no python3-venv"
+  elif ! pip_project; then skip pip_install "download failed"
+  else time_ms pip_install pip_install; fi
+fi
+if ! wanted gradle_build; then :
+elif ! command -v gradle >/dev/null || ! command -v javac >/dev/null; then skip gradle_build "no gradle or javac"
+elif ! gradle_project; then skip gradle_build "setup failed"
+else time_ms gradle_build gradle_build; fi
 
 json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 
