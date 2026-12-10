@@ -9,10 +9,10 @@ another's after 999 same-named links.
 
 diff --git a/tools/proot/patches/0034-link2symlink-shared-directory.patch b/tools/proot/patches/0034-link2symlink-shared-directory.patch
 new file mode 100644
-index 0000000..fe09d92
+index 0000000..bfa1e09
 --- /dev/null
 +++ b/tools/proot/patches/0034-link2symlink-shared-directory.patch
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,174 @@
 +From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 +From: Pagurus <pagurus@users.noreply.github.com>
 +Date: Thu, 10 Dec 2026 00:00:00 +0000
@@ -25,7 +25,10 @@ index 0000000..fe09d92
 +a link, so the clone failed. With PROOT_L2S_DIR, those files now go to
 +that directory, named after the file and its inode so that same-named
 +files from many directories rarely collide; the file's own directory is
-+the fallback (another file system, or no such directory).
++the fallback (another file system, or no such directory). The directory
++is resolved to its real path first: links hold host paths, and the guest
++sees them only under the rootfs's real path (on Android /data/user/0 is a
++symbolic link to /data/data).
 +
 +A name is now reserved by creating its symlink, which fails if it exists:
 +the free name was looked up with access(2), which raced with another
@@ -33,7 +36,7 @@ index 0000000..fe09d92
 +target. With 9999 taken names, link(2) now fails with EMLINK.
 +
 +diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2symlink/link2symlink.c
-+index 0fce480..ed5136c 100644
++index 0fce480..8c8ab4e 100644
 +--- a/src/extension/link2symlink/link2symlink.c
 ++++ b/src/extension/link2symlink/link2symlink.c
 +@@ -138,11 +138,56 @@ static int my_readlink(const char symlink[PATH_MAX], char value[PATH_MAX])
@@ -102,7 +105,7 @@ index 0000000..fe09d92
 + 
 + 	/* Note: this path was already canonicalized.  */
 + 	size = read_string(tracee, original, peek_reg(tracee, CURRENT, sysarg), PATH_MAX);
-+@@ -181,56 +225,40 @@ static int move_and_symlink_path(Tracee *tracee, Reg sysarg, Reg link_target_sys
++@@ -181,56 +225,43 @@ static int move_and_symlink_path(Tracee *tracee, Reg sysarg, Reg link_target_sys
 + 
 + 		if (strncmp(name, PREFIX, strlen(PREFIX)) == 0)
 + 			first_link = 0;
@@ -138,9 +141,12 @@ index 0000000..fe09d92
 +-
 +-			strncpy(intermediate, original, strlen(original) - strlen(name));
 +-			intermediate[strlen(original) - strlen(name)] = '\0';
+++		/* Links hold host paths, which the guest sees only under
+++		 * the rootfs's real path (on Android /data/user/0 is a
+++		 * symlink to /data/data).  */
 ++		if (l2s_directory != NULL && l2s_directory[0] != '\0'
-++		    && strlen(l2s_directory) + 2 < PATH_MAX) {
-++			strcpy(directory, l2s_directory);
+++		    && realpath(l2s_directory, directory) != NULL
+++		    && strlen(directory) + 2 < PATH_MAX) {
 ++			if (directory[strlen(directory) - 1] != '/')
 ++				strcat(directory, "/");
 ++			status = move_to_final(directory, original, name, statl.st_ino, intermediate, final);
