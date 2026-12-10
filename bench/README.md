@@ -46,7 +46,7 @@ check. Every run first checks the umask (022, as on Debian) and the fake root
 
 | Section | What |
 |---|---|
-| `links` | hard links, which proot's `--link2symlink` turns into symlinks to hidden `.l2s` files: link counts, writes, removal, rename, `cp -l`, `chmod` |
+| `links` | hard links, which proot's `--link2symlink` turns into symlinks to hidden `.l2s` files: link counts, writes, removal, rename, `cp -l`, `chmod`, and unlinking one name while `chmod` runs on the other, as npm's cache does (needs python3) |
 | `dpkg` | building a package with `dpkg-deb`, then installing, upgrading, downgrading and purging it |
 | `git` | commits, a local clone (which hard-links objects), `gc --aggressive`, `fsck` |
 | `fastpath` | in use: the library is preloaded and answers calls itself; otherwise why the app's check of it failed (`/var/lib/pagurus/fast-path-check`), or SKIP when it is off |

@@ -67,7 +67,33 @@ test_links() {
   check "link: cp -l" cp -al src copy
   chmod 600 copy/f
   check "link: chmod shows under both names" same "$(stat -c %a src/f)" 600
+  if command -v python3 >/dev/null; then
+    check "link: unlink one name while chmod runs on the other" parallel_links "$d/parallel"
+  else
+    skip "link: unlink one name while chmod runs on the other: needs python3"
+  fi
   cd "$work" || return
+}
+
+# What npm's cache does with each download: link it to its place, then
+# unlink the old name and chmod the new one at the same time, from threads.
+parallel_links() {
+  mkdir -p "$1" && python3 - "$1" <<'EOF'
+import concurrent.futures as cf, os, sys
+d = sys.argv[1]
+pool = cf.ThreadPoolExecutor(4)
+def move(i):
+    old, new = f"{d}/t{i}", f"{d}/c{i}"
+    with open(old, "w") as f:
+        f.write("x")
+    os.link(old, new)
+    calls = [pool.submit(os.unlink, old), pool.submit(os.chmod, new, 0o444)]
+    return [c.exception() for c in calls if c.exception()]
+with cf.ThreadPoolExecutor(16) as ex:
+    errors = [e for r in ex.map(move, range(1000)) for e in r]
+if errors:
+    sys.exit(f"{len(errors)} of 2000 calls failed, first: {errors[0]}")
+EOF
 }
 
 # A package in two versions, to install, upgrade (dpkg keeps the old files
