@@ -80,13 +80,17 @@ class BenchTest(unittest.TestCase):
         self.assertEqual(2, result.returncode)
         self.assertIn("--repeat needs a number", result.stderr)
 
-    def test_spawn_without_preload_is_skipped_when_nothing_is_preloaded(self):
-        env_without = {k: v for k, v in os.environ.items() if k != "LD_PRELOAD"}
-        result = subprocess.run([shutil.which("bash"), str(SCRIPT), "--repeat", "1"], capture_output=True, text=True,
-                                env=dict(env_without, HOME=str(self.tmp), PAGURUS_BENCH_DIR=str(self.tmp / "work"),
-                                         PAGURUS_BENCH_ONLY="spawn_true_no_preload_x200"))
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertIn("spawn_true_no_preload_x200   skipped (nothing preloaded)", result.stderr)
+    def test_fast_path_spawn_variants_need_the_fast_path(self):
+        data, err = self.run_bench("spawn_true_no_patch_x200,spawn_true_fp_off_x200", "--repeat", "1")
+        self.assertEqual({}, data["results_ms"])
+        self.assertIn("spawn_true_no_patch_x200     skipped (fast path off)", err)
+        self.assertIn("spawn_true_fp_off_x200       skipped (fast path off)", err)
+
+    def test_fast_path_spawn_variants_run_with_it(self):
+        os.environ["PAGURUS_BACKEND"] = "proot-fastpath"
+        self.addCleanup(os.environ.pop, "PAGURUS_BACKEND")
+        data, _ = self.run_bench("spawn_true_no_patch_x200,spawn_true_fp_off_x200", "--repeat", "1")
+        self.assertEqual(["spawn_true_no_patch_x200", "spawn_true_fp_off_x200"], list(data["results_ms"]))
 
     def test_tests_without_their_tool_are_skipped(self):
         data, err = self.run_bench("rg_repo,npm_ci,pip_install,gradle_build", "--net", str(self.make_repo()),

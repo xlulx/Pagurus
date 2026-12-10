@@ -101,14 +101,10 @@ time_ms() {
 skip() { printf '%-28s %8s\n' "$1" "skipped ($2)" >&2; }
 
 spawn_200() { for _ in $(seq 200); do /usr/bin/true; done; }
-# Without the fast path library, which the fast path preloads into every program.
-spawn_no_preload_200() { for _ in $(seq 200); do LD_PRELOAD= /usr/bin/true; done; }
-# A static program: no dynamic loader, and nothing preloaded.
-static=/sbin/ldconfig
-is_static() {
-  [[ $(head -c 4 "$1" 2>/dev/null) == $'\x7fELF' ]] && ldd "$1" 2>&1 | grep -q 'not a dynamic\|statically'
-}
-spawn_static_200() { for _ in $(seq 200); do "$static" --version; done; }
+# With the fast path, its library starts in every program: it sets itself up, then patches the system calls in
+# the program's code. These leave out the patching, or both.
+spawn_no_patch_200() { for _ in $(seq 200); do PROOT_FP_PATCH_SVC=0 /usr/bin/true; done; }
+spawn_fp_off_200() { for _ in $(seq 200); do PROOT_FP_OFF=1 /usr/bin/true; done; }
 
 # rg exits 1 when nothing matches, which is still a full search.
 rg_todo() { rg --no-messages -c TODO "$1"; (( $? <= 1 )); }
@@ -158,10 +154,14 @@ gradle_build() {
 }
 
 time_ms spawn_true_x200 spawn_200
-if [[ -n ${LD_PRELOAD:-} ]]; then time_ms spawn_true_no_preload_x200 spawn_no_preload_200
-elif wanted spawn_true_no_preload_x200; then skip spawn_true_no_preload_x200 "nothing preloaded"; fi
-if is_static "$static"; then time_ms spawn_static_x200 spawn_static_200
-elif wanted spawn_static_x200; then skip spawn_static_x200 "no static $static"; fi
+if [[ ${PAGURUS_BACKEND:-} == proot-fastpath ]]; then
+  time_ms spawn_true_no_patch_x200 spawn_no_patch_200
+  time_ms spawn_true_fp_off_x200 spawn_fp_off_200
+else
+  for name in spawn_true_no_patch_x200 spawn_true_fp_off_x200; do
+    if wanted $name; then skip $name "fast path off"; fi
+  done
+fi
 if [[ -n $repo && -d $repo/.git ]]; then
   time_ms git_status git -C "$repo" status
   time_ms git_log_1000 git -C "$repo" log -1000 --stat
