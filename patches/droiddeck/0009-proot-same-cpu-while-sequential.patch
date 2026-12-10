@@ -9,10 +9,10 @@ as soon as they wait for that CPU. Programs still see every CPU.
 
 diff --git a/tools/proot/patches/0033-same-cpu-while-sequential.patch b/tools/proot/patches/0033-same-cpu-while-sequential.patch
 new file mode 100644
-index 0000000..14724ef
+index 0000000..ee17306
 --- /dev/null
 +++ b/tools/proot/patches/0033-same-cpu-while-sequential.patch
-@@ -0,0 +1,610 @@
+@@ -0,0 +1,639 @@
 +From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 +From: Pagurus <pagurus@users.noreply.github.com>
 +Date: Thu, 10 Dec 2026 00:00:00 +0000
@@ -28,10 +28,11 @@ index 0000000..14724ef
 +is there, proot checks every 20 ms whether tracees wait for that CPU
 +(two want it at once, or they spent half the time waiting, as when
 +another session or program uses it); if so twice in a row, every task
-+gets its CPU set back. sched_getaffinity reports the original set, so
-+programs still size their thread pools for every CPU, and a tracee that
-+sets its own CPU set is left alone, with its children. PROOT_SAME_CPU=0
-+turns this off.
++gets its CPU set back. sched_getaffinity reports the app's CPU set, so
++programs still size their thread pools for every CPU; proot reads that
++set again before it pins, as Android changes it when the app moves to
++the foreground or background. A tracee that sets its own CPU set is left
++alone, with its children. PROOT_SAME_CPU=0 turns this off.
 +
 +---
 +diff --git a/src/GNUmakefile b/src/GNUmakefile
@@ -110,10 +111,10 @@ index 0000000..14724ef
 + 	{ PR_setxattr,		0 },
 +diff --git a/src/tracee/affinity.c b/src/tracee/affinity.c
 +new file mode 100644
-+index 0000000..d4d7589
++index 0000000..4131357
 +--- /dev/null
 ++++ b/src/tracee/affinity.c
-+@@ -0,0 +1,372 @@
++@@ -0,0 +1,400 @@
 ++/* -*- c-set-style: "K&R"; c-basic-offset: 8 -*-
 ++ *
 ++ * This file is part of PRoot.
@@ -171,6 +172,7 @@ index 0000000..14724ef
 ++static cpu_set_t original;
 ++static cpu_set_t single;
 ++static bool pinned;
+++static bool usable = true;
 ++static bool timer_armed;
 ++static volatile sig_atomic_t timer_fired;
 ++static int busy_checks;
@@ -208,21 +210,16 @@ index 0000000..14724ef
 ++	timer_fired = 1;
 ++}
 ++
-++void affinity_init(void)
+++/* Picks the fastest CPU of @original: a task that turns out to work alone
+++ * on it for long (a compiler) is better off there than anywhere.  */
+++static bool choose_cpu(void)
 ++{
-++	const char *setting = getenv("PROOT_SAME_CPU");
-++	struct sigaction action;
 ++	long best = -2;
 ++	int chosen = -1;
 ++	int cpu;
 ++
-++	if (setting != NULL && strcmp(setting, "0") == 0)
-++		return;
-++	if (sched_getaffinity(0, sizeof(original), &original) < 0 || CPU_COUNT(&original) < 2)
-++		return;
-++
-++	/* The fastest CPU: a task that turns out to work alone on it
-++	 * for long (a compiler) is better off there than anywhere.  */
+++	if (CPU_COUNT(&original) < 2)
+++		return false;
 ++	for (cpu = 0; cpu < CPU_SETSIZE; cpu++) {
 ++		long capacity;
 ++
@@ -235,9 +232,21 @@ index 0000000..14724ef
 ++		}
 ++	}
 ++	if (chosen < 0)
-++		return;
+++		return false;
 ++	CPU_ZERO(&single);
 ++	CPU_SET(chosen, &single);
+++	return true;
+++}
+++
+++void affinity_init(void)
+++{
+++	const char *setting = getenv("PROOT_SAME_CPU");
+++	struct sigaction action;
+++
+++	if (setting != NULL && strcmp(setting, "0") == 0)
+++		return;
+++	if (sched_getaffinity(0, sizeof(original), &original) < 0 || !choose_cpu())
+++		return;
 ++
 ++	memset(&action, 0, sizeof(action));
 ++	action.sa_handler = on_alarm;
@@ -288,7 +297,10 @@ index 0000000..14724ef
 ++		if (is_single(tracee->pid))
 ++			(void) sched_setaffinity(tracee->pid, sizeof(original), &original);
 ++	}
-++	(void) sched_setaffinity(0, sizeof(original), &original);
+++	/* Android gives every task of the app a new CPU set when the app
+++	 * moves to the foreground or background; it replaces this one.  */
+++	if (is_single(0))
+++		(void) sched_setaffinity(0, sizeof(original), &original);
 ++	pinned = false;
 ++	arm_timer(false);
 ++}
@@ -382,10 +394,27 @@ index 0000000..14724ef
 ++	Tracee *alone;
 ++	int count;
 ++
+++	/* A new CPU set from Android unpinned every task.  */
+++	if (pinned && !is_single(0))
+++		pinned = false;
 ++	alone = running_tracee(&count);
 ++	arm_timer(pinned);
 ++	if (count != 1 || alone->affinity_own)
 ++		return;
+++
+++	/* While nothing is pinned, proot has the app's current set.  */
+++	if (!pinned) {
+++		cpu_set_t mine;
+++
+++		if (sched_getaffinity(0, sizeof(mine), &mine) < 0)
+++			return;
+++		if (!CPU_EQUAL(&mine, &original)) {
+++			original = mine;
+++			usable = choose_cpu();
+++		}
+++		if (!usable)
+++			return;
+++	}
 ++
 ++	if (sched_getaffinity(alone->pid, sizeof(now), &now) < 0)
 ++		return;
