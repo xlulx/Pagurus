@@ -9,6 +9,9 @@ third_party/<project>/
   patches/   our changes, one patch file per change, applied in name order
 ```
 
+`droiddeck/proot-patches/` holds our changes to proot itself: DroidDeck's
+build script applies them to termux/proot after its own.
+
 Some projects also hold our build files for their code (Gradle modules,
 `CMakeLists.txt`).
 

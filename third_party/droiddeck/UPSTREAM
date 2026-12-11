@@ -18,6 +18,8 @@ watch:
 
 ## Local modifications
 
+patches/ (applied to src/):
+
 - 0001-proot-source-dir.patch: build.sh can use a local termux/proot git
   checkout (PROOT_SOURCE_DIR) instead of downloading the archive.
 - 0002-fastpath-fake-root-and-link2symlink.patch: the fast path library
@@ -27,30 +29,33 @@ watch:
 - 0003-fastpath-say-why-it-is-off.patch: with PROOT_FP_STATS, the fast path
   library prints why it stayed off in a process, or that it went off, and
   prints its statistics to a copy of stderr (programs may close stderr first).
-- 0004-proot-fake-root-setgroups.patch: adds a proot patch so that fake
-  root's setgroups succeeds (it shared mknod's exit case and often kept the
-  kernel's EPERM; runuser and su failed with "cannot set groups").
 - 0005-fastpath-fake-owner-of-the-process.patch: the fast path shows files
   of the app's ids as owned by the process's fake saved ids, read from
   proot, as fake_id0 does (root's under -0, a user's after runuser).
-- 0006-proot-l2s-keep-final-name.patch: adds a proot patch so that
-  link2symlink keeps the hidden file's name when its link count changes (the
-  count moves into the intermediate symlink); renaming it failed calls other
-  threads had already translated, which broke npm's cache now and then.
-- 0007-proot-l2s-last-unlink-already-gone.patch: adds a proot patch so that
-  unlinking a hard link's last name succeeds when "rm -r" already deleted
-  its hidden .l2s files (it answered EPERM and the name stayed).
 - 0008-fastpath-svc-cache-under-proot-writes.patch: under -0 and
   --link2symlink the fast path library puts its libc scan cache in place
   through proot (its rename was left to proot and ignored, so every process
   scanned libc again and left a temporary file in /tmp).
-- 0009-proot-same-cpu-while-sequential.patch: adds a proot patch that
-  keeps proot and the one process that runs on the fastest CPU (each
-  syscall woke another, idle CPU on phones), gives every task its CPU set
-  back when they wait for that CPU, and reports the original set to
-  sched_getaffinity. PROOT_SAME_CPU=0 turns it off.
-- 0010-proot-link2symlink-shared-directory.patch: adds a proot patch that,
-  with PROOT_L2S_DIR, keeps link2symlink's files for a hard link in that
-  directory instead of next to the linked file ("git clone --local" copied
-  them and failed), and reserves their names atomically (two proot
-  processes raced, and the 1000th same-named link replaced a file).
+
+proot-patches/ (applied to termux/proot after tools/proot/patches/):
+
+- 0001-fake-id0-setgroups-success.patch: fake root's setgroups succeeds (it
+  shared mknod's exit case and often kept the kernel's EPERM; runuser and su
+  failed with "cannot set groups").
+- 0002-l2s-keep-final-name.patch: link2symlink keeps the hidden file's name
+  when its link count changes (the count moves into the intermediate
+  symlink); renaming it failed calls other threads had already translated,
+  which broke npm's cache now and then.
+- 0003-l2s-last-unlink-already-gone.patch: unlinking a hard link's last
+  name succeeds when "rm -r" already deleted its hidden .l2s files (it
+  answered EPERM and the name stayed).
+- 0004-same-cpu-while-sequential.patch: keeps proot and the one process
+  that runs on the fastest CPU (each syscall woke another, idle CPU on
+  phones), gives every task its CPU set back when they wait for that CPU,
+  and reports the app's set to sched_getaffinity. PROOT_SAME_CPU=0 turns it
+  off.
+- 0005-link2symlink-shared-directory.patch: with PROOT_L2S_DIR,
+  link2symlink keeps its files for a hard link in that directory instead of
+  next to the linked file ("git clone --local" copied them and failed), and
+  reserves their names atomically (two proot processes raced, and the 1000th
+  same-named link replaced a file).

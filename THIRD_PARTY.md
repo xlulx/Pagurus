@@ -16,7 +16,7 @@ How taken code is stored:
 
 | Project | Taken | Commit | License | Patches |
 |---|---|---|---|---|
-| DroidDeck | `tools/proot` (proot patches, fast path, build script, benchmarks) | `72c8b8426d10` (2026-11-30) | GPL-3.0 | `third_party/droiddeck/patches/` |
+| DroidDeck | `tools/proot` (proot patches, fast path, build script, benchmarks) | `72c8b8426d10` (2026-11-30) | GPL-3.0 | `third_party/droiddeck/patches/`, `proot-patches/` |
 | Termux | `terminal-emulator/src/main`, `terminal-view/src/main` (built from `third_party/termux/`) | `8629e632fcb9` (2026-09-26) | Apache-2.0 (Termux's LICENSE.md exception for these two libraries) | none |
 | SPAKE2-Java | `src/main/java`, `LICENSE` (release 1.1.1, built from `third_party/spake2-java/spake2`) | `809ad7aa731f` (2026-06-06) | GPL-3.0 | none |
 
