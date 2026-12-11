@@ -29,6 +29,16 @@ with a glibc cross compiler (`aarch64-linux-gnu-gcc`) and packaged as an
 asset; the app installs it in the Linux environment as
 `/usr/local/lib/libpagurus-fastpath.so`.
 
+## Derived code
+
+Code we took from another project and now keep as our own, changed freely
+and not synced (the project is still watched for fixes). Each file names its
+source at the top.
+
+| Files | Derived from | License |
+|---|---|---|
+| `desktop/src/main/cpp/compositor/` (except `renderer.h` and `compositor.h`, ours) | DroidDeck's Wayland compositor, `app/src/main/cpp/waylandcomp/src/compositor.c` and `wl_single_pixel.c` at `dc71f4b6b` | GPL-3.0-only |
+
 ## Fetched at build time
 
 DroidDeck's `tools/proot/build.sh` downloads these, checks their SHA-256
@@ -70,6 +80,6 @@ renderer uses):
 
 | Project | Source | License | What |
 |---|---|---|---|
-| DroidDeck | https://github.com/Droid-Deck/DroidDeck | GPL-3.0 | The native hook and the Wayland compositor. Its Kotlin agent and runtime code is a reference only |
+| DroidDeck | https://github.com/Droid-Deck/DroidDeck | GPL-3.0 | The native hook, and more of the Wayland compositor (see Derived code). Its Kotlin agent and runtime code is a reference only |
 
 Last synced DroidDeck commit: see `third_party/droiddeck/UPSTREAM`.
