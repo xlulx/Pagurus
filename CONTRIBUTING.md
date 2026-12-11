@@ -13,7 +13,8 @@ For larger changes, open an issue first so we can agree on the approach.
   `agent/src/main/kotlin/AgentChat.kt`, `io.github.xlulx.pagurus.ui.ChatPane`
   in `app/src/main/kotlin/ui/ChatPane.kt`.
 - Every feature comes with unit tests.
-- Keep comments short: explain why, not what the code already says.
+- Comments are rare and factual: they explain only non-obvious external
+  constraints or invariants.
 - Keep commits small and focused.
 - Never commit secrets: keystores (other than the public dev key), API keys,
   adb keys.
