@@ -185,6 +185,7 @@ int comp_run(const struct comp_config *config) {
     wl_display_init_shm(g_comp.display);
     wl_global_create(g_comp.display, &wl_output_interface, 4, NULL, bind_output);
     surface_globals_init(g_comp.display);
+    clipboard_init(g_comp.display);
     if (seat_init(g_comp.display) != 0) goto fail;
 
     atomic_store(&g_queue_fd, queue_fds[1]);

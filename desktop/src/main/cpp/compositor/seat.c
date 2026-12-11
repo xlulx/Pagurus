@@ -126,6 +126,8 @@ static void keyboard_set_focus(struct surface *target) {
             wl_keyboard_send_leave(r, serial, g_keyboard_focus->resource);
     }
     g_keyboard_focus = target;
+    /* The selection comes before the focus. */
+    clipboard_keyboard_focus(target ? client_of(target) : NULL);
     if (!target) return;
     /* No keys held at enter: a key that moved the focus is sent as a key event after it. */
     struct wl_array keys;
@@ -143,7 +145,10 @@ void seat_toplevel_mapped(struct surface *s) { keyboard_set_focus(s); }
 void seat_surface_gone(struct surface *s) {
     if (g_pointer_grab == s) g_pointer_grab = NULL;
     if (g_pointer_focus == s) g_pointer_focus = NULL;
-    if (g_keyboard_focus == s) g_keyboard_focus = NULL;
+    if (g_keyboard_focus == s) {
+        g_keyboard_focus = NULL;
+        clipboard_keyboard_focus(NULL);
+    }
     if (g_cursor == s) g_cursor = NULL;
     for (int i = 0; i < g_touch_count; i++) if (g_touch[i].surface == s) g_touch[i].surface = NULL;
 }

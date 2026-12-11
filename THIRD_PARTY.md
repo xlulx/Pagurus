@@ -38,7 +38,7 @@ source at the top.
 
 | Files | Derived from | License |
 |---|---|---|
-| `desktop/src/main/cpp/compositor/` (except `renderer.h` and `compositor.h`, ours) | DroidDeck's Wayland compositor, `app/src/main/cpp/waylandcomp/src/compositor.c` and `wl_single_pixel.c` at `dc71f4b6b` | GPL-3.0-only |
+| `desktop/src/main/cpp/compositor/` (except `renderer.h` and `compositor.h`, ours) | DroidDeck's Wayland compositor, `app/src/main/cpp/waylandcomp/src/compositor.c`, `wl_single_pixel.c` and `wl_clipboard.c` at `dc71f4b6b` | GPL-3.0-only |
 | `desktop/src/main/cpp/android/vk_renderer.c`, `quad.vert`, `quad.frag` | DroidDeck's Wayland compositor, `vk_present.c`, `blend.vert` and `blend.frag` at `dc71f4b6b` | GPL-3.0-only |
 
 ## Fetched at build time

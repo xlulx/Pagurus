@@ -104,6 +104,7 @@ static struct wl_seat *seat;
 static struct wl_output *output;
 static struct xdg_wm_base *wm_base;
 static struct wp_viewporter *viewporter;
+static struct wl_data_device_manager *data_manager;
 
 static struct {
     int width, height, refresh, scale, done;
@@ -165,6 +166,8 @@ static void global(void *d, struct wl_registry *r, uint32_t name, const char *if
         xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
     } else if (!strcmp(iface, wp_viewporter_interface.name)) {
         viewporter = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
+    } else if (!strcmp(iface, wl_data_device_manager_interface.name)) {
+        data_manager = wl_registry_bind(r, name, &wl_data_device_manager_interface, 3);
     }
 }
 static void global_remove(void *d, struct wl_registry *r, uint32_t name) {}
@@ -260,6 +263,57 @@ static void t_frame(void *d, struct wl_touch *t) {}
 static void t_cancel(void *d, struct wl_touch *t) {}
 static const struct wl_touch_listener touch_listener = {t_down, t_up, t_motion, t_frame, t_cancel};
 
+/* The clipboard: the offer the selection names, and what the source was asked for. */
+static struct {
+    struct wl_data_offer *offer, *selection;
+    int selections, mime_types, sends, cancelled;
+} clip;
+
+static void offer_offer(void *d, struct wl_data_offer *o, const char *mime_type) {
+    if (!strcmp(mime_type, "text/plain;charset=utf-8")) clip.mime_types++;
+}
+static void offer_source_actions(void *d, struct wl_data_offer *o, uint32_t actions) {}
+static void offer_action(void *d, struct wl_data_offer *o, uint32_t action) {}
+static const struct wl_data_offer_listener offer_listener = {offer_offer, offer_source_actions, offer_action};
+
+static void dd_data_offer(void *d, struct wl_data_device *dd, struct wl_data_offer *o) {
+    if (clip.offer) wl_data_offer_destroy(clip.offer);
+    clip.offer = o;
+    clip.mime_types = 0;
+    wl_data_offer_add_listener(o, &offer_listener, NULL);
+}
+static void dd_enter(void *d, struct wl_data_device *dd, uint32_t serial, struct wl_surface *s, wl_fixed_t x,
+                     wl_fixed_t y, struct wl_data_offer *o) {}
+static void dd_leave(void *d, struct wl_data_device *dd) {}
+static void dd_motion(void *d, struct wl_data_device *dd, uint32_t time, wl_fixed_t x, wl_fixed_t y) {}
+static void dd_drop(void *d, struct wl_data_device *dd) {}
+static void dd_selection(void *d, struct wl_data_device *dd, struct wl_data_offer *o) {
+    clip.selection = o;
+    clip.selections++;
+}
+static const struct wl_data_device_listener data_device_listener = {dd_data_offer, dd_enter, dd_leave, dd_motion,
+                                                                    dd_drop, dd_selection};
+
+static void source_target(void *d, struct wl_data_source *s, const char *mime_type) {}
+static void source_send(void *d, struct wl_data_source *s, const char *mime_type, int32_t fd) {
+    if (write(fd, "hello", 5) == 5) clip.sends++;
+    close(fd);
+}
+static void source_cancelled(void *d, struct wl_data_source *s) { clip.cancelled++; }
+static void source_dnd_drop_performed(void *d, struct wl_data_source *s) {}
+static void source_dnd_finished(void *d, struct wl_data_source *s) {}
+static void source_action(void *d, struct wl_data_source *s, uint32_t action) {}
+static const struct wl_data_source_listener source_listener = {source_target, source_send, source_cancelled,
+                                                               source_dnd_drop_performed, source_dnd_finished,
+                                                               source_action};
+
+static struct wl_data_source *make_source(void) {
+    struct wl_data_source *source = wl_data_device_manager_create_data_source(data_manager);
+    wl_data_source_add_listener(source, &source_listener, NULL);
+    wl_data_source_offer(source, "text/plain;charset=utf-8");
+    return source;
+}
+
 /* Round trips until cond holds or about two seconds pass: input reaches the compositor through its own queue. */
 #define WAIT_FOR(cond)                                                 \
     do {                                                               \
@@ -316,7 +370,7 @@ int main(int argc, char **argv) {
     wl_registry_add_listener(registry, &registry_listener, NULL);
     wl_display_roundtrip(dpy);
     wl_display_roundtrip(dpy);
-    CHECK(compositor && shm && seat && output && wm_base && viewporter, "missing globals");
+    CHECK(compositor && shm && seat && output && wm_base && viewporter && data_manager, "missing globals");
     CHECK(out.width == 800 && out.height == 600 && out.scale == 2 && out.refresh == 60000 && out.done,
           "output %dx%d scale %d refresh %d", out.width, out.height, out.scale, out.refresh);
     CHECK(seat_caps == (WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD | WL_SEAT_CAPABILITY_TOUCH),
@@ -387,6 +441,37 @@ int main(int argc, char **argv) {
           touch.y);
     comp_touch(COMP_TOUCH_UP, 3, 20, 40);
 
+    /* The clipboard: the focused client sees its own selection and reads it through a pipe. */
+    struct wl_data_device *data_device = wl_data_device_manager_get_data_device(data_manager, seat);
+    wl_data_device_add_listener(data_device, &data_device_listener, NULL);
+    WAIT_FOR(clip.selections == 1);
+    CHECK(clip.selections == 1 && !clip.selection, "first selection %d %p", clip.selections, (void *)clip.selection);
+    struct wl_data_source *source = make_source();
+    wl_data_device_set_selection(data_device, source, 0);
+    WAIT_FOR(clip.selections == 2);
+    CHECK(clip.selection && clip.selection == clip.offer && clip.mime_types == 1, "selection %p, %d mime types",
+          (void *)clip.selection, clip.mime_types);
+    int fds[2];
+    CHECK(pipe(fds) == 0, "pipe");
+    wl_data_offer_receive(clip.selection, "text/plain;charset=utf-8", fds[1]);
+    close(fds[1]);
+    WAIT_FOR(clip.sends == 1);
+    char text[16] = {0};
+    CHECK(clip.sends == 1 && read(fds[0], text, sizeof(text) - 1) == 5 && !strcmp(text, "hello"), "pasted '%s'",
+          text);
+    close(fds[0]);
+    struct wl_data_source *second = make_source();
+    wl_data_device_set_selection(data_device, second, 0);
+    WAIT_FOR(clip.cancelled == 1 && clip.selections == 3);
+    CHECK(clip.cancelled == 1 && clip.selections == 3, "replaced selection: cancelled %d, selections %d",
+          clip.cancelled, clip.selections);
+    wl_data_source_destroy(second);
+    WAIT_FOR(clip.selections == 4);
+    CHECK(clip.selections == 4 && !clip.selection, "selection after its source went: %p", (void *)clip.selection);
+    wl_data_source_destroy(source);
+    if (clip.offer) wl_data_offer_destroy(clip.offer);
+    wl_data_device_release(data_device);
+
     /* A viewport sets the size in surface units. */
     struct wp_viewport *viewport = wp_viewporter_get_viewport(viewporter, surface);
     wp_viewport_set_destination(viewport, 200, 100);
@@ -429,6 +514,7 @@ int main(int argc, char **argv) {
     wl_surface_destroy(surface);
     wl_buffer_destroy(buffer);
     wl_display_roundtrip(dpy);
+    wl_data_device_manager_destroy(data_manager);
     wl_registry_destroy(registry);
     wl_display_disconnect(dpy);
 

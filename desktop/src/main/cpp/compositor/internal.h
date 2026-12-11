@@ -86,6 +86,11 @@ COMP_HIDDEN struct surface *topmost_toplevel(void);
 COMP_HIDDEN void toplevels_configure(void);
 COMP_HIDDEN void surfaces_render(void);
 
+/* clipboard.c */
+COMP_HIDDEN void clipboard_init(struct wl_display *display);
+/* The client with the keyboard focus, or NULL. */
+COMP_HIDDEN void clipboard_keyboard_focus(struct wl_client *client);
+
 /* seat.c */
 COMP_HIDDEN int seat_init(struct wl_display *display);
 COMP_HIDDEN void seat_finish(void);
