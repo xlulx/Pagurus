@@ -89,7 +89,7 @@ terminal/     Terminal emulator and its Compose wrapper
 agent/        Agent bridge, chat, permissions, conversations
 adb/          Device settings help, wireless debugging (Kadb)
 storage/      The Linux home folder in Android's file manager
-desktop/      The Wayland desktop (in progress): native libraries
+desktop/      The Wayland desktop (in progress): its compositor and native libraries
 guest/        The Linux side: rootfs build, selftest and bench scripts, bench results
 docs/         Design notes
 tools/        Host tools (upstream sync, release, components) and their tests
@@ -106,7 +106,8 @@ Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 Copyright (C) 2026 xlulx
 
 Pagurus is free software under the GNU General Public License, version 3 or
-later. See [LICENSE](LICENSE).
+later. See [LICENSE](LICENSE). Files derived from DroidDeck's compositor are
+under version 3 only; see [THIRD_PARTY.md](THIRD_PARTY.md).
 
 Claude Code is not part of Pagurus and is not distributed with it: the app
 installs Anthropic's official CLI inside the Linux environment when you ask

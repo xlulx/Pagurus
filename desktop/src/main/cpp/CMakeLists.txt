@@ -1,4 +1,5 @@
-# The desktop's native code: libwayland-server, libffi and the protocols' code from third_party.
+# The desktop's native code: the compositor, and libwayland-server, libffi and the protocols' code from
+# third_party.
 cmake_minimum_required(VERSION 3.22.1)
 project(pagurus_desktop C)
 
@@ -9,3 +10,4 @@ add_subdirectory(../../../../third_party/libffi libffi)
 add_subdirectory(../../../../third_party/wayland wayland)
 add_subdirectory(../../../../third_party/wayland-protocols wayland-protocols)
 add_subdirectory(../../../../third_party/wlr-protocols wlr-protocols)
+add_subdirectory(compositor)

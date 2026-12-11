@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The compositor's interface to the app (JNI) and to tests. It has no Android dependency: drawing goes through
+// the renderer (renderer.h).
+#pragma once
+
+#include <stdint.h>
+
+#include "renderer.h"
+
+struct comp_config {
+    /* Holds the socket and keymap.xkb, the keymap sent to clients. */
+    const char *runtime_dir;
+    /* NULL: "wayland-0". */
+    const char *socket_name;
+    const struct comp_renderer *renderer;
+    /* NULL: no log. Called on the compositor thread. */
+    void (*log)(const char *message);
+    /* The output, in pixels; scale is the integer factor clients render at. */
+    int width, height, scale;
+    int refresh_mhz;
+};
+
+/* Runs the compositor on the calling thread until comp_stop(). Returns 0, or -1 if it could not start. */
+int comp_run(const struct comp_config *config);
+
+/* The calls below may come from any thread while comp_run runs (they are dropped otherwise): they are queued to
+ * the compositor thread. Coordinates are output pixels. */
+void comp_stop(void);
+void comp_resize(int width, int height, int scale);
+/* The renderer's window came or changed: draw again. */
+void comp_redraw(void);
+void comp_pointer_motion(double x, double y);
+/* button: a Linux BTN_* code. */
+void comp_pointer_button(uint32_t button, int pressed);
+/* In 1/120 of a wheel step, positive down and right. */
+void comp_pointer_axis(int vertical120, int horizontal120);
+/* key: a Linux KEY_* (evdev) code. */
+void comp_key(uint32_t key, int pressed);
+
+enum comp_touch_action { COMP_TOUCH_DOWN, COMP_TOUCH_MOTION, COMP_TOUCH_UP, COMP_TOUCH_CANCEL };
+void comp_touch(enum comp_touch_action action, int id, double x, double y);
