@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Find AI attribution lines, which Pagurus commits and pull requests leave out.
+
+    tools/attribution-check [--label LABEL] [FILE...]
+        Check text from FILEs, or from standard input when none (or "-") is given.
+    tools/attribution-check --commits RANGE
+        Check the messages, authors and committers of the commits in a git
+        revision RANGE, such as BASE..HEAD.
+
+Prints each finding and exits 1 if there is any, 0 if none, 2 on a git error.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+
+AI = r"\b(claude|anthropic|copilot|chatgpt|openai|gemini|codex)\b"
+
+LINE_PATTERNS = [
+    re.compile(r"^\s*co-authored-by:.*" + AI, re.IGNORECASE),
+    re.compile(r"^[\W_]*generated\s+(with|by)\b.*" + AI, re.IGNORECASE),
+    re.compile(r"^\s*claude-session:", re.IGNORECASE),
+    re.compile(r"claude\.ai/code", re.IGNORECASE),
+    re.compile(r"noreply@anthropic\.com", re.IGNORECASE),
+]
+
+IDENTITY = re.compile(AI + r"|noreply@anthropic\.com", re.IGNORECASE)
+
+
+def find_in_text(text: str, label: str) -> list[str]:
+    findings = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if any(pattern.search(line) for pattern in LINE_PATTERNS):
+            findings.append(f"{label}:{number}: {line.strip()}")
+    return findings
+
+
+def find_in_identity(identity: str, label: str) -> list[str]:
+    return [f"{label}: {identity}"] if IDENTITY.search(identity) else []
+
+
+def git(*args: str) -> str:
+    return subprocess.run(
+        ["git", *args], check=True, capture_output=True, text=True
+    ).stdout
+
+
+def find_in_commits(revision_range: str) -> list[str]:
+    findings = []
+    for sha in git("rev-list", "--reverse", revision_range).split():
+        author, committer, message = git(
+            "show", "-s", "--format=%an <%ae>%x00%cn <%ce>%x00%B", sha
+        ).split("\0", 2)
+        short = sha[:12]
+        findings += find_in_identity(author, f"commit {short} author")
+        findings += find_in_identity(committer, f"commit {short} committer")
+        findings += find_in_text(message, f"commit {short} message")
+    return findings
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--commits", metavar="RANGE")
+    parser.add_argument("--label")
+    parser.add_argument("files", nargs="*")
+    args = parser.parse_args(argv)
+
+    if args.commits:
+        if args.files:
+            parser.error("--commits takes no files")
+        try:
+            findings = find_in_commits(args.commits)
+        except subprocess.CalledProcessError as e:
+            print(e.stderr.strip(), file=sys.stderr)
+            return 2
+    else:
+        findings = []
+        for name in args.files or ["-"]:
+            if name == "-":
+                text = sys.stdin.read()
+            else:
+                with open(name, encoding="utf-8") as f:
+                    text = f.read()
+            findings += find_in_text(text, args.label or name)
+
+    for finding in findings:
+        print(finding)
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
