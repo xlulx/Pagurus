@@ -6,4 +6,4 @@ project(termux C)
 add_link_options(-Wl,-z,max-page-size=16384)
 
 add_library(termux SHARED
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/termux/src/terminal-emulator/src/main/jni/termux.c)
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/terminal-emulator/src/main/jni/termux.c)

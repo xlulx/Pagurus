@@ -61,7 +61,7 @@ class UpstreamSyncTest(unittest.TestCase):
 
     def make_patch(self, old, new):
         """A patch against third_party/dd/src changing build.sh's NDK line."""
-        patches = self.root / "patches" / "dd"
+        patches = self.root / "third_party" / "dd" / "patches"
         patches.mkdir(parents=True, exist_ok=True)
         (patches / "0001-ndk.patch").write_text(
             "--- a/tools/proot/build.sh\n+++ b/tools/proot/build.sh\n"

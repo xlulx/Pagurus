@@ -9,16 +9,16 @@ How taken code is stored:
 - The original files go unmodified under `third_party/<project>/src/`, with an
   `UPSTREAM` file next to them: source URL, commit, date, license, the list of
   files taken and a "Local modifications" summary.
-- Our changes are patch files under `patches/<project>/`, applied in order at
-  build time.
+- Our changes are patch files under `third_party/<project>/patches/`, applied
+  in order at build time.
 
 ## Included
 
 | Project | Taken | Commit | License | Patches |
 |---|---|---|---|---|
-| DroidDeck | `tools/proot` (proot patches, fast path, build script, benchmarks) | `72c8b8426d10` (2026-11-30) | GPL-3.0 | `patches/droiddeck/` |
-| Termux | `terminal-emulator/src/main`, `terminal-view/src/main` (built from `libs/`) | `8629e632fcb9` (2026-09-26) | Apache-2.0 (Termux's LICENSE.md exception for these two libraries) | none |
-| SPAKE2-Java | `src/main/java`, `LICENSE` (release 1.1.1, built from `libs/spake2-java`) | `809ad7aa731f` (2026-06-06) | GPL-3.0 | none |
+| DroidDeck | `tools/proot` (proot patches, fast path, build script, benchmarks) | `72c8b8426d10` (2026-11-30) | GPL-3.0 | `third_party/droiddeck/patches/` |
+| Termux | `terminal-emulator/src/main`, `terminal-view/src/main` (built from `third_party/termux/`) | `8629e632fcb9` (2026-09-26) | Apache-2.0 (Termux's LICENSE.md exception for these two libraries) | none |
+| SPAKE2-Java | `src/main/java`, `LICENSE` (release 1.1.1, built from `third_party/spake2-java/spake2`) | `809ad7aa731f` (2026-06-06) | GPL-3.0 | none |
 
 DroidDeck's fast path library (`tools/proot/fastpath/fastpath.c`) is built
 with a glibc cross compiler (`aarch64-linux-gnu-gcc`) and packaged as an

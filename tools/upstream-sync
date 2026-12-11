@@ -6,7 +6,7 @@ Layout, per project NAME:
 
     third_party/NAME/UPSTREAM   source, commit, license, files taken, files watched
     third_party/NAME/src/       the taken files, exactly as upstream has them
-    patches/NAME/*.patch        our changes, applied in name order
+    third_party/NAME/patches/   our changes (*.patch), applied in name order
 
 Commands:
 
@@ -41,7 +41,6 @@ from pathlib import Path
 
 ROOT = Path(os.environ.get("PAGURUS_ROOT", Path(__file__).resolve().parent.parent))
 THIRD_PARTY = ROOT / "third_party"
-PATCHES = ROOT / "patches"
 CACHE = Path(os.environ.get("PAGURUS_UPSTREAM_CACHE", Path.home() / ".cache" / "pagurus-upstream"))
 
 MODIFICATIONS_HEADER = "## Local modifications"
@@ -60,7 +59,7 @@ class Upstream:
     license: str
     files: list[str] = field(default_factory=list)
     watch: list[str] = field(default_factory=list)
-    modifications: str = "None yet: see patches/{name}/.\n"
+    modifications: str = "None yet: see patches/.\n"
 
     @property
     def dir(self) -> Path:
@@ -72,7 +71,7 @@ class Upstream:
 
     @property
     def patches(self) -> list[Path]:
-        return sorted((PATCHES / self.name).glob("*.patch"))
+        return sorted((self.dir / "patches").glob("*.patch"))
 
     def write(self) -> None:
         lines = [

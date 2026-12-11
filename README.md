@@ -65,9 +65,10 @@ as `libproot.so`. The build downloads termux/proot and talloc; offline, check
 out termux/proot at the commit in `source.env` and set
 `pagurus.prootSourceDir` in `~/.gradle/gradle.properties`.
 
-**Code from other projects** stays unmodified in `third_party/`; our changes
-are patch files in `patches/`, managed with `tools/upstream-sync` (`status`,
-`update <name>`, `check`). See [THIRD_PARTY.md](THIRD_PARTY.md).
+**Code from other projects** stays unmodified in `third_party/<project>/src/`;
+our changes are patch files in `third_party/<project>/patches/`, managed with
+`tools/upstream-sync` (`status`, `update <name>`, `check`). See
+[THIRD_PARTY.md](THIRD_PARTY.md).
 
 **CI** builds the dev APK and runs tests and lint on pull requests and code
 pushes to `main`.
@@ -89,8 +90,7 @@ adb/          Device settings help, wireless debugging (Kadb)
 storage/      The Linux home folder in Android's file manager
 rootfs/       Debian rootfs build (mmdebstrap) and overlay
 docs/         Design notes
-third_party/  Code from other projects, unmodified
-patches/      Our changes to third_party
+third_party/  Code from other projects, unmodified, with our patches
 ```
 
 Only `arm64-v8a` is built; native libraries are 16 KB page aligned. Native

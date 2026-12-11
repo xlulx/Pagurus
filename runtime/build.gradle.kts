@@ -87,7 +87,7 @@ abstract class BuildProot : DefaultTask() {
 val buildProot = tasks.register<BuildProot>("buildProot") {
     val root = rootProject.layout.projectDirectory
     upstreamSources.set(root.dir("third_party/droiddeck/src"))
-    patches.from(root.dir("patches/droiddeck"))
+    patches.from(root.dir("third_party/droiddeck/patches"))
     syncScript.set(root.file("tools/upstream-sync"))
     ndkDirectory.set(androidComponents.sdkComponents.ndkDirectory)
     ndkVersion.set(providers.gradleProperty("pagurus.ndkVersion"))
@@ -150,7 +150,7 @@ abstract class BuildFastPath : DefaultTask() {
 val buildFastPath = tasks.register<BuildFastPath>("buildFastPath") {
     val root = rootProject.layout.projectDirectory
     upstreamSources.set(root.dir("third_party/droiddeck/src"))
-    patches.from(root.dir("patches/droiddeck"))
+    patches.from(root.dir("third_party/droiddeck/patches"))
     syncScript.set(root.file("tools/upstream-sync"))
     compiler.set(providers.gradleProperty("pagurus.guestCompiler").orElse("aarch64-linux-gnu-gcc"))
     workDirectory.set(layout.buildDirectory.dir("fastpath/work"))
