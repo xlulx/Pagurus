@@ -21,7 +21,7 @@ For AI agents working on Pagurus. Read CONTRIBUTING.md and README.md (Developmen
 # Git and pull requests
 
 - Branch from the latest `main`. One topic per pull request; it is squash-merged.
-- No `Co-Authored-By`, AI credit or "generated with" lines in commits or pull requests.
+- No `Co-Authored-By`, AI credit or "generated with" lines in commits or pull requests. The Attribution workflow checks this (`tools/attribution-check`).
 - The description says what changed, why, and how it was tested (device results when the change is about behaviour on a phone).
 - Leave `pagurus.version` and `CHANGELOG.md` alone: only release pull requests change them.
 - Before pushing to a pull request, check it is still open.
