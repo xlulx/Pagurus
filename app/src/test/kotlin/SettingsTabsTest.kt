@@ -41,6 +41,7 @@ class SettingsTabsTest {
         diagnostics: DiagnosticsUiState = DiagnosticsUiState(),
         batteryUnrestricted: Boolean = true,
         notifications: Boolean = true,
+        onOpenDesktop: (() -> Unit)? = null,
     ) = compose.setContent {
         PagurusTheme {
             Surface {
@@ -63,6 +64,7 @@ class SettingsTabsTest {
                     onBatterySettings = { batteryOpens++ },
                     backgroundNotifications = notifications,
                     onNotifications = { on -> if (on) notificationAsks++ else notificationOffs++ },
+                    onOpenDesktop = onOpenDesktop,
                 )
             }
         }
@@ -90,6 +92,20 @@ class SettingsTabsTest {
 
         tab("Agent").performClick()
         compose.onNodeWithText("Sign out").assertExists()
+    }
+
+    @Test
+    fun `the desktop is offered only where the build has it`() {
+        var opens = 0
+        show(LinuxUiState(installedVersion = "4"), onOpenDesktop = { opens++ })
+        compose.onNodeWithText("Open desktop").performScrollTo().performClick()
+        assertEquals(1, opens)
+    }
+
+    @Test
+    fun `no desktop without one in the build`() {
+        show(LinuxUiState(installedVersion = "4"))
+        compose.onNodeWithText("Desktop (experimental)").assertDoesNotExist()
     }
 
     @Test

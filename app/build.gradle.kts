@@ -99,7 +99,8 @@ dependencies {
     implementation(project(":agent"))
     implementation(project(":adb"))
     implementation(project(":storage"))
-    implementation(project(":desktop"))
+    // The desktop is experimental: only test builds have it (DesktopEntry in src/dev and src/prod).
+    "devImplementation"(project(":desktop"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

@@ -110,13 +110,62 @@ void surface_size(const struct surface *s, int *width, int *height) {
     }
 }
 
-struct surface *toplevel_at(double x, double y) {
-    struct surface *s;
+#define MAX_TREE_DEPTH 32
+
+/* The window geometry's corner is at the output's: client-side decorations outside it are not shown. */
+static void toplevel_origin(const struct surface *s, int *x, int *y) {
+    *x = s->geometry[2] > 0 ? -s->geometry[0] : 0;
+    *y = s->geometry[2] > 0 ? -s->geometry[1] : 0;
+}
+
+struct surface *surface_root(struct surface *s) {
+    for (int depth = 0; s->parent && depth < MAX_TREE_DEPTH; depth++) s = s->parent;
+    return s;
+}
+
+void surface_origin(const struct surface *s, double *x, double *y) {
+    double ox = 0, oy = 0;
+    int depth = 0;
+    for (; s->parent && depth < MAX_TREE_DEPTH; depth++) {
+        ox += s->sub_x;
+        oy += s->sub_y;
+        s = s->parent;
+    }
+    int tx, ty;
+    toplevel_origin(s, &tx, &ty);
+    *x = ox + tx;
+    *y = oy + ty;
+}
+
+/* x, y relative to s. Children above s first, then s, then those below it. */
+static struct surface *tree_at(struct surface *s, double x, double y, double *sx, double *sy, int depth) {
+    struct surface *child, *hit;
+    if (depth > MAX_TREE_DEPTH) return NULL;
+    wl_list_for_each_reverse(child, &s->children, child_link) {
+        if (child->below_parent) continue;
+        if ((hit = tree_at(child, x - child->sub_x, y - child->sub_y, sx, sy, depth + 1))) return hit;
+    }
+    int w, h;
+    surface_size(s, &w, &h);
+    if (s->has_content && x >= 0 && y >= 0 && x < w && y < h) {
+        *sx = x;
+        *sy = y;
+        return s;
+    }
+    wl_list_for_each_reverse(child, &s->children, child_link) {
+        if (!child->below_parent) continue;
+        if ((hit = tree_at(child, x - child->sub_x, y - child->sub_y, sx, sy, depth + 1))) return hit;
+    }
+    return NULL;
+}
+
+struct surface *surface_at(double x, double y, double *sx, double *sy) {
+    struct surface *s, *hit;
     wl_list_for_each_reverse(s, &g_comp.toplevels, toplevel_link) {
-        int w, h;
         if (!s->mapped) continue;
-        surface_size(s, &w, &h);
-        if (x >= 0 && y >= 0 && x < w && y < h) return s;
+        int ox, oy;
+        toplevel_origin(s, &ox, &oy);
+        if ((hit = tree_at(s, x - ox, y - oy, sx, sy, 0))) return hit;
     }
     return NULL;
 }
@@ -200,6 +249,7 @@ static void apply_state(struct surface *s) {
     if (st->scale_set) s->scale = st->scale;
     if (st->src_set) memcpy(s->src, st->src, sizeof(s->src));
     if (st->dst_set) memcpy(s->dst, st->dst, sizeof(s->dst));
+    if (st->geometry_set) memcpy(s->geometry, st->geometry, sizeof(s->geometry));
     if (st->attach) {
         struct wl_resource *buffer = st->buffer;
         wl_list_remove(&st->buffer_destroy.link);
@@ -208,7 +258,7 @@ static void apply_state(struct surface *s) {
         discard_feedback(&s->feedback);
         take_buffer(s, buffer);
     }
-    st->attach = st->scale_set = st->src_set = st->dst_set = 0;
+    st->attach = st->scale_set = st->src_set = st->dst_set = st->geometry_set = 0;
     wl_list_insert_list(s->frames.prev, &st->frames);
     wl_list_init(&st->frames);
     wl_list_insert_list(s->feedback.prev, &st->feedback);
@@ -693,7 +743,19 @@ static void xdg_surface_get_popup(struct wl_client *c, struct wl_resource *r, ui
 }
 
 static void xdg_surface_set_geometry(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y,
-                                     int32_t w, int32_t h) {}
+                                     int32_t w, int32_t h) {
+    if (w <= 0 || h <= 0) {
+        wl_resource_post_error(r, XDG_SURFACE_ERROR_INVALID_SIZE, "geometry %dx%d", w, h);
+        return;
+    }
+    struct surface *s = wl_resource_get_user_data(r);
+    if (!s) return;
+    s->pending.geometry[0] = x;
+    s->pending.geometry[1] = y;
+    s->pending.geometry[2] = w;
+    s->pending.geometry[3] = h;
+    s->pending.geometry_set = 1;
+}
 static void xdg_surface_ack_configure(struct wl_client *c, struct wl_resource *r, uint32_t serial) {}
 
 static const struct xdg_surface_interface xdg_surface_impl = {
@@ -842,7 +904,12 @@ static void send_presented(struct wl_resource *fb, const struct timespec *t) {
 void surfaces_render(void) {
     struct draw_list dl = {0};
     struct surface *s;
-    wl_list_for_each(s, &g_comp.toplevels, toplevel_link) if (s->mapped) add_tree(&dl, s, 0, 0, 0);
+    wl_list_for_each(s, &g_comp.toplevels, toplevel_link) {
+        if (!s->mapped) continue;
+        int x, y;
+        toplevel_origin(s, &x, &y);
+        add_tree(&dl, s, x, y, 0);
+    }
     struct comp_draw_item cursor;
     int items = dl.count;
     if (seat_cursor_item(&cursor)) {

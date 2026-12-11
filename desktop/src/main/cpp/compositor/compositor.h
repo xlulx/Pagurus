@@ -18,6 +18,8 @@ struct comp_config {
     /* The output, in pixels; scale is the integer factor clients render at. */
     int width, height, scale;
     int refresh_mhz;
+    /* NULL, or called on the compositor thread once clients can connect and the calls below are taken. */
+    void (*ready)(void);
 };
 
 /* Runs the compositor on the calling thread until comp_stop(). Returns 0, or -1 if it could not start. */

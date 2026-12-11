@@ -21,6 +21,8 @@ static struct wl_list g_pointers, g_keyboards, g_touches;
 
 static struct surface *g_pointer_focus, *g_pointer_grab, *g_keyboard_focus;
 static double g_pointer_x, g_pointer_y;
+/* The pointer in the focused surface's coordinates. */
+static double g_pointer_sx, g_pointer_sy;
 static int g_pointer_seen;
 
 static struct surface *g_cursor;
@@ -113,8 +115,8 @@ static void pointer_set_focus(struct surface *target) {
     if (!target) return;
     uint32_t serial = next_serial();
     for_each_resource_of(&g_pointers, client_of(target), r)
-        wl_pointer_send_enter(r, serial, target->resource, wl_fixed_from_double(g_pointer_x),
-                              wl_fixed_from_double(g_pointer_y));
+        wl_pointer_send_enter(r, serial, target->resource, wl_fixed_from_double(g_pointer_sx),
+                              wl_fixed_from_double(g_pointer_sy));
 }
 
 static void keyboard_set_focus(struct surface *target) {
@@ -126,6 +128,8 @@ static void keyboard_set_focus(struct surface *target) {
             wl_keyboard_send_leave(r, serial, g_keyboard_focus->resource);
     }
     g_keyboard_focus = target;
+    /* The selection comes before the focus. */
+    clipboard_keyboard_focus(target ? client_of(target) : NULL);
     if (!target) return;
     /* No keys held at enter: a key that moved the focus is sent as a key event after it. */
     struct wl_array keys;
@@ -143,7 +147,10 @@ void seat_toplevel_mapped(struct surface *s) { keyboard_set_focus(s); }
 void seat_surface_gone(struct surface *s) {
     if (g_pointer_grab == s) g_pointer_grab = NULL;
     if (g_pointer_focus == s) g_pointer_focus = NULL;
-    if (g_keyboard_focus == s) g_keyboard_focus = NULL;
+    if (g_keyboard_focus == s) {
+        g_keyboard_focus = NULL;
+        clipboard_keyboard_focus(NULL);
+    }
     if (g_cursor == s) g_cursor = NULL;
     for (int i = 0; i < g_touch_count; i++) if (g_touch[i].surface == s) g_touch[i].surface = NULL;
 }
@@ -185,8 +192,8 @@ static void seat_get_pointer(struct wl_client *c, struct wl_resource *seat, uint
     wl_resource_set_implementation(r, &pointer_impl, NULL, remove_link);
     wl_list_insert(&g_pointers, wl_resource_get_link(r));
     if (g_pointer_focus && client_of(g_pointer_focus) == c) {
-        wl_pointer_send_enter(r, next_serial(), g_pointer_focus->resource, wl_fixed_from_double(g_pointer_x),
-                              wl_fixed_from_double(g_pointer_y));
+        wl_pointer_send_enter(r, next_serial(), g_pointer_focus->resource, wl_fixed_from_double(g_pointer_sx),
+                              wl_fixed_from_double(g_pointer_sy));
         pointer_frame(r);
     }
 }
@@ -286,14 +293,22 @@ void seat_pointer_motion(double x, double y) {
     g_pointer_x = x / g_comp.scale;
     g_pointer_y = y / g_comp.scale;
     g_pointer_seen = 1;
-    struct surface *target = g_pointer_grab ? g_pointer_grab : toplevel_at(g_pointer_x, g_pointer_y);
+    struct surface *target = g_pointer_grab;
+    if (target) {
+        double ox, oy;
+        surface_origin(target, &ox, &oy);
+        g_pointer_sx = g_pointer_x - ox;
+        g_pointer_sy = g_pointer_y - oy;
+    } else {
+        target = surface_at(g_pointer_x, g_pointer_y, &g_pointer_sx, &g_pointer_sy);
+    }
     pointer_set_focus(target);
     if (g_cursor) comp_schedule_render();
     if (!target) return;
     struct wl_resource *r;
     uint32_t t = comp_now_ms();
     for_each_resource_of(&g_pointers, client_of(target), r) {
-        wl_pointer_send_motion(r, t, wl_fixed_from_double(g_pointer_x), wl_fixed_from_double(g_pointer_y));
+        wl_pointer_send_motion(r, t, wl_fixed_from_double(g_pointer_sx), wl_fixed_from_double(g_pointer_sy));
         pointer_frame(r);
     }
 }
@@ -303,7 +318,7 @@ void seat_pointer_button(uint32_t button, int pressed) {
     if (!target) return;
     if (pressed) {
         g_pointer_grab = target;
-        keyboard_set_focus(target);
+        keyboard_set_focus(surface_root(target));
     } else {
         g_pointer_grab = NULL;
     }
@@ -401,7 +416,7 @@ static void touch_frame(struct wl_client *client) {
 }
 
 void seat_touch(enum comp_touch_action action, int id, double x, double y) {
-    double sx = x / g_comp.scale, sy = y / g_comp.scale;
+    double ux = x / g_comp.scale, uy = y / g_comp.scale, sx, sy;
     struct wl_resource *r;
     uint32_t t = comp_now_ms();
     if (action == COMP_TOUCH_CANCEL) {
@@ -411,12 +426,12 @@ void seat_touch(enum comp_touch_action action, int id, double x, double y) {
     }
     int i = touch_index(id);
     if (action == COMP_TOUCH_DOWN) {
-        struct surface *target = toplevel_at(sx, sy);
+        struct surface *target = surface_at(ux, uy, &sx, &sy);
         if (i >= 0 || !target || g_touch_count == MAX_TOUCH) return;
         g_touch[g_touch_count].id = id;
         g_touch[g_touch_count].surface = target;
         g_touch_count++;
-        keyboard_set_focus(target);
+        keyboard_set_focus(surface_root(target));
         uint32_t serial = next_serial();
         for_each_resource_of(&g_touches, client_of(target), r)
             wl_touch_send_down(r, serial, t, target->resource, id, wl_fixed_from_double(sx), wl_fixed_from_double(sy));
@@ -428,6 +443,10 @@ void seat_touch(enum comp_touch_action action, int id, double x, double y) {
     if (action == COMP_TOUCH_UP) g_touch[i] = g_touch[--g_touch_count];
     if (!target) return;
     if (action == COMP_TOUCH_MOTION) {
+        double ox, oy;
+        surface_origin(target, &ox, &oy);
+        sx = ux - ox;
+        sy = uy - oy;
         for_each_resource_of(&g_touches, client_of(target), r)
             wl_touch_send_motion(r, t, id, wl_fixed_from_double(sx), wl_fixed_from_double(sy));
     } else {

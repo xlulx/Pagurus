@@ -4,16 +4,17 @@
 # Pagurus self-test, run inside the Linux environment. The app installs it as
 # /usr/local/bin/pagurus-selftest.
 #
-#   pagurus-selftest [links] [dpkg] [git] [fastpath] [apt]
+#   pagurus-selftest [links] [dpkg] [git] [fastpath] [desktop] [apt]
 #
 # Checks that what the environment emulates works: hard links (Android does
 # not allow them in app data, so proot turns them into symlinks to hidden
 # .l2s files), dpkg installing, upgrading and removing a package, and git
 # (local clone, gc, fsck). "apt" reinstalls a small package from the Debian
 # mirror and needs the network. "fastpath" checks the fast path in use, or
-# shows why the app's check of it failed. Without arguments it runs links,
-# dpkg, git and fastpath. Prints PASS, FAIL or SKIP per check; exits 1 if any
-# check failed. As a user, dpkg and apt run with sudo.
+# shows why the app's check of it failed. "desktop" checks that Wayland
+# clients can reach the desktop's compositor. Without arguments it runs links,
+# dpkg, git, fastpath and desktop. Prints PASS, FAIL or SKIP per check; exits 1
+# if any check failed. As a user, dpkg and apt run with sudo.
 #
 # PAGURUS_SELFTEST_DIR: where to work (default: a new directory in /tmp).
 # PAGURUS_FASTPATH_LOG: the app's fast path check (default: where the app
@@ -243,6 +244,21 @@ test_fastpath() {
   esac
 }
 
+# Terminals opened while the desktop runs get its socket's folder and name.
+wayland_connects() {
+  python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])' "$1"
+}
+
+test_desktop() {
+  if [[ -z ${WAYLAND_DISPLAY:-} || -z ${XDG_RUNTIME_DIR:-} ]]; then
+    skip "desktop: not running when this terminal opened"
+    return 0
+  fi
+  local socket=$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY
+  check "desktop: the Wayland socket is there" test -S "$socket"
+  check "desktop: a client connects" wayland_connects "$socket"
+}
+
 test_apt() {
   needs_root apt || return 0
   check "apt: update" "${as_root[@]}" apt-get update -q
@@ -252,11 +268,11 @@ test_apt() {
 }
 
 sections=("$@")
-[[ ${#sections[@]} -eq 0 ]] && sections=(links dpkg git fastpath)
+[[ ${#sections[@]} -eq 0 ]] && sections=(links dpkg git fastpath desktop)
 for s in "${sections[@]}"; do
   case $s in
-    links|dpkg|git|fastpath|apt) ;;
-    *) echo "unknown test: $s (links, dpkg, git, fastpath, apt)" >&2; exit 2 ;;
+    links|dpkg|git|fastpath|desktop|apt) ;;
+    *) echo "unknown test: $s (links, dpkg, git, fastpath, desktop, apt)" >&2; exit 2 ;;
   esac
 done
 

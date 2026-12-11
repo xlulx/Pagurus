@@ -22,6 +22,7 @@ How taken code is stored:
 | wayland-protocols | `xdg-shell`, `linux-dmabuf-v1`, `viewporter`, `presentation-time`, `pointer-constraints-unstable-v1`, `relative-pointer-unstable-v1`, `text-input-unstable-v3`, `single-pixel-buffer-v1` XML, `COPYING` (release 1.50; code in `generated/` by `tools/wayland-generate`) | `3eab2dccf4bf` (2026-10-29) | MIT | none |
 | wlr-protocols | `unstable/wlr-data-control-unstable-v1.xml` (code in `generated/` by `tools/wayland-generate`) | `1106a4a1c575` (2026-10-16) | HPND-sell-variant (notice in the XML) | none |
 | libffi | `src` (common files, `aarch64`, `x86`), `include`, `LICENSE` (release 3.8.3, built from `third_party/libffi/` for libwayland) | `0051b11c9977` (2026-12-04) | MIT | none |
+| xkeyboard-config | `COPYING` only: `desktop/src/main/assets/keymap.xkb` is its US layout (release 2.41), compiled by `tools/xkb-keymap` | `2426c5997e9f` (2024-02-05) | MIT AND HPND AND HPND-sell-variant | none |
 | SPAKE2-Java | `src/main/java`, `LICENSE` (release 1.1.1, built from `third_party/spake2-java/spake2`) | `809ad7aa731f` (2026-06-06) | GPL-3.0 | none |
 
 DroidDeck's fast path library (`tools/proot/fastpath/fastpath.c`) is built
@@ -37,7 +38,8 @@ source at the top.
 
 | Files | Derived from | License |
 |---|---|---|
-| `desktop/src/main/cpp/compositor/` (except `renderer.h` and `compositor.h`, ours) | DroidDeck's Wayland compositor, `app/src/main/cpp/waylandcomp/src/compositor.c` and `wl_single_pixel.c` at `dc71f4b6b` | GPL-3.0-only |
+| `desktop/src/main/cpp/compositor/` (except `renderer.h` and `compositor.h`, ours) | DroidDeck's Wayland compositor, `app/src/main/cpp/waylandcomp/src/compositor.c`, `wl_single_pixel.c` and `wl_clipboard.c` at `dc71f4b6b` | GPL-3.0-only |
+| `desktop/src/main/cpp/android/vk_renderer.c`, `quad.vert`, `quad.frag` | DroidDeck's Wayland compositor, `vk_present.c`, `blend.vert` and `blend.frag` at `dc71f4b6b` | GPL-3.0-only |
 
 ## Fetched at build time
 
