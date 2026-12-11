@@ -3,20 +3,20 @@ package io.github.xlulx.pagurus.agent
 import org.json.JSONObject
 import java.io.File
 
-/** Claude Code in the guest: paths and commands (checked against 2.1). */
+/** Checked against Claude Code 2.1. */
 object ClaudeCode : AgentHarness {
     override val name = "Claude Code"
 
     override val efforts = listOf("low", "medium", "high", "xhigh", "max")
 
-    /** Where the official installer puts it: ~/.local/bin of the guest user (root's or pagurus'), for a shell. */
+    /** Where the official installer puts it. */
     const val BINARY = "\$HOME/.local/bin/claude"
 
     val LAUNCH: List<String> = listOf("/bin/sh", "-c", "exec \"$BINARY\" \"\$@\"", "claude")
 
     val IN_FOLDER: List<String> = listOf("/bin/sh", "-c", "mkdir -p -- \"\$1\" && cd -- \"\$1\" && shift && exec \"\$@\"", "sh")
 
-    /** The installer downloads here silently (~200 MB), in the home; the app shows the size as progress. */
+    /** The installer downloads here silently (~200 MB). */
     const val DOWNLOADS_DIR = ".claude/downloads"
 
     override fun downloadedBytes(rootfs: File, home: String): Long =
@@ -26,7 +26,7 @@ object ClaudeCode : AgentHarness {
 
     const val TODO_TOOLS_VARIABLE = "CLAUDE_CODE_ENABLE_TODO_TOOLS"
 
-    /** The official installer. Updates are left to Claude Code itself. */
+    /** Updates are left to Claude Code itself. */
     const val INSTALL_URL = "https://claude.ai/install.sh"
 
     internal const val NOT_INSTALLED = "PAGURUS_AGENT_NOT_INSTALLED"
@@ -79,10 +79,7 @@ object ClaudeCode : AgentHarness {
         }
     }
 
-    /**
-     * Chat over stream-json. Permission requests come through `--permission-prompt-tool stdio` (used by the
-     * SDKs, not in `--help`).
-     */
+    /** `--permission-prompt-tool stdio` is used by the SDKs and not in `--help`. */
     fun chatCommand(options: ChatOptions): List<String> = buildList {
         options.cwd?.let { addAll(IN_FOLDER); add(it) }
         // Turns on the task list tools (TaskCreate, TaskUpdate, ...), which -p mode leaves out; the chat
@@ -115,10 +112,8 @@ object ClaudeCode : AgentHarness {
 
 data class AgentStatus(
     val installed: Boolean,
-    /** As Claude Code prints it, e.g. "2.1.333 (Claude Code)". */
     val version: String? = null,
     val signedIn: Boolean = false,
-    /** e.g. "claude.ai" or "oauth_token"; null when unknown. */
     val authMethod: String? = null,
 ) {
     companion object {

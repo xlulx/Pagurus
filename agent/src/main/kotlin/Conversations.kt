@@ -8,11 +8,7 @@ enum class ConversationStatus {
     UNSEEN,
 }
 
-/**
- * The chat's conversations: the one on screen and those still working off screen. Leaving a working one keeps it
- * running and closes its process when the turn ends; leaving an idle one closes and drops it (its transcript
- * remains). At most [maxWorking] work at once. Thread-safe; [onChange] must not block.
- */
+/** At most [maxWorking] work at once. Thread-safe; [onChange] must not block. */
 class Conversations(
     private val shell: GuestShell,
     private val options: () -> ChatOptions = { ChatOptions() },
@@ -58,7 +54,6 @@ class Conversations(
         }
     }
 
-    /** False when it would start a turn past the limit. */
     fun currentFolder(): String? = current.folder()
 
     fun send(text: String): Boolean {
@@ -71,7 +66,6 @@ class Conversations(
         leave(newAgentChat())
     }
 
-    /** Shows [sessionId] if still open; false otherwise (load it with [AgentHarness.loadConversation] and [open] it). */
     fun switchTo(sessionId: String): Boolean = synchronized(switching) {
         if (current.state.sessionId == sessionId) return true
         val chat = background.firstOrNull { it.state.sessionId == sessionId } ?: return false
@@ -100,7 +94,6 @@ class Conversations(
 
     fun isWorking(sessionId: String): Boolean = all().any { it.state.sessionId == sessionId && it.state.working }
 
-    /** Releases [sessionId] before it is deleted (a new chat replaces it on screen). False while it works. */
     fun forget(sessionId: String): Boolean = synchronized(switching) {
         val chat = all().firstOrNull { it.state.sessionId == sessionId } ?: return true
         if (chat.state.working) return false

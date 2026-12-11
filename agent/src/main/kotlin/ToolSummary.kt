@@ -3,7 +3,6 @@ package io.github.xlulx.pagurus.agent
 import org.json.JSONObject
 
 object ToolSummary {
-    /** How the chat names a tool. */
     fun title(name: String): String = TITLES[name] ?: name
 
     fun target(name: String, input: JSONObject?): String? {
@@ -45,7 +44,7 @@ object ToolSummary {
         if (new.isNotEmpty()) new.lines().forEach { add(DetailLine("+ $it", DetailLine.Kind.ADDED)) }
     }
 
-    /** Lines past this are cut, so a long output does not slow the chat down. */
+    /** Longer output slows the chat down. */
     const val MAX_LINES = 400
 
     private val DEVICE_SHELL = AppTools.qualifiedName("adb_shell")

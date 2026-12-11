@@ -18,7 +18,6 @@ class TranscriptsTest {
         dir.deleteRecursively()
     }
 
-    /** Copies fixture [name]'s transcript into [dir] under its session id, as Claude Code names it. */
     private fun install(name: String, extraLines: List<String> = emptyList()): String {
         val lines = Fixtures.file("$name.transcript.jsonl").readLines().filter { it.isNotBlank() }
         val id = JSONObject(lines.first()).getString("sessionId")
@@ -26,7 +25,7 @@ class TranscriptsTest {
         return id
     }
 
-    /** What the chat shows, without the keys that differ between two ways of building it. */
+    /** Keys differ between the two ways of building it. */
     private fun shown(state: ChatState): List<String> = state.topLevel.map {
         when (it) {
             is ChatItem.UserMessage -> "user: ${it.text}"
@@ -132,7 +131,6 @@ class TranscriptsTest {
         val last = org.json.JSONObject(File(dir, "$id.jsonl").readLines().last())
         assertEquals("custom-title", last.getString("type"))
         assertEquals(id, last.getString("sessionId"))
-        // The conversation still reads back as before.
         assertEquals("hello", (Transcripts.load(dir, id)!!.items.last() as ChatItem.AssistantText).text)
         assertTrue(Transcripts.rename(dir, id, "Again"))
         assertEquals("Again", Transcripts.list(dir).single().title)

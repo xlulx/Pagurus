@@ -18,7 +18,6 @@ class AgentHarnessTest {
         dir.deleteRecursively()
     }
 
-    /** An agent that records what the chat asks of it. */
     private class FakeAgent(private val failStart: Boolean = false) : AgentHarness {
         val started = mutableListOf<ChatOptions>()
         val sent = mutableListOf<String>()

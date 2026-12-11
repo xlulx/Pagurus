@@ -16,7 +16,6 @@ class ToolSummaryTest {
         assertEquals("/root/project/notes.txt", ToolSummary.target("Read", json("file_path" to "/root/project/notes.txt")))
         assertEquals("**/*.kt", ToolSummary.target("Glob", json("pattern" to "**/*.kt")))
         assertEquals("https://example.com", ToolSummary.target("WebFetch", json("url" to "https://example.com", "prompt" to "x")))
-        // An unknown tool shows a known kind of target if it has one.
         assertEquals("/x", ToolSummary.target("mcp__fs__read", json("file_path" to "/x")))
         assertNull(ToolSummary.target("mcp__thing", json("a" to 1)))
         assertNull(ToolSummary.target("Bash", null))
@@ -52,7 +51,6 @@ class ToolSummaryTest {
             null,
         )
         assertEquals(listOf("- a", "+ b", "", "- c", "+ d"), multi.map { it.text })
-        // A failed edit has nothing to diff; its error shows instead.
         assertEquals(listOf("String to replace not found"), ToolSummary.details("Edit", null, "String to replace not found").map { it.text })
     }
 

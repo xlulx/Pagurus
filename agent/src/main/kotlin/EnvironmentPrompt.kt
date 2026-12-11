@@ -1,9 +1,6 @@
 package io.github.xlulx.pagurus.agent
 
-/**
- * Appended to the agent's system prompt: how this differs from a normal Linux machine. Never written to the
- * user's ~/.claude/CLAUDE.md.
- */
+/** Never written to the user's ~/.claude/CLAUDE.md. */
 object EnvironmentPrompt {
     data class Info(
         val appVersion: String,
@@ -12,7 +9,7 @@ object EnvironmentPrompt {
         /** root in rootfs older than 4. */
         val user: String = "root",
         val home: String = "/root",
-        /** The app's adb tool, as the agent sees it; null where the device has none (before Android 11). */
+        /** null before Android 11. */
         val deviceTool: String? = null,
     )
 

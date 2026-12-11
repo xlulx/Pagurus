@@ -19,10 +19,6 @@ class ConversationsTest {
         dir.deleteRecursively()
     }
 
-    /**
-     * A fake Claude Code: prints [fixture] up to [pause], the rest once its flag file exists; each start takes
-     * the next fixture.
-     */
     private inner class PausingClaude(vararg runs: Pair<String, (String) -> Boolean>) : GuestShell {
         private val runs = ArrayDeque(runs.toList())
         val flags = CopyOnWriteArrayList<File>()
@@ -53,7 +49,6 @@ class ConversationsTest {
     private fun untilResult(): (String) -> Boolean = { it.contains("\"type\":\"result\"") }
     private val untilPermission: (String) -> Boolean = { it.contains("\"can_use_tool\"") }
 
-    /** Pauses just before the result: the turn is still running. */
     private fun pausedBeforeResult(fixture: String): Pair<String, (String) -> Boolean> {
         val lines = Fixtures.output(fixture)
         val beforeLast = lines[lines.indexOfLast { it.contains("\"type\":\"result\"") } - 1]
@@ -118,7 +113,6 @@ class ConversationsTest {
         val conversations = Conversations(shell, maxWorking = 1)
         assertTrue(conversations.send("Reply with exactly the word: hello"))
         await("the first turn runs") { conversations.state.sessionId != null }
-        // Its own working conversation can still take a queued message.
         assertFalse(conversations.atLimit)
         conversations.newChat()
         assertTrue(conversations.atLimit)
@@ -143,7 +137,6 @@ class ConversationsTest {
         conversations.send("again")
         await("Claude Code starts") { shell.processes.isNotEmpty() }
         shell.finish(0)
-        // The turn ends on its own; the conversation on screen has no status in the list.
         await("the turn ends") { !conversations.anyWorking }
         assertTrue(conversations.statuses().isEmpty())
         conversations.closeAll()
@@ -178,14 +171,12 @@ class ConversationsTest {
         assertTrue(conversations.isWorking(working))
         assertFalse(conversations.forget(working))
 
-        // On screen and idle: a new chat takes its place.
         shell.finish(0)
         await("the turn ends") { !conversations.anyWorking }
         assertTrue(conversations.forget(working))
         assertTrue(conversations.state.items.isEmpty())
         await("its process is closed") { !shell.processes[0].isAlive }
         assertFalse(conversations.switchTo(working))
-        // One that is not open at all has nothing to let go.
         assertTrue(conversations.forget("not-open"))
     }
 }
