@@ -38,7 +38,8 @@ signed with the certificate
 (SHA-256; `apksigner verify --print-certs Pagurus-x.y.z.apk`).
 
 On Android 12 and later, Android may stop long-running Linux processes in the
-background; Settings in the app explains how to turn that limit off.
+background; Settings in the app explains how to turn that limit off. Other
+things Android does not allow, and ways around them: [limitations](docs/limitations.md).
 
 Bugs: [open an issue](https://github.com/xlulx/Pagurus/issues/new/choose).
 Security problems: [SECURITY.md](SECURITY.md).
