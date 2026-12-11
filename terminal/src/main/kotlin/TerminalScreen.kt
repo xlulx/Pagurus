@@ -126,7 +126,6 @@ fun TerminalScreen(
         onDispose { TerminalTabs.onScreenChanged = null }
     }
 
-    // Termux's colours follow the app's theme; sessions opened later take them too.
     val palette = TerminalPalette.of(MaterialTheme.colorScheme)
     TerminalTheme.apply(palette, tabs)
     LaunchedEffect(palette) { view?.onScreenUpdated() }
@@ -287,8 +286,6 @@ private fun ExtraKeys(ctrl: Boolean, alt: Boolean, palette: TerminalPalette, onK
 }
 
 private fun copySelection(view: TerminalView) {
-    // Long-press selection has its own Copy action; this copies the whole
-    // visible screen when nothing is selected, like many terminals' Ctrl+Shift+C.
     val emulator = view.currentSession?.emulator ?: return
     val text = emulator.getSelectedText(0, 0, emulator.mColumns, emulator.mRows - 1)
     TerminalTabsClipboard.copy(view.context, text.trimEnd())
@@ -331,8 +328,7 @@ internal class PagurusViewClient(
     private val onZoom: (bigger: Boolean) -> Unit,
 ) : TerminalViewClient {
     override fun onScale(scale: Float): Float {
-        // Termux passes the scale since the last step; change the font one
-        // step at a time, as Termux does.
+        // Termux passes the scale since the last step.
         if (scale < 0.9f || scale > 1.1f) {
             onZoom(scale > 1f)
             return 1f

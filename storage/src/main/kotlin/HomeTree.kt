@@ -10,11 +10,8 @@ import java.nio.file.LinkOption
 import java.nio.file.attribute.PosixFilePermissions
 
 /**
- * The guest user's home folder in [rootfs], as documents. A document's id is its guest path ([home] or below it).
- *
- * Symbolic links are resolved as the guest sees them, never by the host: one that leads outside [rootfs] would
- * otherwise reach the app's private files. Links that cannot be resolved inside [rootfs] are not shown, nor are
- * proot's own files (link2symlink's and fake root's).
+ * A document's id is its guest path. Links are resolved as the guest sees them, never by the host: one leading outside
+ * [rootfs] would reach the app's private files. proot's own files (link2symlink's and fake root's) are not shown.
  */
 class HomeTree(private val rootfs: File, val home: String) {
     class Entry(
@@ -38,13 +35,11 @@ class HomeTree(private val rootfs: File, val home: String) {
         return dir.list().orEmpty().filter { !isHidden(it) }.sorted().mapNotNull { entry("$id/$it") }
     }
 
-    /** The file to open: links followed. */
     fun file(id: String): File = resolved(id)
 
     fun isChild(parentId: String, id: String): Boolean =
         names(parentId) != null && names(id) != null && id.startsWith("$parentId/")
 
-    /** Creates a file or folder; a taken [name] gets a number, as Android's own providers do. Returns its id. */
     fun create(parentId: String, name: String, directory: Boolean): String {
         checkName(name)
         val dir = resolved(parentId)
@@ -95,14 +90,12 @@ class HomeTree(private val rootfs: File, val home: String) {
         return resolve(names, followLast = true) ?: throw FileNotFoundException(id)
     }
 
-    /** Where the entry itself is: a link stays a link. Not the home folder. */
     private fun location(id: String): File {
         val names = names(id)
         if (names.isNullOrEmpty()) throw FileNotFoundException("$id cannot be changed")
         return resolve(names, followLast = false) ?: throw FileNotFoundException(id)
     }
 
-    /** [id]'s names below [home], or null when it is not a document of this tree. */
     private fun names(id: String): List<String>? {
         if (id == home) return emptyList()
         if (!id.startsWith("$home/")) return null
@@ -110,7 +103,6 @@ class HomeTree(private val rootfs: File, val home: String) {
         return names.takeIf { it.all { name -> validName(name) } }
     }
 
-    /** The host file for guest path [home]/[names]; null when links loop. */
     private fun resolve(names: List<String>, followLast: Boolean): File? {
         val pending = ArrayDeque(home.split('/') + names)
         val done = ArrayList<String>()

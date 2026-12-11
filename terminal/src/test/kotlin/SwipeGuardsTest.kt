@@ -45,7 +45,6 @@ class SwipeGuardsTest {
     private fun view(guarded: Boolean) = pages {
         AndroidView(
             factory = { ctx ->
-                // Like the terminal, the view takes the touches it gets.
                 View(ctx).apply {
                     isClickable = true
                     if (guarded) setOnTouchListener(KeepVerticalDrags(ViewConfiguration.get(ctx).scaledTouchSlop))

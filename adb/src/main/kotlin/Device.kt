@@ -8,7 +8,7 @@ data class Endpoint(val host: String, val port: Int)
 
 data class ShellResult(val output: String, val exitCode: Int)
 
-/** Commands over wireless debugging, as Android's shell user. Needs [AdbKey.use] first. */
+/** Runs as Android's shell user. Needs [AdbKey.use] first. */
 object Device {
     const val NAME = "Pagurus"
     const val LIST_PACKAGES = "pm list packages"

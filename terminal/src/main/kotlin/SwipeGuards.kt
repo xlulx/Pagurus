@@ -10,10 +10,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Velocity
 import kotlin.math.abs
 
-/**
- * Once a drag on the view turns out vertical, or a second finger comes down, the parents
- * (the app's page swiper) may not take the gesture over, even when the finger drifts sideways.
- */
 internal class KeepVerticalDrags(private val touchSlop: Int) : View.OnTouchListener {
     private var downX = 0f
     private var downY = 0f
@@ -40,5 +36,5 @@ private object KeepHorizontalScroll : NestedScrollConnection {
     override suspend fun onPostFling(consumed: Velocity, available: Velocity) = available.copy(y = 0f)
 }
 
-/** Put before a horizontal scroll: what it can't scroll at its ends doesn't move the parents. */
+/** Must come before the horizontal scroll. */
 internal fun Modifier.keepHorizontalScroll(): Modifier = nestedScroll(KeepHorizontalScroll)

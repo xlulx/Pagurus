@@ -5,8 +5,8 @@ import android.os.Build
 import android.provider.Settings
 
 /**
- * Android 12+ kills child ("phantom") processes beyond 32 across all apps; under proot every Linux process is
- * one. The limit can be turned off in Developer options (14+) or over adb (12, 13).
+ * Android 12+ kills child ("phantom") processes beyond 32 across all apps; under proot every Linux process is one. The
+ * limit can be turned off in Developer options (14+) or over adb (12, 13).
  */
 object PhantomProcesses {
     enum class Status {

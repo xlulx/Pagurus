@@ -10,15 +10,14 @@ import java.net.InetAddress
 import java.net.NetworkInterface
 
 /**
- * Finds this device's wireless debugging ports. Android picks new ports each time wireless debugging starts and
- * announces them over mDNS; other devices on the network announce theirs too.
+ * Android picks new ports each time wireless debugging starts and announces them over mDNS; other devices on the
+ * network announce theirs too.
  */
 object WirelessDebugging {
     /** Announced only while the "Pair device with pairing code" dialog is open. */
     const val PAIRING = "_adb-tls-pairing._tcp"
     const val CONNECT = "_adb-tls-connect._tcp"
 
-    /** Calls [onFound] for each [type] service of this device until closed. */
     fun discover(context: Context, type: String, onFound: (Endpoint) -> Unit): AutoCloseable {
         val nsd = context.getSystemService(NsdManager::class.java)
         val resolver = Resolver(nsd) { info ->
@@ -37,7 +36,6 @@ object WirelessDebugging {
         return AutoCloseable { runCatching { nsd.stopServiceDiscovery(listener) } }
     }
 
-    /** null if wireless debugging is off or this device is not on Wi-Fi. */
     suspend fun find(context: Context, type: String, timeoutMs: Long = FIND_TIMEOUT_MS): Endpoint? {
         val found = CompletableDeferred<Endpoint>()
         val discovery = discover(context, type) { found.complete(it) }
