@@ -39,7 +39,6 @@ class LinuxEnvironment(
     /** Read when proot starts, not when this is created (it can be unset in tests). */
     private val nativeLibDir: File get() = File(context.applicationInfo.nativeLibraryDir)
 
-    /** [terminal] adds the /dev/std* binds. */
     fun command(
         terminal: Boolean = false,
         backend: RuntimeBackend = RuntimeBackend.PROOT,
@@ -57,12 +56,11 @@ class LinuxEnvironment(
         fastPath = if (backend == RuntimeBackend.PROOT_FASTPATH) FastPath.Ids(Os.getuid(), Os.getgid()) else null,
     )
 
-    /** Who terminals and the agent run as: the user of rootfs 4 and later, root in older ones. */
     fun guestUser(): GuestUser = GuestUser.of(installer.rootfsDir)
 
     /**
-     * Gets the rootfs's user ready, once: root's home moves into the user's ([HomeMove]), and sudo gets the
-     * set-user-ID bit an older app did not keep when unpacking. Blocking; [start] and [terminalLaunch] call it too.
+     * Runs once and blocks; [start] and [terminalLaunch] call it too. sudo gets the set-user-ID bit an older app did
+     * not keep when unpacking.
      */
     fun setUpUser(): GuestUser = synchronized(USER_LOCK) {
         val user = guestUser()
@@ -97,7 +95,6 @@ class LinuxEnvironment(
         "unknown"
     }
 
-    /** From the catalog when it can be read, otherwise the one this app was built with. */
     fun rootfsComponent(): Component = latestRootfs() ?: ComponentCatalog.BUILT_IN_ROOTFS
 
     fun latestRootfs(): Component? = try {
@@ -129,7 +126,7 @@ class LinuxEnvironment(
 
     fun diskUsage(): DiskUsage = DiskUsage.measure(installer.rootfsDir, leftovers, context.filesDir)
 
-    /** Interrupted downloads and installs. Not while an install runs. */
+    /** Not while an install runs. */
     fun cleanUp() = leftovers.forEach { FileTrees.deleteRecursively(it) }
 
     fun installFromDocument(
@@ -148,7 +145,6 @@ class LinuxEnvironment(
         }
     }
 
-    /** Backs up the guest user's home folder into the document at [uri] ([HomeBackup]). Returns the bytes written. */
     fun backUpHome(uri: Uri, progress: (Long) -> Unit): Long {
         try {
             val output = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("cannot open $uri")
@@ -160,13 +156,11 @@ class LinuxEnvironment(
         }
     }
 
-    /** Restores the backup at [uri] into the guest user's home folder ([HomeBackup]). Returns the bytes read. */
     fun restoreHome(uri: Uri, progress: (Long) -> Unit): Long {
         val input = context.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
         return input.use { HomeBackup.restore(start(HomeBackup.RESTORE_COMMAND, mergeErrors = false), it, progress) }
     }
 
-    /** [mergeErrors]: stderr into stdout, for commands whose output is only read. */
     fun start(command: List<String>, mergeErrors: Boolean = true): Process {
         val launch = prepare(command, terminal = false)
         val builder = ProcessBuilder(launch.argv).redirectErrorStream(mergeErrors).directory(File(launch.cwd))
@@ -210,17 +204,13 @@ class LinuxEnvironment(
     private fun status(result: FastPathCheck.Result) =
         if (result.passed) FastPathStatus.On else FastPathStatus.Failed(result.reason)
 
-    /** The check holds for this app version, library and rootfs. */
     private fun fastPathCheckId(): String? {
         val rootfs = installer.installed() ?: return null
         val library = fastPathLibrary?.let { FastPath.sha256(it).take(16) } ?: "none"
         return "${appVersionCode()}/$library/${rootfs.sha256}"
     }
 
-    /**
-     * The backend for a new process: the fast path once its check passed. Until the check has run, plain proot,
-     * and the check runs in the background. Keeps the library and /etc/ld.so.preload in step.
-     */
+    /** Plain proot until the check has run in the background. */
     private fun fastPathBackend(): RuntimeBackend {
         val rootfs = installer.rootfsDir
         val id = fastPathCheckId()
@@ -273,10 +263,9 @@ class LinuxEnvironment(
     }
 
     companion object {
-        /** Where the rootfs and the app's records of it live. */
         fun baseDir(context: Context): File = File(context.filesDir, "linux")
 
-        /** Versions are numbers; a rootfs whose version is not one is never offered as an update. */
+        /** A rootfs whose version is not a number is never offered as an update. */
         fun updateAvailable(installed: RootfsInstaller.Installed, latest: Component): Boolean {
             val from = installed.version.toIntOrNull() ?: return false
             val to = latest.version.toIntOrNull() ?: return false
@@ -299,6 +288,5 @@ class LinuxEnvironment(
         private val checking = AtomicBoolean(false)
     }
 
-    /** The DNS servers the guest gets, and why. */
     fun dns(): GuestDns.Choice = GuestDns.servers(context)
 }

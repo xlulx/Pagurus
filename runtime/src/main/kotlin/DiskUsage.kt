@@ -9,12 +9,7 @@ import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 
-/**
- * Bytes the Linux environment takes: the system, the home folders (/home and /root), and files left over; and the
- * device storage they are on, [total] and [free].
- */
 data class DiskUsage(val system: Long, val home: Long, val leftovers: Long, val free: Long, val total: Long = 0) {
-    /** Everything else on the device: Android, other apps, their files. */
     val other: Long get() = (total - free - system - home - leftovers).coerceAtLeast(0)
 
 

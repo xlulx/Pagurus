@@ -5,10 +5,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-/**
- * A downloadable component (the rootfs now; later the desktop pack, drivers), as listed in catalog.json of the
- * public xlulx/Pagurus-Components repository.
- */
+/** As listed in catalog.json of the public xlulx/Pagurus-Components repository. */
 data class Component(
     val name: String,
     val version: String,
@@ -20,18 +17,12 @@ data class Component(
     val fileName: String get() = url.substringAfterLast('/')
 }
 
-/**
- * Reads the components catalog (written by tools/components/update-catalog), so new rootfs versions need no app
- * release.
- */
+/** Written by tools/components/update-catalog, so new rootfs versions need no app release. */
 object ComponentCatalog {
     const val URL = "https://raw.githubusercontent.com/xlulx/Pagurus-Components/main/catalog.json"
     const val SCHEMA = 1
 
-    /**
-     * The rootfs this app version was built with, for when the catalog cannot be read (offline): installing from
-     * a file is then checked against it.
-     */
+    /** For when the catalog cannot be read (offline): installing from a file is then checked against it. */
     val BUILT_IN_ROOTFS = Component(
         name = "rootfs",
         version = "4",

@@ -11,8 +11,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * The DNS servers the guest uses. Android's servers for the current network are asked first, and only those
- * that answer the guest are kept: some networks' servers ignore it. With none left, it uses public ones.
+ * Some networks' servers ignore the guest, so only Android's servers that answer it are kept; with none left, public
+ * ones.
  */
 object GuestDns {
     /** glibc reads at most three. */
@@ -38,7 +38,7 @@ object GuestDns {
         }
     }
 
-    /** A query for the root's name servers: it names no site. */
+    /** It names no site. */
     fun query(id: Int): ByteArray = byteArrayOf(
         (id shr 8).toByte(), id.toByte(),
         0x01, 0x00, // recursion desired
@@ -48,14 +48,12 @@ object GuestDns {
         0, 1, // IN
     )
 
-    /** A reply to [query] with this [id] and no error. */
     fun isAnswer(id: Int, reply: ByteArray, length: Int = reply.size): Boolean =
         length >= HEADER_SIZE &&
             reply[0] == (id shr 8).toByte() && reply[1] == id.toByte() &&
             reply[2].toInt() and 0x80 != 0 &&
             reply[3].toInt() and 0x0f == 0
 
-    /** Whether [server] answers within [timeoutMs], asked through [network] (the default one when null). */
     fun answers(server: InetAddress, network: Network?, timeoutMs: Int = PROBE_TIMEOUT_MS, port: Int = 53): Boolean = try {
         DatagramSocket().use { socket ->
             network?.bindSocket(socket)
@@ -83,14 +81,12 @@ object GuestDns {
     private var watching = false
     private val probes = Executors.newCachedThreadPool { Thread(it, "dns-probe").apply { isDaemon = true } }
 
-    /** The servers to write now: the last checked choice for Android's current servers, or an unchecked one. */
     fun servers(context: Context): Choice {
         val android = androidServers(context)
         current?.let { (checked, choice) -> if (checked == android) return choice }
         return choose(android, null)
     }
 
-    /** Checks Android's servers whenever the network changes, and gives each new choice to [changed]. */
     @Synchronized
     fun watch(context: Context, changed: (Choice) -> Unit) {
         if (watching) return

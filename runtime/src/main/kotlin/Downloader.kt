@@ -5,13 +5,13 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** HTTP(S) download with resume; the installer checks the SHA-256. */
+/** The installer checks the SHA-256. */
 object Downloader {
     fun interface Progress {
         fun onBytes(done: Long, total: Long)
     }
 
-    /** Downloads [url] to [dest] through `dest.partial`, which a later call resumes. Blocking. */
+    /** Blocking. A later call resumes `dest.partial`. */
     fun download(url: String, dest: File, size: Long, progress: Progress? = null): File {
         val partial = File(dest.path + ".partial")
         dest.parentFile?.mkdirs()

@@ -6,10 +6,9 @@ import java.io.OutputStream
 import java.time.LocalDate
 
 /**
- * Backs up and restores the guest user's home folder as a .tar.gz, with the guest's tar: it keeps links, modes and
- * what proot shows of hard links. The agent's sign-in stays out of backups, which may end up in shared storage or
- * a cloud. A restore writes over files of the same name and deletes nothing; tar keeps it inside the home folder
- * (it skips names with "..", and links in the archive cannot lead later members out).
+ * The agent's sign-in stays out of backups, which may end up in shared storage or a cloud. A restore deletes nothing,
+ * and tar keeps it inside the home folder: it skips names with "..", and links in the archive cannot lead later members
+ * out.
  */
 object HomeBackup {
     const val MIME_TYPE = "application/gzip"
@@ -26,7 +25,6 @@ object HomeBackup {
 
     fun fileName(date: LocalDate): String = "pagurus-home-$date.tar.gz"
 
-    /** Writes the archive to [output]; [progress] gets the bytes written so far. Returns them. */
     fun backUp(process: Process, output: OutputStream, progress: (Long) -> Unit = {}): Long {
         process.outputStream.close()
         val errors = Drain(process.errorStream, "backup-errors")
@@ -37,7 +35,6 @@ object HomeBackup {
         return bytes
     }
 
-    /** Feeds [input], an archive, to tar; [progress] gets the bytes read so far. Returns them. */
     fun restore(process: Process, input: InputStream, progress: (Long) -> Unit = {}): Long {
         val errors = Drain(process.errorStream, "restore-errors")
         val output = Drain(process.inputStream, "restore-output")
@@ -73,7 +70,6 @@ object HomeBackup {
         }
     }
 
-    /** Reads a stream to its end on its own thread, keeping the last [MAX_KEPT] characters. */
     private class Drain(stream: InputStream, name: String) {
         private val kept = StringBuilder()
         private val thread = Thread({

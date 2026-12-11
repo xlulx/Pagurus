@@ -7,36 +7,30 @@ import java.security.MessageDigest
 import java.util.Properties
 
 /**
- * The fast path (DroidDeck's, with our patches): a library preloaded in the guest translates paths itself and makes
- * most file calls (stat, open, readdir…) directly, which proot lets through without stopping the process. It shows
- * files as proot's fake root does, and leaves to proot the calls it cannot answer the same way (link2symlink's
- * hidden files, changes to files).
- *
- * The app checks it once per app version, library and rootfs ([check]); where the check fails, it runs plain proot.
+ * The library makes most file calls itself, which proot lets through without stopping the process, and leaves to proot
+ * the calls it cannot answer as proot would (link2symlink's hidden files, changes to files). Where [check] fails for an
+ * app version, library and rootfs, plain proot runs.
  */
 object FastPath {
-    /** The library as an asset of the app, and where it is in the guest (also listed in /etc/ld.so.preload). */
+    /** Also listed in /etc/ld.so.preload. */
     const val ASSET = "libpagurus-fastpath.so"
     const val GUEST_LIBRARY = "/usr/local/lib/libpagurus-fastpath.so"
 
-    /** proot's environment variable: the library takes over only under a proot that has it, with the same key. */
+    /** The library takes over only under a proot that has it, with the same key. */
     const val PROOT_ENV = "PROOT_FASTPATH"
 
-    /** The last check's command, output and result, for pagurus-selftest. */
+    /** Read by pagurus-selftest. */
     const val GUEST_CHECK_LOG = "/var/lib/pagurus/fast-path-check"
 
-    /** The app's own uid and gid: files of this owner look like root's, as under proot's -0. */
+    /** Files of this owner look like root's, as under proot's -0. */
     data class Ids(val uid: Int, val gid: Int)
 
-    /** The check: two root-owned paths, with the library preloaded and reporting what it answered itself. */
     val CHECK_COMMAND = listOf("/usr/bin/stat", "-c", "%u:%g", "/", "/etc/passwd")
     val CHECK_ENV = mapOf("LD_PRELOAD" to GUEST_LIBRARY, "PROOT_FP_STATS" to "1")
 
-    /** Ties the guest's settings to one proot command line: its rootfs and binds. */
     fun key(rootfs: String, binds: List<String>): String =
         sha256(("$rootfs\n" + binds.joinToString("\n")).toByteArray()).take(24)
 
-    /** What the library reads in the guest: the same rootfs and binds as proot's, and the fake root's settings. */
     fun guestEnv(rootfs: String, binds: List<String>, key: String, ids: Ids): Map<String, String> = linkedMapOf(
         "PROOT_FP_ROOT" to rootfs,
         "PROOT_FP_BINDS" to binds.joinToString("|"),
@@ -45,10 +39,7 @@ object FastPath {
         "PROOT_FP_L2S" to "1",
     )
 
-    /**
-     * Whether [CHECK_COMMAND] passed: null if so, else why not. It must exit 0, show both paths as root's, and the
-     * library must have answered some calls itself (otherwise it did not load, or proot did not let it).
-     */
+    /** The library must have answered some calls itself: otherwise it did not load, or proot did not let it. */
     fun verdict(finished: Boolean, exitCode: Int, output: String): String? {
         if (!finished) return "the check did not finish"
         val lines = output.lines().map { it.trim() }.filter { it.isNotEmpty() }
@@ -72,7 +63,6 @@ object FastPath {
         append("\n")
     }
 
-    /** /etc/ld.so.preload with the library's line added or removed, other lines as they were; null: no file. */
     fun preload(existing: String?, enabled: Boolean): String? {
         val others = existing.orEmpty().lines().filter { it.trim() != GUEST_LIBRARY }.dropLastWhile { it.isBlank() }
         val lines = if (enabled) others + GUEST_LIBRARY else others
@@ -80,8 +70,8 @@ object FastPath {
     }
 
     /**
-     * Removes the temporary files that older libraries left in the guest's /tmp, one or two per process: they could
-     * not put their libc scan in place under proot's -0 and --link2symlink. Returns how many went.
+     * Older libraries could not put their libc scan in place under proot's -0 and --link2symlink, and left one or two
+     * in /tmp per process.
      */
     fun removeScanLeftovers(rootfs: File): Int =
         File(rootfs, "tmp").listFiles().orEmpty().count {
@@ -96,11 +86,11 @@ object FastPath {
     private val OFF = Regex("""^fastpath\[\d+] \S+: (?:.*, then )?off: (.+)$""")
 }
 
-/** Whether the fast path is used, as Settings shows it; [id] is what the guest sees in PAGURUS_FASTPATH. */
+/** [id] is what the guest sees in PAGURUS_FASTPATH. */
 sealed class FastPathStatus(val id: String) {
     data object Off : FastPathStatus("off")
 
-    /** Not checked yet for this app, library and rootfs; plain proot until then. */
+    /** Plain proot until then. */
     data object Checking : FastPathStatus("checking")
 
     data object On : FastPathStatus("on")
@@ -108,7 +98,6 @@ sealed class FastPathStatus(val id: String) {
     data class Failed(val reason: String) : FastPathStatus("failed")
 }
 
-/** The last check's result, for the app version, library and rootfs it was made with ([Result.id]). */
 class FastPathCheck(private val file: File) {
     data class Result(val id: String, val passed: Boolean, val reason: String = "")
 

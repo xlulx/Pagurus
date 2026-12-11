@@ -19,7 +19,7 @@ import java.nio.file.Paths
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.LocalDate
 
-/** Runs the commands with the host's GNU tar, as the guest's would. */
+/** The host's GNU tar stands in for the guest's. */
 class HomeBackupTest {
     @get:Rule val tmp = TemporaryFolder()
 

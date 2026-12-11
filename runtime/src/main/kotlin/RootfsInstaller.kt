@@ -5,10 +5,9 @@ import java.io.IOException
 import java.util.Properties
 
 /**
- * Installs, replaces and removes the rootfs under [baseDir] (`rootfs/`, `rootfs.staging/`, `rootfs.properties`).
  * An install unpacks into staging and swaps in, so a failure never leaves a half-written rootfs. Replacing a rootfs
- * keeps its home folders (/root and /home) and the files behind their hard links ([HardLinks]): they wait in
- * `rootfs.keep/` while the rootfs is swapped, so an install cut short there finds them again.
+ * keeps its home folders and the files behind their hard links ([HardLinks]): they wait in `rootfs.keep/` while the
+ * rootfs is swapped, so an install cut short there finds them again.
  */
 class RootfsInstaller(private val baseDir: File) {
     /** [format]: the layout version the app last brought this rootfs to (see [migrate]). */
@@ -28,7 +27,7 @@ class RootfsInstaller(private val baseDir: File) {
     /** Where an older app kept /root. */
     private val legacyKeptHome get() = File(baseDir, "home.keep")
 
-    /** The installed rootfs, or null when there is none (or a previous install was cut short). */
+    /** Null also when a previous install was cut short. */
     fun installed(): Installed? {
         if (!marker.isFile || !rootfsDir.isDirectory) return null
         val props = Properties().apply { marker.inputStream().use { load(it) } }
@@ -39,11 +38,7 @@ class RootfsInstaller(private val baseDir: File) {
         return Installed(version, sha256, format)
     }
 
-    /**
-     * Verifies, unpacks and installs [archive], replacing the previous rootfs but keeping its home folders.
-     * [beforeReplace] runs once the new rootfs is unpacked, before anything of the old one changes: the place to
-     * stop processes that use it.
-     */
+    /** [beforeReplace] runs before anything of the old rootfs changes: the place to stop processes that use it. */
     fun install(
         archive: File,
         expectedSha256: String,
@@ -81,10 +76,7 @@ class RootfsInstaller(private val baseDir: File) {
         return Installed(version, actual)
     }
 
-    /**
-     * Moves the rootfs's home folders to `rootfs.keep/`, unless an install cut short already left them there (the
-     * rootfs on disk then has the image's, not the user's).
-     */
+    /** Unless an install cut short already left them there: the rootfs on disk then has the image's, not the user's. */
     private fun moveHomesAside() {
         keepDir.mkdirs()
         val keptRoot = File(keepDir, "root")
@@ -100,10 +92,7 @@ class RootfsInstaller(private val baseDir: File) {
         }
     }
 
-    /**
-     * Puts the kept home folders into the new rootfs in place of the image's. Each step leaves the user's files
-     * in `rootfs.keep/` until a single rename moves them in.
-     */
+    /** Each step leaves the user's files in `rootfs.keep/` until a single rename moves them in. */
     private fun moveHomesBack() {
         for (folder in KEPT) {
             val kept = File(keepDir, folder.path)
@@ -119,10 +108,7 @@ class RootfsInstaller(private val baseDir: File) {
         }
     }
 
-    /**
-     * Brings an installed rootfs of an older format up to [FORMAT]: each step in [steps] (by the format it
-     * leads to) runs once, in order, and the format is recorded after each.
-     */
+    /** Each step runs once, in order, and the format is recorded after each. */
     fun migrate(steps: Map<Int, (File) -> Unit> = MIGRATIONS) {
         val installed = installed() ?: return
         for (format in installed.format + 1..steps.keys.plus(FORMAT).max()) {
@@ -131,7 +117,7 @@ class RootfsInstaller(private val baseDir: File) {
         }
     }
 
-    /** What an install cut short leaves; deleting it while an install runs would break that install. */
+    /** Deleting these while an install runs would break that install. */
     fun leftovers(): List<File> = listOf(stagingDir, oldDir)
 
     fun uninstall() {
@@ -161,18 +147,16 @@ class RootfsInstaller(private val baseDir: File) {
         if (!tmp.renameTo(marker)) throw IOException("cannot write ${marker.name}")
     }
 
-    /** A folder an update keeps. With [addImageEntries], the image's entries it lacks are added (a new user's home). */
     private class Kept(val path: String, val addImageEntries: Boolean)
 
     companion object {
-        /** /root replaces the image's; each folder of /home replaces the image's folder of that name. */
         private val KEPT = listOf(
             Kept("root", addImageEntries = false),
             Kept("home", addImageEntries = true),
             Kept(HardLinks.FOLDER, addImageEntries = false),
         )
 
-        /** The rootfs layout this app expects; raise it with a step in [MIGRATIONS]. */
+        /** Raise it with a step in [MIGRATIONS]. */
         const val FORMAT = 1
 
         val MIGRATIONS: Map<Int, (File) -> Unit> = emptyMap()

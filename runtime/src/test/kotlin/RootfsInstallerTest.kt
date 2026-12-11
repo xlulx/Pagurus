@@ -93,7 +93,6 @@ class RootfsInstallerTest {
         assertEquals("2", installer.installed()?.version)
         assertEquals("#!bash second", File(base, "rootfs/usr/bin/bash").readText())
         assertEquals("mine", File(base, "rootfs/root/project/notes").readText())
-        // The user's home replaces the image's, and nothing else of the old rootfs stays.
         assertFalse(File(base, "rootfs/root/.profile").exists())
         assertFalse(File(base, "rootfs/etc/changed").exists())
         assertEquals(listOf("rootfs", "rootfs.properties"), base.list()!!.sorted())
@@ -141,7 +140,6 @@ class RootfsInstallerTest {
     fun `home folders left by an install cut short are the ones kept`() {
         val (first, firstSha) = archive("first")
         installer.install(first, firstSha, "1")
-        // Cut short after the homes were moved aside: no marker, and the user's homes in rootfs.keep.
         File(base, "rootfs.properties").delete()
         File(base, "rootfs.keep/root/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
         File(base, "rootfs.keep/home/pagurus/notes").apply { parentFile!!.mkdirs(); writeText("mine too") }
@@ -261,10 +259,7 @@ class RootfsInstallerTest {
         assertFalse(LinuxEnvironment.updateAvailable(RootfsInstaller.Installed("test", "a"), latest("4")))
     }
 
-    /**
-     * Installs a real rootfs from guest/rootfs/build.sh when PAGURUS_TEST_ROOTFS points at its .tar.xz (with the
-     * .sha256 next to it).
-     */
+    /** Needs PAGURUS_TEST_ROOTFS: a .tar.xz from guest/rootfs/build.sh, with its .sha256 next to it. */
     @Test
     fun `a real rootfs installs`() {
         val path = System.getenv("PAGURUS_TEST_ROOTFS")

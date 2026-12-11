@@ -6,7 +6,7 @@ data class GuestUser(val name: String, val home: String) {
     val isRoot: Boolean get() = name == ROOT.name
 
     companion object {
-        /** proot's fake root: everything ran as root before rootfs 4. */
+        /** Everything ran as root before rootfs 4. */
         val ROOT = GuestUser("root", "/root")
 
         val PAGURUS = GuestUser("pagurus", "/home/pagurus")

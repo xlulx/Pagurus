@@ -2,11 +2,6 @@ package io.github.xlulx.pagurus.runtime
 
 import java.io.File
 
-/**
- * The proot command: fake root (`-0`), `--link2symlink` (no hard links in app data), and a guest environment from
- * scratch (`env -i`, umask 022), switching to [user] with runuser. With [fastPath], the guest gets what the fast path
- * library needs (see [FastPath]).
- */
 data class ProotCommand(
     val proot: File,
     val loader: File,
@@ -22,10 +17,7 @@ data class ProotCommand(
     val backend: RuntimeBackend
         get() = if (fastPath != null && binds.none { '|' in it }) RuntimeBackend.PROOT_FASTPATH else RuntimeBackend.PROOT
 
-    /**
-     * Where to start proot on the host: [cwd] in the rootfs (the rootfs itself if [cwd] is missing). The fast path
-     * library reads the kernel's working directory, so proot's -w alone is not enough.
-     */
+    /** The fast path library reads the kernel's working directory, so proot's -w alone is not enough. */
     val hostCwd: File
         get() = File(rootfs, cwd.removePrefix("/")).takeIf { it.isDirectory } ?: rootfs
 

@@ -11,12 +11,11 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
- * Moves root's home into [GuestUser.PAGURUS]'s, once, when a rootfs gains the user (an update from an older rootfs
- * keeps /root): projects, Claude Code, its sign-in and conversations. What the new home already has (the image's
- * dotfiles) stays in /root. Every step can run again, so a move cut short goes on the next time.
+ * Runs when a rootfs gains the user (an update from an older rootfs keeps /root). What the new home already has stays
+ * in /root. Every step can run again, so a move cut short goes on the next time.
  */
 object HomeMove {
-    /** In the new home; written once everything has moved. */
+    /** Written once everything has moved. */
     const val MARKER = ".local/state/pagurus/home-moved"
 
     /** Claude Code keeps conversations by working directory: /root, then /home/pagurus. */
@@ -50,10 +49,7 @@ object HomeMove {
         old.delete()
     }
 
-    /**
-     * Points symbolic links in the new home that lead into a moved entry of /root (e.g. ~/.local/bin/claude) at
-     * its new place. proot shows links by guest path; ones made with --link2symlink may hold the host path.
-     */
+    /** proot shows links by guest path; ones made with --link2symlink may hold the host path. */
     private fun fixSymlinks(from: File, to: File, home: String) {
         val prefixes = listOf(GuestUser.ROOT.home to home, from.path to to.path)
         Files.walkFileTree(to.toPath(), object : SimpleFileVisitor<Path>() {

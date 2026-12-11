@@ -14,7 +14,7 @@ class HardLinksTest {
     private val links by lazy { HardLinks.folder(rootfs).apply { mkdirs() } }
     private val home by lazy { File(rootfs, "home/user").apply { mkdirs() } }
 
-    /** A file with [names] in [home], as proot's --link2symlink leaves it. */
+    /** As proot's --link2symlink leaves it. */
     private fun linked(id: String, vararg names: String) {
         val hidden = File(links, ".l2s.$id.a0001")
         File(links, "${hidden.name}.0002").writeText(id)
