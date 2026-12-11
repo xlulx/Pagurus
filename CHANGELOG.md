@@ -5,6 +5,18 @@ open a pull request that sets `pagurus.version` in `gradle.properties`, adds
 its section here and has the `release` label; merging it builds and publishes
 the signed APK.
 
+## 0.5.1 — 2026-12-11
+
+Faster commands in the Linux environment, and fixes for hard links and DNS.
+
+- Commands that start many short processes, such as shell scripts and `git status`, run up to 5× faster.
+- `npm install`, `rm -r` and `git clone --local` no longer fail on hard links.
+- The Linux environment uses only the DNS servers that answer it.
+- Programs no longer leave a temporary file in `/tmp` each time they start.
+- `pagurus-bench` tests ripgrep, npm, pip and Gradle, and repeats each test.
+
+**This is still an alpha.** Expect rough edges, and back up anything important in the Linux environment.
+
 ## 0.5.0 — 2026-12-09
 
 The Linux home folder in Android's file manager, backups, and long jobs that keep running with the screen off.
