@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import io.github.xlulx.pagurus.DesktopEntry
 import io.github.xlulx.pagurus.PairingService
 import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.SessionService
@@ -215,6 +216,7 @@ fun SettingsRoute(
             xiaomi = Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true),
         ),
         deviceActions = deviceActions,
+        onOpenDesktop = remember { DesktopEntry.opener(context) },
         modifier = modifier,
     )
 }
@@ -256,6 +258,8 @@ fun SettingsScreen(
     backgroundNotifications: Boolean = true,
     /** Apps cannot turn their own notifications off: off opens the system's notification settings. */
     onNotifications: (Boolean) -> Unit = {},
+    /** Null where the build has no desktop. */
+    onOpenDesktop: (() -> Unit)? = null,
 ) {
     var tab by rememberSaveable { mutableStateOf(SettingsTab.GENERAL) }
     // fillMaxWidth after widthIn, so that wide screens get at most 720 dp, centred.
@@ -284,6 +288,9 @@ fun SettingsScreen(
                         NotificationsRow(backgroundNotifications, onNotifications)
                         if (phantom == PhantomProcesses.Status.ACTIVE) PhantomSection(onOpenDeveloperOptions)
                         if (!batteryUnrestricted) BatteryRow(onBatterySettings)
+                    }
+                    if (onOpenDesktop != null) {
+                        Section(stringResource(R.string.settings_desktop), width) { DesktopRow(onOpenDesktop) }
                     }
                     Section(stringResource(R.string.settings_about), width) {
                         Text("${stringResource(R.string.app_name)} $version", style = MaterialTheme.typography.bodyMedium)
@@ -327,6 +334,12 @@ enum class SettingsTab(val title: Int) {
     GENERAL(R.string.settings_general),
     LINUX(R.string.settings_linux),
     AGENT(R.string.settings_agent),
+}
+
+@Composable
+private fun DesktopRow(onOpen: () -> Unit) {
+    Text(stringResource(R.string.settings_desktop_hint), style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(onClick = onOpen) { Text(stringResource(R.string.settings_desktop_open)) }
 }
 
 @Composable

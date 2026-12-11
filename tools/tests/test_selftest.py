@@ -3,6 +3,7 @@
 import os
 import pwd
 import shutil
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -150,6 +151,35 @@ class SelftestTest(unittest.TestCase):
         self.assertIn("FAIL  " + name, left.stdout)
         self.assertIn("1 temporary files left in", left.stdout)
         self.assertIn("SKIP  fastpath: libc is not patched here", self.run_fastpath_on("").stdout)
+
+    def run_desktop(self, runtime_dir=None, display="wayland-0"):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, PAGURUS_SELFTEST_DIR=str(Path(tmp) / "work"))
+            env.pop("WAYLAND_DISPLAY", None)
+            env.pop("XDG_RUNTIME_DIR", None)
+            if runtime_dir is not None:
+                env.update(XDG_RUNTIME_DIR=str(runtime_dir), WAYLAND_DISPLAY=display)
+            return subprocess.run(["bash", str(SCRIPT), "desktop"], env=env, capture_output=True, text=True)
+
+    def test_desktop_is_skipped_when_not_running(self):
+        result = self.run_desktop()
+        self.assertIn("SKIP  desktop: not running when this terminal opened", result.stdout)
+        self.assertNotIn("FAIL  desktop", result.stdout)
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "needs Unix sockets")
+    def test_desktop_connects_to_the_socket(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = socket.socket(socket.AF_UNIX)
+            server.bind(str(Path(tmp) / "wayland-0"))
+            server.listen(1)
+            try:
+                result = self.run_desktop(Path(tmp))
+            finally:
+                server.close()
+            self.assertIn("PASS  desktop: the Wayland socket is there", result.stdout)
+            self.assertIn("PASS  desktop: a client connects", result.stdout)
+            missing = self.run_desktop(Path(tmp), display="wayland-1")
+            self.assertIn("FAIL  desktop: the Wayland socket is there", missing.stdout)
 
     def test_unknown_section(self):
         result = self.run_selftest("nope")

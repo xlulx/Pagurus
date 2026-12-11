@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import io.github.xlulx.pagurus.DesktopEntry
 import io.github.xlulx.pagurus.runtime.DiskUsage
 import io.github.xlulx.pagurus.runtime.FastPathStatus
 import io.github.xlulx.pagurus.runtime.HomeBackup
@@ -268,6 +269,7 @@ fun linuxEnvironment(context: Context): LinuxEnvironment =
         context,
         sharedStorageEnabled = { AppSettings.sharedStorage(context) },
         fastPathEnabled = { AppSettings.fastPath(context) },
+        desktopRuntimeDir = { DesktopEntry.runtimeDir(context) },
     )
 
 @Composable

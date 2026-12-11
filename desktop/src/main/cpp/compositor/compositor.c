@@ -189,6 +189,7 @@ int comp_run(const struct comp_config *config) {
 
     atomic_store(&g_queue_fd, queue_fds[1]);
     comp_log("listening on %s/%s", g_comp.runtime_dir, name);
+    if (config->ready) config->ready();
     wl_display_run(g_comp.display);
     atomic_store(&g_queue_fd, -1);
 

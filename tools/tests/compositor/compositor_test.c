@@ -75,6 +75,9 @@ static const struct comp_renderer stub_renderer = {
 static void log_line(const char *message) { fprintf(stderr, "compositor: %s\n", message); }
 
 static char g_runtime[4096];
+static atomic_int g_ready;
+
+static void on_ready(void) { atomic_store(&g_ready, 1); }
 
 static void *run_compositor(void *arg) {
     struct comp_config config = {
@@ -86,6 +89,7 @@ static void *run_compositor(void *arg) {
         .height = 600,
         .scale = 2,
         .refresh_mhz = 60000,
+        .ready = on_ready,
     };
     *(int *)arg = comp_run(&config);
     return NULL;
@@ -302,7 +306,8 @@ int main(int argc, char **argv) {
     pthread_t thread;
     pthread_create(&thread, NULL, run_compositor, &result);
     snprintf(path, sizeof(path), "%s/wayland-test", g_runtime);
-    for (int i = 0; i < 400 && !(dpy = wl_display_connect(path)); i++) usleep(5000);
+    for (int i = 0; i < 400 && !atomic_load(&g_ready); i++) usleep(5000);
+    if (atomic_load(&g_ready)) dpy = wl_display_connect(path);
     if (!dpy) {
         fprintf(stderr, "FAIL: cannot connect to %s\n", path);
         return 1;

@@ -9,11 +9,15 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** [sharedStorageEnabled] also needs the permission; [fastPathEnabled] applies only where its check passes. */
+/**
+ * [sharedStorageEnabled] also needs the permission; [fastPathEnabled] applies only where its check passes.
+ * [desktopRuntimeDir]: the running desktop's folder, which new terminals get (see [DesktopBridge]), or null.
+ */
 class LinuxEnvironment(
     private val context: Context,
     private val sharedStorageEnabled: () -> Boolean = { false },
     private val fastPathEnabled: () -> Boolean = { false },
+    private val desktopRuntimeDir: () -> File? = { null },
 ) {
     data class Launch(val argv: List<String>, val env: Map<String, String>, val cwd: String)
 
@@ -43,18 +47,22 @@ class LinuxEnvironment(
         terminal: Boolean = false,
         backend: RuntimeBackend = RuntimeBackend.PROOT,
         user: GuestUser = guestUser(),
-    ): ProotCommand = ProotCommand(
-        proot = File(nativeLibDir, "libproot.so"),
-        loader = File(nativeLibDir, "libproot-loader.so"),
-        tmpDir = File(context.cacheDir, "proot-tmp").apply { mkdirs() },
-        rootfs = installer.rootfsDir,
-        user = user,
-        binds = (if (terminal) ProotCommand.TERMINAL_BINDS else ProotCommand.DEFAULT_BINDS) +
-            ProcFakes.binds(File(baseDir, "proc")) +
-            listOfNotNull(SharedStorage.bind(sharedStorageEnabled(), SharedStorage.granted(context), SharedStorage.directory())),
-        guestEnv = ProotCommand.guestEnv(user) + deviceEnv(backend),
-        fastPath = if (backend == RuntimeBackend.PROOT_FASTPATH) FastPath.Ids(Os.getuid(), Os.getgid()) else null,
-    )
+    ): ProotCommand {
+        val desktop = if (terminal) desktopRuntimeDir() else null
+        return ProotCommand(
+            proot = File(nativeLibDir, "libproot.so"),
+            loader = File(nativeLibDir, "libproot-loader.so"),
+            tmpDir = File(context.cacheDir, "proot-tmp").apply { mkdirs() },
+            rootfs = installer.rootfsDir,
+            user = user,
+            binds = (if (terminal) ProotCommand.TERMINAL_BINDS else ProotCommand.DEFAULT_BINDS) +
+                ProcFakes.binds(File(baseDir, "proc")) +
+                listOfNotNull(SharedStorage.bind(sharedStorageEnabled(), SharedStorage.granted(context), SharedStorage.directory())) +
+                DesktopBridge.binds(desktop),
+            guestEnv = ProotCommand.guestEnv(user) + deviceEnv(backend) + DesktopBridge.guestEnv(desktop),
+            fastPath = if (backend == RuntimeBackend.PROOT_FASTPATH) FastPath.Ids(Os.getuid(), Os.getgid()) else null,
+        )
+    }
 
     fun guestUser(): GuestUser = GuestUser.of(installer.rootfsDir)
 

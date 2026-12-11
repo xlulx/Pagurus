@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// io.github.xlulx.pagurus.desktop.Compositor's native methods: the compositor on its own thread, the Vulkan
+// renderer, and input from the app.
+#include <android/log.h>
+#include <android/native_window_jni.h>
+#include <jni.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "compositor.h"
+#include "vk_renderer.h"
+
+#define TAG "PagurusDesktop"
+#define JNI_METHOD(name) Java_io_github_xlulx_pagurus_desktop_Compositor_##name
+
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_changed = PTHREAD_COND_INITIALIZER;
+/* 0: not running, 1: starting, 2: running. */
+static int g_state;
+
+static void log_line(const char *message) { __android_log_write(ANDROID_LOG_INFO, TAG, message); }
+
+static void set_state(int state) {
+    pthread_mutex_lock(&g_lock);
+    g_state = state;
+    pthread_cond_broadcast(&g_changed);
+    pthread_mutex_unlock(&g_lock);
+}
+
+static void on_ready(void) { set_state(2); }
+
+static void *run(void *arg) {
+    struct comp_config *config = arg;
+    comp_run(config);
+    free((char *)config->runtime_dir);
+    free(config);
+    set_state(0);
+    return NULL;
+}
+
+JNIEXPORT jboolean JNICALL JNI_METHOD(nativeStart)(JNIEnv *env, jobject thiz, jstring runtime_dir, jint width,
+                                                   jint height, jint scale, jint refresh_mhz) {
+    static const struct comp_renderer *renderer;
+    pthread_mutex_lock(&g_lock);
+    while (g_state == 1) pthread_cond_wait(&g_changed, &g_lock);
+    if (g_state == 2) {
+        pthread_mutex_unlock(&g_lock);
+        return JNI_TRUE;
+    }
+    if (!renderer) renderer = vk_renderer_create(log_line);
+    struct comp_config *config = calloc(1, sizeof(*config));
+    const char *dir = (*env)->GetStringUTFChars(env, runtime_dir, NULL);
+    if (!renderer || !config || !dir) {
+        if (dir) (*env)->ReleaseStringUTFChars(env, runtime_dir, dir);
+        free(config);
+        pthread_mutex_unlock(&g_lock);
+        return JNI_FALSE;
+    }
+    *config = (struct comp_config){
+        .runtime_dir = strdup(dir), .renderer = renderer, .log = log_line, .width = width, .height = height,
+        .scale = scale, .refresh_mhz = refresh_mhz, .ready = on_ready};
+    (*env)->ReleaseStringUTFChars(env, runtime_dir, dir);
+    pthread_t thread;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    g_state = 1;
+    if (!config->runtime_dir || pthread_create(&thread, &attr, run, config) != 0) {
+        g_state = 0;
+        free((char *)config->runtime_dir);
+        free(config);
+    } else {
+        pthread_setname_np(thread, "compositor");
+    }
+    pthread_attr_destroy(&attr);
+    while (g_state == 1) pthread_cond_wait(&g_changed, &g_lock);
+    int running = g_state == 2;
+    pthread_mutex_unlock(&g_lock);
+    return running ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL JNI_METHOD(nativeSetSurface)(JNIEnv *env, jobject thiz, jobject surface) {
+    ANativeWindow *window = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
+    vk_renderer_set_window(window);
+    if (window) ANativeWindow_release(window);
+    comp_redraw();
+}
+
+JNIEXPORT void JNICALL JNI_METHOD(nativeResize)(JNIEnv *env, jobject thiz, jint width, jint height, jint scale) {
+    comp_resize(width, height, scale);
+}
+
+JNIEXPORT void JNICALL JNI_METHOD(nativePointerMotion)(JNIEnv *env, jobject thiz, jfloat x, jfloat y) {
+    comp_pointer_motion(x, y);
+}
+
+JNIEXPORT void JNICALL JNI_METHOD(nativePointerButton)(JNIEnv *env, jobject thiz, jint button, jboolean pressed) {
+    comp_pointer_button((uint32_t)button, pressed);
+}
+
+JNIEXPORT void JNICALL JNI_METHOD(nativePointerAxis)(JNIEnv *env, jobject thiz, jint vertical120, jint horizontal120) {
+    comp_pointer_axis(vertical120, horizontal120);
+}
+
+JNIEXPORT void JNICALL JNI_METHOD(nativeKey)(JNIEnv *env, jobject thiz, jint key, jboolean pressed) {
+    comp_key((uint32_t)key, pressed);
+}
