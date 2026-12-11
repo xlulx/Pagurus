@@ -23,6 +23,9 @@ struct surface_state {
     int src_set;
     int32_t dst[2];
     int dst_set;
+    /* xdg_surface window geometry: x, y, width, height in surface units. */
+    int32_t geometry[4];
+    int geometry_set;
     struct wl_list frames;
     struct wl_list feedback;
 };
@@ -45,6 +48,8 @@ struct surface {
     struct wl_resource *viewport;
 
     struct wl_resource *xdg_surface, *xdg_toplevel;
+    /* Width 0: unset, the whole surface. */
+    int32_t geometry[4];
     int initial_commit, mapped, fullscreen;
     struct wl_list toplevel_link;
 
@@ -80,8 +85,12 @@ COMP_HIDDEN void surface_globals_init(struct wl_display *display);
 COMP_HIDDEN struct surface *surface_from_resource(struct wl_resource *resource);
 /* Size in surface units (output pixels / scale). */
 COMP_HIDDEN void surface_size(const struct surface *s, int *width, int *height);
-/* The topmost mapped toplevel at x, y (surface units), or NULL. */
-COMP_HIDDEN struct surface *toplevel_at(double x, double y);
+/* The topmost surface with content at x, y (surface units of the output), or NULL; *sx, *sy: there in it. */
+COMP_HIDDEN struct surface *surface_at(double x, double y, double *sx, double *sy);
+/* Where s's top-left corner is, in surface units of the output. */
+COMP_HIDDEN void surface_origin(const struct surface *s, double *x, double *y);
+/* The toplevel a subsurface belongs to, or s. */
+COMP_HIDDEN struct surface *surface_root(struct surface *s);
 COMP_HIDDEN struct surface *topmost_toplevel(void);
 COMP_HIDDEN void toplevels_configure(void);
 COMP_HIDDEN void surfaces_render(void);

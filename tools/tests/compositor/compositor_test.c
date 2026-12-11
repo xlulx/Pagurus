@@ -472,6 +472,21 @@ int main(int argc, char **argv) {
     if (clip.offer) wl_data_offer_destroy(clip.offer);
     wl_data_device_release(data_device);
 
+    /* Window geometry: its corner goes to the output's, and input follows (client-side decorations above it). */
+    int drawn = draws();
+    xdg_surface_set_window_geometry(xs, 10, 20, 380, 280);
+    wl_surface_commit(surface);
+    WAIT_FOR(draws() > drawn);
+    pthread_mutex_lock(&g_lock);
+    CHECK(g_last_items[0].x == -20 && g_last_items[0].y == -40, "geometry: drawn at %d,%d", g_last_items[0].x,
+          g_last_items[0].y);
+    pthread_mutex_unlock(&g_lock);
+    comp_pointer_motion(200, 100);
+    WAIT_FOR(ptr.x == 110 && ptr.y == 70);
+    CHECK(ptr.x == 110 && ptr.y == 70, "geometry: pointer at %g,%g", ptr.x, ptr.y);
+    xdg_surface_set_window_geometry(xs, 0, 0, 400, 300);
+    wl_surface_commit(surface);
+
     /* A viewport sets the size in surface units. */
     struct wp_viewport *viewport = wp_viewporter_get_viewport(viewporter, surface);
     wp_viewport_set_destination(viewport, 200, 100);
