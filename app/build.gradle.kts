@@ -99,6 +99,7 @@ dependencies {
     implementation(project(":agent"))
     implementation(project(":adb"))
     implementation(project(":storage"))
+    implementation(project(":desktop"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

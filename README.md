@@ -89,6 +89,7 @@ terminal/     Terminal emulator and its Compose wrapper
 agent/        Agent bridge, chat, permissions, conversations
 adb/          Device settings help, wireless debugging (Kadb)
 storage/      The Linux home folder in Android's file manager
+desktop/      The Wayland desktop (in progress): native libraries
 guest/        The Linux side: rootfs build, selftest and bench scripts, bench results
 docs/         Design notes
 tools/        Host tools (upstream sync, release, components) and their tests
