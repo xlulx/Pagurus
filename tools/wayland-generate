@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Write third_party/wayland/generated: the protocol code meson.build makes from protocol/wayland.xml.
+"""Write the generated/ folders of third_party/wayland, wayland-protocols and wlr-protocols.
 
     tools/wayland-generate [--check]
 
+third_party/wayland/generated holds what meson.build makes from protocol/wayland.xml. For every other protocol
+XML taken, generated/ holds its server header, client header and code (NAME-server-protocol.h,
+NAME-client-protocol.h, NAME-protocol.c).
+
 Builds wayland-scanner from third_party/wayland/src with the host's cc and expat (Debian/Ubuntu: libexpat1-dev).
-Run it after `tools/upstream-sync update wayland`. With --check, compares instead of writing and exits non-zero
-when generated/ is out of date.
+Run it after `tools/upstream-sync update` of any of these projects. With --check, compares instead of writing and
+exits non-zero when a generated/ folder is out of date.
 """
 from __future__ import annotations
 
@@ -19,18 +23,33 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(os.environ.get("PAGURUS_ROOT", Path(__file__).resolve().parent.parent))
-WAYLAND = ROOT / "third_party" / "wayland"
+THIRD_PARTY = ROOT / "third_party"
+WAYLAND = THIRD_PARTY / "wayland"
 SRC = WAYLAND / "src"
-GENERATED = WAYLAND / "generated"
+PROTOCOL_PROJECTS = ["wayland-protocols", "wlr-protocols"]
 
 # (scanner arguments, output), as in src/src/meson.build.
-OUTPUTS = [
+CORE_OUTPUTS = [
     (["server-header"], "wayland-server-protocol.h"),
     (["server-header", "-c"], "wayland-server-protocol-core.h"),
     (["client-header"], "wayland-client-protocol.h"),
     (["client-header", "-c"], "wayland-client-protocol-core.h"),
     (["public-code"], "wayland-protocol.c"),
 ]
+
+
+def jobs() -> list[tuple[Path, Path, list[tuple[list[str], str]]]]:
+    """(XML, generated folder, outputs) for every protocol taken."""
+    found = [(SRC / "protocol" / "wayland.xml", WAYLAND / "generated", CORE_OUTPUTS)]
+    for project in PROTOCOL_PROJECTS:
+        for xml in sorted((THIRD_PARTY / project / "src").rglob("*.xml")):
+            name = xml.stem
+            found.append((xml, THIRD_PARTY / project / "generated", [
+                (["server-header"], f"{name}-server-protocol.h"),
+                (["client-header"], f"{name}-client-protocol.h"),
+                (["private-code"], f"{name}-protocol.c"),
+            ]))
+    return found
 
 
 def build_scanner(work: Path) -> Path:
@@ -63,21 +82,27 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         scanner = build_scanner(work)
-        out = work / "out"
-        out.mkdir()
-        for scanner_args, name in OUTPUTS:
-            subprocess.run([str(scanner), "-s", *scanner_args, str(SRC / "protocol" / "wayland.xml"),
-                            str(out / name)], check=True)
-        if args.check:
-            stale = [name for _, name in OUTPUTS
-                     if not (GENERATED / name).exists() or not filecmp.cmp(out / name, GENERATED / name, shallow=False)]
-            if stale:
-                print("out of date: " + ", ".join(stale) + " (run tools/wayland-generate)", file=sys.stderr)
-                return 1
-            return 0
-        GENERATED.mkdir(exist_ok=True)
-        for _, name in OUTPUTS:
-            (GENERATED / name).write_bytes((out / name).read_bytes())
+        stale = []
+        for index, (xml, generated, outputs) in enumerate(jobs()):
+            out = work / f"out{index}"
+            out.mkdir()
+            for scanner_args, name in outputs:
+                subprocess.run([str(scanner), "-s", *scanner_args, str(xml), str(out / name)], check=True)
+                target = generated / name
+                if args.check:
+                    if not target.exists() or not filecmp.cmp(out / name, target, shallow=False):
+                        stale.append(str(target.relative_to(ROOT)))
+                else:
+                    generated.mkdir(exist_ok=True)
+                    target.write_bytes((out / name).read_bytes())
+        if not args.check:
+            expected = {generated / name for _, generated, outputs in jobs() for _, name in outputs}
+            for generated in {generated for _, generated, _ in jobs()}:
+                for extra in set(generated.iterdir()) - expected:
+                    extra.unlink()
+        elif stale:
+            print("out of date: " + ", ".join(stale) + " (run tools/wayland-generate)", file=sys.stderr)
+            return 1
     return 0
 
 
