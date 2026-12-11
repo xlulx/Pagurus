@@ -94,7 +94,6 @@ android {
 }
 
 dependencies {
-    implementation(project(":core"))
     implementation(project(":runtime"))
     implementation(project(":terminal"))
     implementation(project(":agent"))

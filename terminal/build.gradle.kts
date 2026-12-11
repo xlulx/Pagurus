@@ -15,7 +15,6 @@ android {
 }
 
 dependencies {
-    implementation(project(":core"))
     implementation(project(":runtime"))
     api(project(":termux-terminal-view"))
 

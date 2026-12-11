@@ -82,7 +82,6 @@ signed APK, GitHub release. The release key lives only in the repository's
 
 ```
 app/          Application, navigation, UI
-core/         Shared helpers, settings, logging
 runtime/      Rootfs, launchers (proot, fast path), processes
 terminal/     Terminal emulator and its Compose wrapper
 agent/        Agent bridge, chat, permissions, conversations

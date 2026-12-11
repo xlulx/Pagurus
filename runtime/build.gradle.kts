@@ -174,7 +174,6 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
-    implementation(project(":core"))
     // Rootfs archives are .tar.xz (see rootfs/build.sh).
     implementation(libs.commons.compress)
     implementation(libs.xz)

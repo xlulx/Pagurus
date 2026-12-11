@@ -18,7 +18,6 @@ rootProject.name = "Pagurus"
 
 include(
     ":app",
-    ":core",
     ":runtime",
     ":terminal",
     ":agent",
