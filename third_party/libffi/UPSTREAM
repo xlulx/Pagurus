@@ -1,0 +1,28 @@
+# libffi: code taken from https://github.com/libffi/libffi
+# Written by tools/upstream-sync. Edit only the Local modifications section by hand.
+
+url: https://github.com/libffi/libffi
+commit: 0051b11c99779f8aa9ea912919c8421dea3e7a24
+date: 2026-12-04
+license: MIT
+files:
+  - LICENSE
+  - include/ffi.h.in
+  - include/ffi_cfi.h
+  - include/ffi_common.h
+  - include/tramp.h
+  - src/closures.c
+  - src/debug.c
+  - src/dlmalloc.c
+  - src/java_raw_api.c
+  - src/prep_cif.c
+  - src/raw_api.c
+  - src/tramp.c
+  - src/types.c
+  - src/aarch64
+  - src/x86
+watch:
+
+## Local modifications
+
+None yet: see patches/.

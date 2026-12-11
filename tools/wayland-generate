@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Write third_party/wayland/generated: the protocol code meson.build makes from protocol/wayland.xml.
+
+    tools/wayland-generate [--check]
+
+Builds wayland-scanner from third_party/wayland/src with the host's cc and expat (Debian/Ubuntu: libexpat1-dev).
+Run it after `tools/upstream-sync update wayland`. With --check, compares instead of writing and exits non-zero
+when generated/ is out of date.
+"""
+from __future__ import annotations
+
+import argparse
+import filecmp
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(os.environ.get("PAGURUS_ROOT", Path(__file__).resolve().parent.parent))
+WAYLAND = ROOT / "third_party" / "wayland"
+SRC = WAYLAND / "src"
+GENERATED = WAYLAND / "generated"
+
+# (scanner arguments, output), as in src/src/meson.build.
+OUTPUTS = [
+    (["server-header"], "wayland-server-protocol.h"),
+    (["server-header", "-c"], "wayland-server-protocol-core.h"),
+    (["client-header"], "wayland-client-protocol.h"),
+    (["client-header", "-c"], "wayland-client-protocol-core.h"),
+    (["public-code"], "wayland-protocol.c"),
+]
+
+
+def build_scanner(work: Path) -> Path:
+    version = (SRC / "src" / "wayland-version.h.in").read_text()
+    major, minor, micro = wayland_version().split(".")
+    for key, value in {"WAYLAND_VERSION_MAJOR": major, "WAYLAND_VERSION_MINOR": minor,
+                       "WAYLAND_VERSION_MICRO": micro, "WAYLAND_VERSION": wayland_version()}.items():
+        version = version.replace(f"@{key}@", value)
+    (work / "wayland-version.h").write_text(version)
+    (work / "config.h").write_text("#define HAVE_STRNDUP 1\n")
+    scanner = work / "wayland-scanner"
+    subprocess.run([os.environ.get("CC", "cc"), "-std=gnu99", "-D_POSIX_C_SOURCE=200809L", "-include",
+                    str(work / "config.h"), "-I", str(work), "-I", str(SRC / "src"),
+                    str(SRC / "src" / "scanner.c"), str(SRC / "src" / "wayland-util.c"),
+                    "-o", str(scanner), "-lexpat"], check=True)
+    return scanner
+
+
+def wayland_version() -> str:
+    for line in (WAYLAND / "CMakeLists.txt").read_text().splitlines():
+        if line.startswith("set(WAYLAND_VERSION "):
+            return line.split()[1].rstrip(")")
+    raise SystemExit("WAYLAND_VERSION not found in third_party/wayland/CMakeLists.txt")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--check", action="store_true", help="compare with generated/ instead of writing it")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        scanner = build_scanner(work)
+        out = work / "out"
+        out.mkdir()
+        for scanner_args, name in OUTPUTS:
+            subprocess.run([str(scanner), "-s", *scanner_args, str(SRC / "protocol" / "wayland.xml"),
+                            str(out / name)], check=True)
+        if args.check:
+            stale = [name for _, name in OUTPUTS
+                     if not (GENERATED / name).exists() or not filecmp.cmp(out / name, GENERATED / name, shallow=False)]
+            if stale:
+                print("out of date: " + ", ".join(stale) + " (run tools/wayland-generate)", file=sys.stderr)
+                return 1
+            return 0
+        GENERATED.mkdir(exist_ok=True)
+        for _, name in OUTPUTS:
+            (GENERATED / name).write_bytes((out / name).read_bytes())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

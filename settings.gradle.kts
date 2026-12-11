@@ -23,6 +23,7 @@ include(
     ":agent",
     ":adb",
     ":storage",
+    ":desktop",
 )
 
 // Termux's terminal emulator and view, built from third_party/termux/src as is.

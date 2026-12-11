@@ -1,0 +1,16 @@
+# wayland: code taken from https://gitlab.freedesktop.org/wayland/wayland.git
+# Written by tools/upstream-sync. Edit only the Local modifications section by hand.
+
+url: https://gitlab.freedesktop.org/wayland/wayland.git
+commit: 87cc8a8728a923fc57938faa81ba0e74f34ecdc7
+date: 2026-07-16
+license: MIT
+files:
+  - src
+  - protocol/wayland.xml
+  - COPYING
+watch:
+
+## Local modifications
+
+None yet: see patches/.

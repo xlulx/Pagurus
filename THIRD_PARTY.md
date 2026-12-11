@@ -18,6 +18,8 @@ How taken code is stored:
 |---|---|---|---|---|
 | DroidDeck | `tools/proot` (proot patches, fast path, build script, benchmarks) | `72c8b8426d10` (2026-11-30) | GPL-3.0 | `third_party/droiddeck/patches/`, `proot-patches/` |
 | Termux | `terminal-emulator/src/main`, `terminal-view/src/main` (built from `third_party/termux/`) | `8629e632fcb9` (2026-09-26) | Apache-2.0 (Termux's LICENSE.md exception for these two libraries) | none |
+| Wayland | `src`, `protocol/wayland.xml`, `COPYING` (release 1.26.0; libwayland-server built from `third_party/wayland/` into `desktop/`; `generated/` is made from `wayland.xml` by `tools/wayland-generate`) | `87cc8a8728a9` (2026-07-16) | MIT | none |
+| libffi | `src` (common files, `aarch64`, `x86`), `include`, `LICENSE` (release 3.8.3, built from `third_party/libffi/` for libwayland) | `0051b11c9977` (2026-12-04) | MIT | none |
 | SPAKE2-Java | `src/main/java`, `LICENSE` (release 1.1.1, built from `third_party/spake2-java/spake2`) | `809ad7aa731f` (2026-06-06) | GPL-3.0 | none |
 
 DroidDeck's fast path library (`tools/proot/fastpath/fastpath.c`) is built
