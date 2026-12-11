@@ -40,7 +40,7 @@ sealed interface Busy {
     data class Restoring(val bytes: Long) : Busy
 }
 
-/** What the Linux section of Settings can do. The defaults do nothing, for previews and tests. */
+/** The defaults do nothing, for previews and tests. */
 data class LinuxActions(
     val install: () -> Unit = {},
     val installFromFile: () -> Unit = {},
@@ -56,15 +56,11 @@ data class LinuxActions(
 data class LinuxUiState(
     val installedVersion: String? = null,
     val update: String? = null,
-    /** Null until Settings asks. */
     val fastPath: FastPathStatus? = null,
-    /** The guest user's home folder; null while Linux is not installed. */
     val home: String? = null,
-    /** Null until measured. */
     val diskUsage: DiskUsage? = null,
     val busy: Busy? = null,
     val output: String = "",
-    /** The last backup's or restore's result, shown on its own card. */
     val backupOutput: String = "",
 )
 
@@ -74,19 +70,19 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
 
     private var measuring: Job? = null
 
-    /** Set by [rememberLinuxController]: opens the system file picker. */
+    /** Set by [rememberLinuxController]. */
     internal var pickArchive: () -> Unit = {}
 
-    /** Set by [rememberLinuxController]: the system's "save as" for a backup with this name. */
+    /** Set by [rememberLinuxController]. */
     internal var pickBackupTarget: (String) -> Unit = {}
 
-    /** Set by [rememberLinuxController]: the system file picker, for a backup. */
+    /** Set by [rememberLinuxController]. */
     internal var pickBackup: () -> Unit = {}
 
     /** Set by [rememberLinuxController]. Main thread. */
     internal var stopSessions: () -> Unit = {}
 
-    /** Set by [rememberLinuxController]: Linux was installed, replaced or removed. */
+    /** Set by [rememberLinuxController]. */
     internal var rootfsChanged: () -> Unit = {}
 
     private var checkedForUpdate = false
@@ -107,7 +103,6 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
         }
     }
 
-    /** Once; offline it quietly does nothing. */
     fun checkForUpdate() {
         if (checkedForUpdate || state.installedVersion == null) return
         checkedForUpdate = true
@@ -159,7 +154,6 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
         "Updated to rootfs ${installed.version} (${installed.sha256.take(12)}…)"
     }
 
-    /** A fresh copy of the current rootfs (the latest one, if an update is waiting); the home folders stay. */
     fun reset() = work(Busy.Checking) {
         val rootfs = environment.rootfsComponent()
         state = state.copy(busy = Busy.Downloading(0, rootfs.size))

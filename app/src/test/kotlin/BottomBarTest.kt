@@ -48,7 +48,6 @@ class BottomBarTest {
         compose.onNodeWithText("Place 0").assertIsNotSelected()
     }
 
-    /** How far the strip can scroll, in px. */
     private fun scrollRange() = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
         .fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange].maxValue()
 

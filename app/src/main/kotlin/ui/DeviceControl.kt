@@ -17,9 +17,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** What device control needs from the device, so tests can stand in for it. */
+/** So tests can stand in for the device. */
 interface DeviceLink {
-    /** null if wireless debugging is off or unreachable. */
     suspend fun findConnect(): Endpoint?
 
     suspend fun pair(endpoint: Endpoint, code: String)
@@ -111,10 +110,9 @@ class DeviceControl(
         }
     }
 
-    /** The last port found, tried first: discovery takes seconds. */
+    /** Tried first: discovery takes seconds. */
     @Volatile private var endpoint: Endpoint? = null
 
-    /** For the agent's [DeviceTool]: the output, or why the command could not run. */
     suspend fun runForAgent(command: String): AppToolResult {
         val current = state.value
         if (!current.enabled) return AppToolResult(OFF, isError = true)

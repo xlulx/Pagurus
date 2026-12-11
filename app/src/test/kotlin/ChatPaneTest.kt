@@ -133,9 +133,7 @@ class ChatPaneTest {
         compose.onNodeWithContentDescription("Send").performClick()
         compose.onNodeWithText("list the files").assertIsDisplayed()
         assertEquals("", draft)
-        // Working with an empty box: the button stops the turn.
         compose.onNodeWithContentDescription("Stop").performClick()
-        // Typing while it works brings back Send; the message is queued.
         compose.onNodeWithText("Message the agent").performTextInput("and count them")
         compose.onNodeWithContentDescription("Send").performClick()
         compose.onNodeWithText("Queued").assertIsDisplayed()
@@ -334,7 +332,6 @@ class ChatPaneTest {
         compose.onNodeWithContentDescription("Conversations").performClick()
         compose.waitForIdle()
         assertEquals(1, refreshed)
-        // The list replaces the chat; ✕ stands where ⋮ was.
         compose.onNodeWithText("What should we work on?").assertDoesNotExist()
         compose.onNodeWithContentDescription("More").assertDoesNotExist()
         compose.onNodeWithContentDescription("Close conversations").assertIsDisplayed()
@@ -361,7 +358,6 @@ class ChatPaneTest {
         compose.setContent { PagurusTheme { Surface { ChatPane(state, ChatActions(newChat = { newChats++ })) } } }
         compose.onNodeWithContentDescription("More").performClick()
         compose.onNodeWithContentDescription("New chat").assertIsNotEnabled()
-        // ⋮ inside the open menu closes it.
         compose.onAllNodesWithContentDescription("More").onLast().performClick()
         compose.onNodeWithContentDescription("New chat").assertDoesNotExist()
 
@@ -407,7 +403,6 @@ class ChatPaneTest {
         show(markdownChat(), ChatActions())
         compose.onNodeWithText("What I changed").assertIsDisplayed()
         compose.onNodeWithText("js").assertIsDisplayed()
-        // Copy buttons: the code block's and the turn's.
         val copies = compose.onAllNodesWithContentDescription("Copy")
         copies.assertCountEquals(2)
         copies[1].performClick()
@@ -429,7 +424,6 @@ class ChatPaneTest {
         assertEquals(mapOf("t2" to "First.\n\nSecond."), turnCopies(listOf(a, b, c, d, e, f), working = true))
         assertEquals(mapOf("t2" to "First.\n\nSecond.", "t3" to "Working on it"), turnCopies(listOf(a, b, c, d, e, f), working = false))
         assertTrue(turnCopies(listOf(a), working = false).isEmpty())
-        // A message queued while the agent worked does not end its turn.
         val queued = ChatItem.UserMessage("u3", "also this", sentWhileWorking = true)
         assertTrue(turnCopies(listOf(a, b, queued), working = true).isEmpty())
         assertEquals(mapOf("t3" to "First.\n\nWorking on it"), turnCopies(listOf(a, b, queued, f), working = false))
@@ -473,7 +467,6 @@ class ChatPaneTest {
         compose.setContent { shown = rememberRevealedText(text, streaming = true).text }
         compose.mainClock.advanceTimeBy(100)
         assertTrue("after 100 ms: ${shown.length}", shown.isNotEmpty() && shown.length < text.length)
-        // Words come whole.
         assertTrue(shown, shown.endsWith("word"))
         val early = shown.length
         compose.mainClock.advanceTimeBy(100)
@@ -518,16 +511,12 @@ class ChatPaneTest {
     @Test
     fun `the reveal keeps pace with what is behind`() {
         val text = "a".repeat(10_000)
-        // Far behind: fast enough to catch up in well under a second.
         assertTrue(nextRevealEnd(text, 0, 0.1) >= 1_500)
-        // Little behind: at least the minimum speed, one character at a time at worst.
         assertEquals(1, nextRevealEnd("ab", 0, 0.0001))
         assertEquals(2, nextRevealEnd("ab", 1, 10.0))
-        // Stops at the end of a word that is near.
         assertEquals(5, nextRevealEnd("hello world", 0, 0.03))
     }
 
-    /** The top of [text]'s node, in the root. */
     private fun top(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().first().boundsInRoot.top
 
     @Test
@@ -549,7 +538,6 @@ class ChatPaneTest {
             state = state.reduce(AgentEvent.Delta("m", 0, Block.Kind.TEXT, "line $n of the answer\n\n", null))
             repeat(6) {
                 compose.mainClock.advanceTimeByFrame()
-                // The question does not move, and never overlaps the reply.
                 assertEquals(pinnedTop, top("the new question"), 0.5f)
                 val question = compose.onAllNodesWithText("the new question").fetchSemanticsNodes().first().boundsInRoot
                 compose.onAllNodesWithText("line 1 of", substring = true).fetchSemanticsNodes().firstOrNull()?.let {
@@ -561,7 +549,6 @@ class ChatPaneTest {
         }
         compose.mainClock.autoAdvance = true
 
-        // Past the bottom of the screen the chat still does not move; ↓ offers the end.
         for (n in 9..80) state = state.reduce(AgentEvent.Delta("m", 0, Block.Kind.TEXT, "line $n of the answer\n\n", null))
         compose.mainClock.advanceTimeBy(5_000)
         compose.waitForIdle()
