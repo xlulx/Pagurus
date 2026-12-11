@@ -1,6 +1,7 @@
 package io.github.xlulx.pagurus.desktop
 
 import android.app.Activity
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.Display
@@ -8,12 +9,14 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.PointerIcon
+import android.view.RoundedCorner
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.TextView
 
 /** The compositor's screen, full screen. Touch acts as a mouse with one button. */
@@ -37,7 +40,16 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         view.pointerIcon = PointerIcon.getSystemIcon(this, PointerIcon.TYPE_NULL)
         view.setOnTouchListener { _, event -> onPointer(event) }
         view.setOnGenericMotionListener { _, event -> onPointer(event) }
-        setContentView(view)
+        // The desktop is drawn only where the whole screen is visible; the rest stays black.
+        val frame = FrameLayout(this)
+        frame.setBackgroundColor(Color.BLACK)
+        frame.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        frame.setOnApplyWindowInsetsListener { v, insets ->
+            val safe = safeInsets(insets)
+            v.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
+        }
+        setContentView(frame)
         view.requestFocus()
         fullScreen()
     }
@@ -107,11 +119,39 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         return true
     }
 
+    private fun safeInsets(insets: WindowInsets): SafeArea.Edges {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return SafeArea.Edges()
+        val cutout = insets.displayCutout ?: return SafeArea.Edges()
+        val safe = SafeArea.Edges(cutout.safeInsetLeft, cutout.safeInsetTop, cutout.safeInsetRight, cutout.safeInsetBottom)
+        val waterfall = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            cutout.waterfallInsets.let { SafeArea.Edges(it.left, it.top, it.right, it.bottom) }
+        } else {
+            SafeArea.Edges()
+        }
+        val corners = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            fun radius(position: Int) = insets.getRoundedCorner(position)?.radius ?: 0
+            SafeArea.Corners(
+                radius(RoundedCorner.POSITION_TOP_LEFT),
+                radius(RoundedCorner.POSITION_TOP_RIGHT),
+                radius(RoundedCorner.POSITION_BOTTOM_RIGHT),
+                radius(RoundedCorner.POSITION_BOTTOM_LEFT),
+            )
+        } else {
+            SafeArea.Corners()
+        }
+        return SafeArea.insets(safe, waterfall, corners)
+    }
+
     private fun currentDisplay(): Display =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display!! else @Suppress("DEPRECATION") windowManager.defaultDisplay
 
     private fun fullScreen() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        // Over the cutout and curved edges on every side; safeInsets keeps the desktop off them.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
