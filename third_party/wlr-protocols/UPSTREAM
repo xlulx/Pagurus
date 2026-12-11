@@ -1,0 +1,14 @@
+# wlr-protocols: code taken from https://gitlab.freedesktop.org/wlroots/wlr-protocols.git
+# Written by tools/upstream-sync. Edit only the Local modifications section by hand.
+
+url: https://gitlab.freedesktop.org/wlroots/wlr-protocols.git
+commit: 1106a4a1c57562ddd438c547da4c0d6dc150d624
+date: 2026-10-16
+license: HPND-sell-variant
+files:
+  - unstable/wlr-data-control-unstable-v1.xml
+watch:
+
+## Local modifications
+
+None yet: see patches/.

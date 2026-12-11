@@ -14,7 +14,7 @@ build script applies them to termux/proot after its own.
 
 Some projects also hold our build files for their code (Gradle modules,
 `CMakeLists.txt`, configuration headers) and code generated from it
-(`wayland/generated/`, by `tools/wayland-generate`).
+(the Wayland projects' `generated/`, by `tools/wayland-generate`).
 
 - Each patch starts with a short note saying what it changes and why.
 - Keep patches small. Bigger changes belong in our own files, not in patched

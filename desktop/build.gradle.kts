@@ -10,7 +10,7 @@ android {
             cmake {
                 arguments += "-DANDROID_STL=none"
                 // Nothing uses the libraries yet: build them without packaging a shared library.
-                targets += listOf("ffi", "wayland-private", "wayland-server")
+                targets += listOf("ffi", "wayland-private", "wayland-server", "wayland-protocols", "wlr-protocols")
             }
         }
     }
