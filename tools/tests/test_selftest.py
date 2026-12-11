@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Tests for bench/guest/pagurus-selftest, run on the host (no proot)."""
+"""Tests for guest/bin/pagurus-selftest, run on the host (no proot)."""
 import os
 import pwd
 import shutil
@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-SCRIPT = ROOT / "bench" / "guest" / "pagurus-selftest"
+SCRIPT = ROOT / "guest" / "bin" / "pagurus-selftest"
 
 
 class SelftestTest(unittest.TestCase):

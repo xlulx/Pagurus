@@ -5,7 +5,7 @@ changes an installed rootfs when its layout changes.
 
 ## Versions
 
-A rootfs version is a whole number (`rootfs/build.sh OUTDIR VERSION`). The
+A rootfs version is a whole number (`guest/rootfs/build.sh OUTDIR VERSION`). The
 `Rootfs` workflow publishes it to `xlulx/Pagurus-Components` and updates the
 `rootfs` entry of `catalog.json`, so a new rootfs needs no app release. An
 entry's `minAppVersionCode` keeps it from apps too old for it.

@@ -1,6 +1,6 @@
 # Benchmarks
 
-`guest/pagurus-bench` runs inside the Linux environment (the app installs it
+[`guest/bin/pagurus-bench`](../bin/pagurus-bench) runs inside the Linux environment (the app installs it
 as `/usr/local/bin/pagurus-bench`) and measures, in milliseconds:
 
 | Key | What |
@@ -44,7 +44,7 @@ in `results/`, named `DEVICE-BACKEND-DATE.json`.
 
 ## Self-test
 
-`guest/pagurus-selftest` (installed as `/usr/local/bin/pagurus-selftest`)
+[`guest/bin/pagurus-selftest`](../bin/pagurus-selftest) (installed as `/usr/local/bin/pagurus-selftest`)
 checks that what the environment emulates works, and prints PASS or FAIL per
 check. Every run first checks the umask (022, as on Debian) and the fake root
 (files look like root's, `chown` succeeds), then:

@@ -10,7 +10,7 @@ android {
     // Tools the app installs into the rootfs at every start (GuestFiles.installTool).
     sourceSets {
         getByName("main") {
-            assets.directories += rootProject.file("bench/guest").path
+            assets.directories += rootProject.file("guest/bin").path
         }
     }
 
@@ -182,7 +182,7 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
-    // Rootfs archives are .tar.xz (see rootfs/build.sh).
+    // Rootfs archives are .tar.xz (see guest/rootfs/build.sh).
     implementation(libs.commons.compress)
     implementation(libs.xz)
     testImplementation(libs.junit)

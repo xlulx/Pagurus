@@ -88,8 +88,9 @@ terminal/     Terminal emulator and its Compose wrapper
 agent/        Agent bridge, chat, permissions, conversations
 adb/          Device settings help, wireless debugging (Kadb)
 storage/      The Linux home folder in Android's file manager
-rootfs/       Debian rootfs build (mmdebstrap) and overlay
+guest/        The Linux side: rootfs build, selftest and bench scripts, bench results
 docs/         Design notes
+tools/        Host tools (upstream sync, release, components) and their tests
 third_party/  Code from other projects, unmodified, with our patches
 ```
 
