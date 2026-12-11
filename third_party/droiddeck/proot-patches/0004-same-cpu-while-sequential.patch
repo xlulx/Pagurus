@@ -1,0 +1,639 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pagurus <pagurus@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 00:00:00 +0000
+Subject: [PATCH] Keep proot and a lone tracee on the same CPU
+
+Every syscall that proot handles hands the CPU from the tracee to proot
+and back. On phones, when the two run on different CPUs, each handoff
+wakes an idle CPU: a shell loop starting /usr/bin/true ran 3 to 6 times
+slower than with both on one CPU.
+
+While only one tracee runs (the others wait in wait4), proot puts itself
+and that tracee on the fastest CPU; children inherit it. While a tracee
+is there, proot checks every 20 ms whether tracees wait for that CPU
+(two want it at once, or they spent half the time waiting, as when
+another session or program uses it); if so twice in a row, every task
+gets its CPU set back. sched_getaffinity reports the app's CPU set, so
+programs still size their thread pools for every CPU; proot reads that
+set again before it pins, as Android changes it when the app moves to
+the foreground or background. A tracee that sets its own CPU set is left
+alone, with its children. PROOT_SAME_CPU=0 turns this off.
+
+---
+diff --git a/src/GNUmakefile b/src/GNUmakefile
+index 9603557..a5c6749 100644
+--- a/src/GNUmakefile
++++ b/src/GNUmakefile
+@@ -49,6 +49,7 @@ OBJECTS += \
+ 	tracee/mem.o		\
+ 	tracee/reg.o		\
+ 	tracee/event.o		\
++	tracee/affinity.o	\
+ 	tracee/seccomp.o        \
+ 	tracee/statx.o		\
+ 	ptrace/ptrace.o		\
+diff --git a/src/syscall/enter.c b/src/syscall/enter.c
+index c73551e..146214d 100644
+--- a/src/syscall/enter.c
++++ b/src/syscall/enter.c
+@@ -40,6 +40,7 @@
+ #include "syscall/heap.h"
+ #include "extension/extension.h"
+ #include "execve/execve.h"
++#include "tracee/affinity.h"
+ #include "tracee/tracee.h"
+ #include "tracee/reg.h"
+ #include "tracee/mem.h"
+@@ -216,6 +217,13 @@ int translate_syscall_enter(Tracee *tracee)
+ 		status = translate_wait_enter(tracee);
+ 		tracee->sysexit_unneeded = status >= 0
+ 			&& tracee->as_ptracer.waits_in == WAITS_IN_KERNEL;
++		if (tracee->sysexit_unneeded)
++			affinity_wait_enter(tracee);
++		break;
++
++	case PR_sched_setaffinity:
++		affinity_set_enter(tracee);
++		status = 0;
+ 		break;
+ 
+ 	case PR_brk:
+diff --git a/src/syscall/exit.c b/src/syscall/exit.c
+index 71b36f5..639b6d1 100644
+--- a/src/syscall/exit.c
++++ b/src/syscall/exit.c
+@@ -35,6 +35,7 @@
+ #include "syscall/heap.h"
+ #include "syscall/rlimit.h"
+ #include "execve/execve.h"
++#include "tracee/affinity.h"
+ #include "tracee/tracee.h"
+ #include "tracee/reg.h"
+ #include "tracee/mem.h"
+@@ -98,6 +99,10 @@ void translate_syscall_exit(Tracee *tracee)
+ 		translate_brk_exit(tracee);
+ 		goto end;
+ 
++	case PR_sched_getaffinity:
++		affinity_get_exit(tracee);
++		goto end;
++
+ 	case PR_getcwd: {
+ 		char path[PATH_MAX];
+ 		size_t new_size;
+diff --git a/src/syscall/seccomp.c b/src/syscall/seccomp.c
+index fdc927f..a5849fd 100644
+--- a/src/syscall/seccomp.c
++++ b/src/syscall/seccomp.c
+@@ -637,6 +637,8 @@ static FilteredSysnum proot_sysnums[] = {
+ 	{ PR_rename,		FILTER_SYSEXIT },
+ 	{ PR_renameat,		FILTER_SYSEXIT },
+ 	{ PR_renameat2,		FILTER_SYSEXIT },
++	{ PR_sched_getaffinity,	FILTER_SYSEXIT },
++	{ PR_sched_setaffinity,	0 },
+ 	{ PR_rmdir,		0 },
+ 	{ PR_setrlimit,		FILTER_SYSEXIT },
+ 	{ PR_setxattr,		0 },
+diff --git a/src/tracee/affinity.c b/src/tracee/affinity.c
+new file mode 100644
+index 0000000..4131357
+--- /dev/null
++++ b/src/tracee/affinity.c
+@@ -0,0 +1,400 @@
++/* -*- c-set-style: "K&R"; c-basic-offset: 8 -*-
++ *
++ * This file is part of PRoot.
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ */
++
++/* Every syscall that proot handles hands the CPU from the tracee to
++ * proot and back.  When they run on different CPUs, each handoff
++ * wakes an idle CPU, which on phones costs far more than the work
++ * itself.  While only one tracee runs (the others wait in wait4(2),
++ * as a shell does for its command), proot and that tracee are kept
++ * on the same CPU, the fastest one.  Others may run too (a shell
++ * reading from $(...) is not in wait4(2)), and other programs may want
++ * that CPU, so while a tracee is on it proot checks every CHECK_MS
++ * whether tracees wait for it (two want it at once, or they spent half
++ * the time waiting); if so twice in a row, every task gets its CPU set
++ * back.
++ *
++ * Tracees never see the narrowed set: sched_getaffinity(2) reports
++ * the original one, and a tracee that sets its own CPU set is left
++ * alone from then on, with its children.  PROOT_SAME_CPU=0 turns
++ * this off.  */
++
++#include <errno.h>      /* errno, EINTR, */
++#include <sched.h>      /* sched_*affinity(2), CPU_*, */
++#include <signal.h>     /* sigaction(2), sigprocmask(2), */
++#include <stdio.h>      /* snprintf(3), fopen(3), */
++#include <stdlib.h>     /* getenv(3), strtol(3), */
++#include <string.h>     /* memcmp(3), strcmp(3), */
++#include <sys/time.h>   /* setitimer(2), */
++#include <sys/wait.h>   /* WNOHANG, */
++#include <fcntl.h>      /* open(2), */
++#include <unistd.h>     /* read(2), close(2), */
++
++#include "tracee/affinity.h"
++#include "tracee/tracee.h"
++#include "tracee/reg.h"
++#include "tracee/mem.h"
++#include "syscall/sysnum.h"
++
++#define CHECK_MS 20
++#define BUSY_CHECKS 2
++#define IDLE_CHECKS 3
++
++static bool enabled;
++static cpu_set_t original;
++static cpu_set_t single;
++static bool pinned;
++static bool usable = true;
++static bool timer_armed;
++static volatile sig_atomic_t timer_fired;
++static int busy_checks;
++static int idle_checks;
++static long long tracer_delay = -1;
++static sigset_t alarm_set;
++
++static long capacity_of(int cpu)
++{
++	static const char *const files[] = {
++		"/sys/devices/system/cpu/cpu%d/cpu_capacity",
++		"/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq",
++	};
++	char path[96];
++	long value = -1;
++	size_t i;
++
++	for (i = 0; i < sizeof(files) / sizeof(files[0]) && value < 0; i++) {
++		FILE *file;
++
++		snprintf(path, sizeof(path), files[i], cpu);
++		file = fopen(path, "re");
++		if (file == NULL)
++			continue;
++		if (fscanf(file, "%ld", &value) != 1)
++			value = -1;
++		fclose(file);
++	}
++	return value;
++}
++
++static void on_alarm(int signum)
++{
++	(void) signum;
++	timer_fired = 1;
++}
++
++/* Picks the fastest CPU of @original: a task that turns out to work alone
++ * on it for long (a compiler) is better off there than anywhere.  */
++static bool choose_cpu(void)
++{
++	long best = -2;
++	int chosen = -1;
++	int cpu;
++
++	if (CPU_COUNT(&original) < 2)
++		return false;
++	for (cpu = 0; cpu < CPU_SETSIZE; cpu++) {
++		long capacity;
++
++		if (!CPU_ISSET(cpu, &original))
++			continue;
++		capacity = capacity_of(cpu);
++		if (capacity >= best) {
++			best = capacity;
++			chosen = cpu;
++		}
++	}
++	if (chosen < 0)
++		return false;
++	CPU_ZERO(&single);
++	CPU_SET(chosen, &single);
++	return true;
++}
++
++void affinity_init(void)
++{
++	const char *setting = getenv("PROOT_SAME_CPU");
++	struct sigaction action;
++
++	if (setting != NULL && strcmp(setting, "0") == 0)
++		return;
++	if (sched_getaffinity(0, sizeof(original), &original) < 0 || !choose_cpu())
++		return;
++
++	memset(&action, 0, sizeof(action));
++	action.sa_handler = on_alarm;
++	sigfillset(&action.sa_mask);
++	if (sigaction(SIGALRM, &action, NULL) < 0)
++		return;
++	sigemptyset(&alarm_set);
++	sigaddset(&alarm_set, SIGALRM);
++	/* Only waitpid(2) in the event loop may be interrupted.  */
++	if (sigprocmask(SIG_BLOCK, &alarm_set, NULL) < 0)
++		return;
++
++	enabled = true;
++}
++
++static bool is_single(pid_t pid)
++{
++	cpu_set_t now;
++
++	return sched_getaffinity(pid, sizeof(now), &now) == 0 && CPU_EQUAL(&now, &single);
++}
++
++static void arm_timer(bool on)
++{
++	struct itimerval value;
++
++	if (on == timer_armed)
++		return;
++	memset(&value, 0, sizeof(value));
++	if (on) {
++		value.it_value.tv_usec = CHECK_MS * 1000;
++		value.it_interval.tv_usec = CHECK_MS * 1000;
++	}
++	if (setitimer(ITIMER_REAL, &value, NULL) == 0)
++		timer_armed = on;
++	busy_checks = 0;
++	idle_checks = 0;
++}
++
++static void unpin_all(void)
++{
++	Tracee *tracee;
++
++	for (tracee = first_tracee(); tracee != NULL; tracee = next_tracee(tracee)) {
++		if (tracee->terminated || tracee->affinity_own)
++			continue;
++		/* Children inherit the CPU set, so check them all.  */
++		if (is_single(tracee->pid))
++			(void) sched_setaffinity(tracee->pid, sizeof(original), &original);
++	}
++	/* Android gives every task of the app a new CPU set when the app
++	 * moves to the foreground or background; it replaces this one.  */
++	if (is_single(0))
++		(void) sched_setaffinity(0, sizeof(original), &original);
++	pinned = false;
++	arm_timer(false);
++}
++
++static ssize_t read_proc(pid_t pid, const char *name, char *text, size_t size)
++{
++	char path[64];
++	ssize_t length;
++	int fd;
++
++	snprintf(path, sizeof(path), "/proc/%d/%s", (int) pid, name);
++	fd = open(path, O_RDONLY | O_CLOEXEC);
++	if (fd < 0)
++		return -1;
++	length = read(fd, text, size - 1);
++	close(fd);
++	if (length <= 0)
++		return -1;
++	text[length] = '\0';
++	return length;
++}
++
++/* Whether @pid runs or waits for a CPU.  */
++static bool runnable(pid_t pid)
++{
++	char text[512], *state;
++
++	if (read_proc(pid, "stat", text, sizeof(text)) < 0)
++		return false;
++	/* "pid (comm) state ...", comm may hold spaces and parens.  */
++	state = strrchr(text, ')');
++	return state != NULL && state[1] == ' ' && state[2] == 'R';
++}
++
++/* How long @pid waited for a CPU since @last (then updated), in ns.  */
++static long long waited(pid_t pid, long long *last)
++{
++	long long runtime, delay, delta;
++	char text[128];
++
++	if (read_proc(pid, "schedstat", text, sizeof(text)) < 0
++	    || sscanf(text, "%lld %lld", &runtime, &delay) != 2)
++		return 0;
++	delta = *last < 0 || delay < *last ? 0 : delay - *last;
++	*last = delay;
++	return delta;
++}
++
++static void check(void)
++{
++	long long delay;
++	Tracee *tracee;
++	int count = 0;
++
++	delay = waited(getpid(), &tracer_delay);
++	for (tracee = first_tracee(); tracee != NULL; tracee = next_tracee(tracee)) {
++		if (tracee->terminated || tracee->affinity_waits)
++			continue;
++		delay += waited(tracee->pid, &tracee->affinity_delay);
++		if (runnable(tracee->pid))
++			count++;
++	}
++
++	busy_checks = count >= 2 || delay > CHECK_MS * 1000000LL / 2 ? busy_checks + 1 : 0;
++	idle_checks = count == 0 ? idle_checks + 1 : 0;
++	if (busy_checks >= BUSY_CHECKS)
++		unpin_all();
++	else if (idle_checks >= IDLE_CHECKS)
++		/* Back with the next event.  */
++		arm_timer(false);
++}
++
++/* The tracee that runs, or NULL; @count is set to how many may run.  */
++static Tracee *running_tracee(int *count)
++{
++	Tracee *tracee, *found = NULL;
++
++	*count = 0;
++	for (tracee = first_tracee(); tracee != NULL; tracee = next_tracee(tracee)) {
++		if (tracee->terminated || tracee->affinity_waits)
++			continue;
++		(*count)++;
++		found = tracee;
++	}
++	return found;
++}
++
++static void update(void)
++{
++	cpu_set_t now;
++	Tracee *alone;
++	int count;
++
++	/* A new CPU set from Android unpinned every task.  */
++	if (pinned && !is_single(0))
++		pinned = false;
++	alone = running_tracee(&count);
++	arm_timer(pinned);
++	if (count != 1 || alone->affinity_own)
++		return;
++
++	/* While nothing is pinned, proot has the app's current set.  */
++	if (!pinned) {
++		cpu_set_t mine;
++
++		if (sched_getaffinity(0, sizeof(mine), &mine) < 0)
++			return;
++		if (!CPU_EQUAL(&mine, &original)) {
++			original = mine;
++			usable = choose_cpu();
++		}
++		if (!usable)
++			return;
++	}
++
++	if (sched_getaffinity(alone->pid, sizeof(now), &now) < 0)
++		return;
++	if (!CPU_EQUAL(&now, &single)) {
++		/* A CPU set that the tracee did not get from proot.  */
++		if (!CPU_EQUAL(&now, &original))
++			return;
++		if (sched_setaffinity(alone->pid, sizeof(single), &single) < 0)
++			return;
++	}
++	if (!pinned && sched_setaffinity(0, sizeof(single), &single) == 0) {
++		pinned = true;
++		arm_timer(true);
++	}
++}
++
++pid_t affinity_wait(int *status)
++{
++	pid_t result;
++
++	if (!enabled || !timer_armed)
++		return waitpid(-1, status, __WALL);
++
++	(void) sigprocmask(SIG_UNBLOCK, &alarm_set, NULL);
++	if (timer_fired) {
++		result = -1;
++		errno = EINTR;
++	} else
++		result = waitpid(-1, status, __WALL);
++	(void) sigprocmask(SIG_BLOCK, &alarm_set, NULL);
++
++	if (result < 0 && errno == EINTR) {
++		timer_fired = 0;
++		check();
++		errno = EINTR;
++	}
++	return result;
++}
++
++void affinity_stopped(Tracee *tracee)
++{
++	if (!enabled)
++		return;
++	if (tracee->affinity_waits) {
++		tracee->affinity_waits = false;
++		update();
++	} else if (pinned)
++		arm_timer(true);
++}
++
++void affinity_gone(Tracee *tracee)
++{
++	if (!enabled)
++		return;
++	tracee->affinity_waits = false;
++	/* Its parent's wait4(2) returns.  */
++	if (tracee->parent != NULL)
++		tracee->parent->affinity_waits = false;
++	update();
++}
++
++void affinity_wait_enter(Tracee *tracee)
++{
++	if (!enabled || (peek_reg(tracee, ORIGINAL, SYSARG_3) & WNOHANG) != 0)
++		return;
++	tracee->affinity_waits = true;
++	update();
++}
++
++static Tracee *target_of(Tracee *tracee)
++{
++	pid_t pid = (pid_t) peek_reg(tracee, ORIGINAL, SYSARG_1);
++
++	return pid == 0 ? tracee : get_tracee(tracee, pid, false);
++}
++
++void affinity_set_enter(Tracee *tracee)
++{
++	Tracee *target;
++
++	if (!enabled)
++		return;
++	target = target_of(tracee);
++	if (target != NULL)
++		target->affinity_own = true;
++}
++
++void affinity_get_exit(Tracee *tracee)
++{
++	word_t result = peek_reg(tracee, CURRENT, SYSARG_RESULT);
++	word_t address = peek_reg(tracee, ORIGINAL, SYSARG_3);
++	Tracee *target;
++
++	if (!enabled || (long) result <= 0 || result > sizeof(original))
++		return;
++	target = target_of(tracee);
++	if (target == NULL || target->affinity_own || !is_single(target->pid))
++		return;
++	(void) write_data(tracee, address, &original, result);
++}
+diff --git a/src/tracee/affinity.h b/src/tracee/affinity.h
+new file mode 100644
+index 0000000..80d281b
+--- /dev/null
++++ b/src/tracee/affinity.h
+@@ -0,0 +1,16 @@
++#ifndef TRACEE_AFFINITY_H
++#define TRACEE_AFFINITY_H
++
++#include <sys/types.h>
++
++#include "tracee/tracee.h"
++
++extern void affinity_init(void);
++extern pid_t affinity_wait(int *status);
++extern void affinity_stopped(Tracee *tracee);
++extern void affinity_gone(Tracee *tracee);
++extern void affinity_wait_enter(Tracee *tracee);
++extern void affinity_set_enter(Tracee *tracee);
++extern void affinity_get_exit(Tracee *tracee);
++
++#endif /* TRACEE_AFFINITY_H */
+diff --git a/src/tracee/event.c b/src/tracee/event.c
+index 0acf2dd..36412ff 100644
+--- a/src/tracee/event.c
++++ b/src/tracee/event.c
+@@ -35,6 +35,7 @@
+ #include <talloc.h>     /* talloc_*, */
+ #include <inttypes.h>   /* PRI*, */
+ 
++#include "tracee/affinity.h"
+ #include "tracee/event.h"
+ #include "tracee/seccomp.h"
+ #include "tracee/mem.h"
+@@ -330,6 +331,8 @@ int event_loop()
+ 			note(NULL, WARNING, SYSTEM, "sigaction(%d)", signum);
+ 	}
+ 
++	affinity_init();
++
+ 	while (1) {
+ 		int tracee_status;
+ 		Tracee *tracee;
+@@ -340,8 +343,10 @@ int event_loop()
+ 		free_terminated_tracees();
+ 
+ 		/* Wait for the next tracee's stop. */
+-		pid = waitpid(-1, &tracee_status, __WALL);
++		pid = affinity_wait(&tracee_status);
+ 		if (pid < 0) {
++			if (errno == EINTR)
++				continue;
+ 			if (errno != ECHILD) {
+ 				note(NULL, ERROR, SYSTEM, "waitpid()");
+ 				return EXIT_FAILURE;
+@@ -354,6 +359,7 @@ int event_loop()
+ 		assert(tracee != NULL);
+ 
+ 		tracee->running = false;
++		affinity_stopped(tracee);
+ 
+ 		status = notify_extensions(tracee, NEW_STATUS, tracee_status, 0);
+ 		if (status != 0)
+diff --git a/src/tracee/tracee.c b/src/tracee/tracee.c
+index bcae4d5..612b9a1 100644
+--- a/src/tracee/tracee.c
++++ b/src/tracee/tracee.c
+@@ -37,6 +37,7 @@
+ #include <dirent.h>
+ #include <limits.h>
+ 
++#include "tracee/affinity.h"
+ #include "tracee/tracee.h"
+ #include "tracee/reg.h"
+ #include "tracee/mem.h"
+@@ -246,6 +247,7 @@ static Tracee *new_tracee(pid_t pid)
+ 	tracee->pid = pid;
+ 	tracee->tgid = pid;
+ 	tracee->vpid = next_vpid++;
++	tracee->affinity_delay = -1;
+ 
+ 	LIST_INSERT_HEAD(&tracees, tracee, link);
+ 	LIST_INSERT_HEAD(bucket_of(pid), tracee, bucket_link);
+@@ -372,9 +374,20 @@ void set_tracee_pid(Tracee *tracee, pid_t pid)
+ /**
+  * Mark tracee as terminated and optionally take action.
+  */
++Tracee *first_tracee(void)
++{
++	return LIST_FIRST(&tracees);
++}
++
++Tracee *next_tracee(Tracee *tracee)
++{
++	return LIST_NEXT(tracee, link);
++}
++
+ void terminate_tracee(Tracee *tracee)
+ {
+ 	tracee->terminated = true;
++	affinity_gone(tracee);
+ 	terminations_pending = true;
+ 
+ 	/* Case where the terminated tracee is marked
+@@ -626,6 +639,7 @@ static int new_child_setup(Tracee *parent, unsigned long pid, word_t clone_flags
+ 	    && child->as_ptracee.ptracer == NULL);
+ 
+ 	child->verbose = parent->verbose;
++	child->affinity_own = parent->affinity_own;
+ 	child->seccomp = parent->seccomp;
+ 	child->sysexit_pending = parent->sysexit_pending;
+ #ifdef HAS_POKEDATA_WORKAROUND
+diff --git a/src/tracee/tracee.h b/src/tracee/tracee.h
+index d7a3f98..fda0c7e 100644
+--- a/src/tracee/tracee.h
++++ b/src/tracee/tracee.h
+@@ -99,6 +99,11 @@ typedef struct tracee {
+ 	 * of all tracees. */
+ 	bool killall_on_exit;
+ 
++	/* Waits in wait4(2), and sets its own CPU set (affinity.c).  */
++	bool affinity_waits;
++	bool affinity_own;
++	long long affinity_delay;
++
+ 	/* Parent of this tracee, NULL if none.  */
+ 	struct tracee *parent;
+ 	size_t nb_children;
+@@ -318,6 +323,8 @@ extern void finish_pending_child(Tracee *parent);
+ extern Tracee *new_dummy_tracee(TALLOC_CTX *context);
+ extern void terminate_tracee(Tracee *tracee);
+ extern void free_terminated_tracees();
++extern Tracee *first_tracee(void);
++extern Tracee *next_tracee(Tracee *tracee);
+ extern int swap_config(Tracee *tracee1, Tracee *tracee2);
+ extern void kill_all_tracees();
+ 

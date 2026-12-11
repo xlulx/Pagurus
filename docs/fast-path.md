@@ -9,7 +9,7 @@ feel it most.
 The fast path is DroidDeck's (`tools/proot/fastpath`): a library preloaded in
 the guest translates paths itself and makes most file calls (`stat`, `open`,
 `readdir`…) directly, from a page of code that proot lets through without a
-stop. Our patch (`patches/droiddeck/0002-…`) makes it agree with how Pagurus
+stop. Our patch (`third_party/droiddeck/patches/0002-…`) makes it agree with how Pagurus
 runs proot:
 
 - **Fake root (`-0`).** Files of the app's own uid and gid look like the

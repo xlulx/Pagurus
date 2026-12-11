@@ -3,7 +3,7 @@
 #
 # Builds the Pagurus Debian arm64 rootfs with mmdebstrap.
 #
-#   rootfs/build.sh OUTDIR VERSION
+#   guest/rootfs/build.sh OUTDIR VERSION
 #
 # Writes to OUTDIR:
 #   pagurus-rootfs-VERSION.tar.xz          the rootfs

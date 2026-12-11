@@ -10,7 +10,6 @@ android {
 }
 
 dependencies {
-    implementation(project(":core"))
     implementation(project(":runtime"))
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

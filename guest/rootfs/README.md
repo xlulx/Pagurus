@@ -4,7 +4,7 @@ The Debian arm64 (trixie) userland that Pagurus runs under proot.
 
 | File | What |
 |---|---|
-| `build.sh` | Builds it with mmdebstrap: `sudo rootfs/build.sh OUTDIR VERSION` |
+| `build.sh` | Builds it with mmdebstrap: `sudo guest/rootfs/build.sh OUTDIR VERSION` |
 | `packages.txt` | Packages on top of Debian's `apt` variant |
 | `setup.sh` | Runs once inside the new rootfs: locale, apt sources, placeholders, the user |
 | `overlay/` | Files copied into the rootfs as they are |
@@ -38,7 +38,7 @@ the package list as the release `rootfs-VERSION` of the public
 sudo apt-get install mmdebstrap qemu-user-static binfmt-support arch-test
 # (on newer Ubuntu: qemu-user-binfmt instead of qemu-user-static binfmt-support)
 arch-test arm64        # must print "arm64: ok"
-sudo rootfs/build.sh /tmp/rootfs 1
+sudo guest/rootfs/build.sh /tmp/rootfs 1
 ```
 
 How installed apps update to a new version, keeping `/root` and `/home`:

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Tests for bench/guest/pagurus-bench, run on the host (no proot)."""
+"""Tests for guest/bin/pagurus-bench, run on the host (no proot)."""
 import hashlib
 import json
 import os
@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-SCRIPT = ROOT / "bench" / "guest" / "pagurus-bench"
+SCRIPT = ROOT / "guest" / "bin" / "pagurus-bench"
 # What the script needs besides the tools the tests leave out.
 BASE_TOOLS = ["bash", "cat", "cut", "date", "env", "git", "grep", "id", "mkdir", "rm", "sed", "seq", "sha256sum", "sort",
               "tee", "true", "uname"]

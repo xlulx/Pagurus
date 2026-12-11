@@ -10,7 +10,7 @@ android {
     // Tools the app installs into the rootfs at every start (GuestFiles.installTool).
     sourceSets {
         getByName("main") {
-            assets.directories += rootProject.file("bench/guest").path
+            assets.directories += rootProject.file("guest/bin").path
         }
     }
 
@@ -22,11 +22,9 @@ android {
         }
     }
 
-    // All native code (later: proot, the fast path, the native hook) is built
-    // from the top-level native/ directory.
     externalNativeBuild {
         cmake {
-            path = file("../native/CMakeLists.txt")
+            path = file("src/main/c/CMakeLists.txt")
             version = providers.gradleProperty("pagurus.cmakeVersion").get()
         }
     }
@@ -34,7 +32,8 @@ android {
 
 /**
  * Builds proot and its loader from third_party/droiddeck with our patches (DroidDeck's build.sh), packaged as
- * libproot.so and libproot-loader.so so they can be exec'd.
+ * libproot.so and libproot-loader.so so they can be exec'd. build.sh applies [prootPatches] to termux/proot after
+ * DroidDeck's own.
  */
 abstract class BuildProot : DefaultTask() {
     @get:InputDirectory
@@ -44,6 +43,10 @@ abstract class BuildProot : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val patches: ConfigurableFileCollection
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val prootPatches: ConfigurableFileCollection
 
     @get:InputFile
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -75,6 +78,10 @@ abstract class BuildProot : DefaultTask() {
         exec.exec {
             commandLine("python3", "-I", syncScript.get().asFile.path, "apply", "droiddeck", src.path)
         }
+        // build.sh applies tools/proot/patches/*.patch in name order: the prefix puts ours after DroidDeck's.
+        for (patch in prootPatches.asFileTree.files.sortedBy { it.name }) {
+            patch.copyTo(File(src, "tools/proot/patches/pagurus-${patch.name}"))
+        }
         val abiDir = outputDirectory.dir("arm64-v8a").get().asFile
         abiDir.deleteRecursively()
         abiDir.mkdirs()
@@ -89,7 +96,8 @@ abstract class BuildProot : DefaultTask() {
 val buildProot = tasks.register<BuildProot>("buildProot") {
     val root = rootProject.layout.projectDirectory
     upstreamSources.set(root.dir("third_party/droiddeck/src"))
-    patches.from(root.dir("patches/droiddeck"))
+    patches.from(root.dir("third_party/droiddeck/patches"))
+    prootPatches.from(root.dir("third_party/droiddeck/proot-patches"))
     syncScript.set(root.file("tools/upstream-sync"))
     ndkDirectory.set(androidComponents.sdkComponents.ndkDirectory)
     ndkVersion.set(providers.gradleProperty("pagurus.ndkVersion"))
@@ -152,7 +160,7 @@ abstract class BuildFastPath : DefaultTask() {
 val buildFastPath = tasks.register<BuildFastPath>("buildFastPath") {
     val root = rootProject.layout.projectDirectory
     upstreamSources.set(root.dir("third_party/droiddeck/src"))
-    patches.from(root.dir("patches/droiddeck"))
+    patches.from(root.dir("third_party/droiddeck/patches"))
     syncScript.set(root.file("tools/upstream-sync"))
     compiler.set(providers.gradleProperty("pagurus.guestCompiler").orElse("aarch64-linux-gnu-gcc"))
     workDirectory.set(layout.buildDirectory.dir("fastpath/work"))
@@ -174,8 +182,7 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
-    implementation(project(":core"))
-    // Rootfs archives are .tar.xz (see rootfs/build.sh).
+    // Rootfs archives are .tar.xz (see guest/rootfs/build.sh).
     implementation(libs.commons.compress)
     implementation(libs.xz)
     testImplementation(libs.junit)

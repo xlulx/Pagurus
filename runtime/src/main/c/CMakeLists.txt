@@ -1,7 +1,5 @@
-# Native code for Pagurus. Built by the :runtime module (runtime/build.gradle.kts).
-#
-# The fast path and the native hook will be built here too. proot itself is
-# built by :runtime's buildProot task from third_party/droiddeck.
+# Pagurus' own native code. proot and the fast path are built by
+# runtime/build.gradle.kts from third_party/droiddeck.
 cmake_minimum_required(VERSION 3.22.1)
 project(pagurus_native C)
 
@@ -14,4 +12,4 @@ add_compile_options(-Wall -Wextra -Werror)
 # NDK r28+ already defaults to it; it is set here so it stays explicit.
 add_link_options(-Wl,-z,max-page-size=16384)
 
-add_library(pagurus SHARED pagurus/native_info.c)
+add_library(pagurus SHARED native_info.c)

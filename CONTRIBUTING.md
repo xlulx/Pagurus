@@ -20,8 +20,9 @@ For larger changes, open an issue first so we can agree on the approach.
 
 ## Code from other projects
 
-- Files under `third_party/` are never edited directly. Put each change in its
-  own patch file under `patches/`, with a short note at the top saying why.
+- Files under `third_party/<project>/src/` are never edited directly. Put each
+  change in its own patch file under `third_party/<project>/patches/`, with a
+  short note at the top saying why.
 - Keep the original copyright headers and update `THIRD_PARTY.md` and the
   project's `UPSTREAM` file.
 - Fixes that help the original project too should also be sent upstream.

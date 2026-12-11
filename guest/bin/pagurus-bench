@@ -16,7 +16,7 @@
 # tests, which download their packages once into PAGURUS_BENCH_DIR (default
 # ~/.cache/pagurus-bench) and then time an offline install. A test whose tool
 # is missing is skipped. Prints the results as JSON and saves them to
-# ~/pagurus-bench-DATE.json. Copy that file to bench/results/ in the Pagurus
+# ~/pagurus-bench-DATE.json. Copy that file to guest/bench/results/ in the Pagurus
 # repository to keep it.
 #
 # PAGURUS_BENCH_ONLY=name,... runs only those tests (used by the tests).

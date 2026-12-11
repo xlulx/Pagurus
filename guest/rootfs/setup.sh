@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Runs inside the new rootfs (from rootfs/build.sh), as root, once.
+# Runs inside the new rootfs (from build.sh), as root, once.
 #   setup.sh VERSION
 set -eu
 version=$1

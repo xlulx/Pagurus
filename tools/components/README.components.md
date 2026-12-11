@@ -13,7 +13,7 @@ by hand.
 
 ## Sources and licenses
 
-The rootfs is built from unmodified Debian packages (`rootfs/build.sh` in the
+The rootfs is built from unmodified Debian packages (`guest/rootfs/build.sh` in the
 Pagurus repository). Each package keeps its own license, listed in
 `/usr/share/doc/PACKAGE/copyright` inside the rootfs. The exact versions are
 in the release's `.packages.txt`; their source code is available from Debian,

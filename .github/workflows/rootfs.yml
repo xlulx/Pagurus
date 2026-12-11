@@ -62,7 +62,7 @@ jobs:
           arch-test arm64
 
       - name: Build
-        run: sudo rootfs/build.sh "$RUNNER_TEMP/out" "$VERSION"
+        run: sudo guest/rootfs/build.sh "$RUNNER_TEMP/out" "$VERSION"
 
       # Order matters: GitHub cannot create a release in an empty repository,
       # and the catalog should only point at a release that exists.
