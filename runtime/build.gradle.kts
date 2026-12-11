@@ -22,11 +22,9 @@ android {
         }
     }
 
-    // All native code (later: proot, the fast path, the native hook) is built
-    // from the top-level native/ directory.
     externalNativeBuild {
         cmake {
-            path = file("../native/CMakeLists.txt")
+            path = file("src/main/c/CMakeLists.txt")
             version = providers.gradleProperty("pagurus.cmakeVersion").get()
         }
     }

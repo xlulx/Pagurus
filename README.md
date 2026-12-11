@@ -82,12 +82,11 @@ signed APK, GitHub release. The release key lives only in the repository's
 
 ```
 app/          Application, navigation, UI
-runtime/      Rootfs, launchers (proot, fast path), processes
+runtime/      Rootfs, launchers (proot, fast path), processes, C code
 terminal/     Terminal emulator and its Compose wrapper
 agent/        Agent bridge, chat, permissions, conversations
 adb/          Device settings help, wireless debugging (Kadb)
 storage/      The Linux home folder in Android's file manager
-native/       C code (built by :runtime)
 rootfs/       Debian rootfs build (mmdebstrap) and overlay
 docs/         Design notes
 third_party/  Code from other projects, unmodified
