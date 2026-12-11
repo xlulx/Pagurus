@@ -229,8 +229,8 @@ fun ChatPane(
 }
 
 /**
- * A sent message slides to the top; the room below the last turn shrinks as the reply grows, so nothing above
- * moves. No following past the screen (↓ instead).
+ * The room below the last turn shrinks as the reply grows, so nothing above moves. No following past the screen (↓
+ * instead).
  */
 @Composable
 private fun ChatList(state: ChatState, items: List<ChatItem>, actions: ChatActions, modifier: Modifier = Modifier) {
@@ -751,7 +751,6 @@ private fun MessageBox(
     }
 }
 
-/** The files a message came with, each opening on a tap. */
 @Composable
 private fun AttachedFiles(paths: List<String>, actions: ChatActions, modifier: Modifier = Modifier) {
     FlowRow(
@@ -782,7 +781,6 @@ private fun AttachedFiles(paths: List<String>, actions: ChatActions, modifier: M
     }
 }
 
-/** A file the agent linked: its name and size, and buttons to open, share or save it. */
 @Composable
 private fun FileCard(path: String, actions: ChatActions) {
     val size by produceState<Long?>(null, path) { value = withContext(Dispatchers.IO) { actions.fileSize(path) } }
@@ -817,7 +815,6 @@ private fun FileCard(path: String, actions: ChatActions) {
     }
 }
 
-/** A physical keyboard's Enter sends and Shift+Enter breaks; the on-screen Enter always breaks. */
 internal fun sendsOnEnter(shift: Boolean, physicalKeyboard: Boolean): Boolean = physicalKeyboard && !shift
 
 private fun isPhysicalKeyboard(event: android.view.KeyEvent): Boolean =

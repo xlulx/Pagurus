@@ -6,7 +6,7 @@ import io.github.xlulx.pagurus.agent.AppToolResult
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 
-/** adb shell for the agent, through the app: the Linux environment never gets the key. */
+/** Through the app: the Linux environment never gets the key. */
 class DeviceTool(private val control: DeviceControl) : AppTool {
     override val name = NAME
 

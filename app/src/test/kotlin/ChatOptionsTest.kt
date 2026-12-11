@@ -142,7 +142,6 @@ class ChatOptionsTest {
         assertEquals(ChatOptions(), AppSettings.chatOptions(context))
         AppSettings.saveChatChoices(context, ChatOptions(), ChatOptions(model = "opus", effort = "max", permissionMode = PermissionMode.ACCEPT_EDITS))
         assertEquals(ChatOptions(model = "opus", effort = "max", permissionMode = PermissionMode.ACCEPT_EDITS), AppSettings.chatOptions(context))
-        // A conversation from a transcript runs with a full model name; changing its effort keeps the saved model.
         val opened = ChatOptions(model = "claude-haiku-5-5", effort = "medium")
         AppSettings.saveChatChoices(context, opened, opened.copy(effort = "low"))
         assertEquals(ChatOptions(model = "opus", effort = "low", permissionMode = PermissionMode.ACCEPT_EDITS), AppSettings.chatOptions(context))

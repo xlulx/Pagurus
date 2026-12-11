@@ -84,7 +84,6 @@ class HomeMoveTest {
 
     @Test
     fun `a move cut short goes on, and a finished one does not run again`() {
-        // Cut short: the project moved, its link was not fixed, the marker is missing.
         write(File(home, "project/a"), "a")
         link(File(home, "project/link"), "/root/project/a")
         write(File(root, ".claude/x"), "x")

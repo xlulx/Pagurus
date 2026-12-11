@@ -28,12 +28,11 @@ import androidx.compose.ui.unit.dp
 import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.runtime.DiskUsage
 
-/** One part of the device's storage: its colour in the bar and its line below it. */
 private class StoragePart(val label: Int, val bytes: Long, val color: Color)
 
 /**
- * The device's storage as one bar, Linux's parts first, and a line per part. Fixed colours, checked for colour
- * blindness against the card in both themes; the lines name every part, so colour is never the only key.
+ * Fixed colours, checked for colour blindness against the card in both themes; the lines name every part, so colour is
+ * never the only key.
  */
 @Composable
 fun StorageUsage(usage: DiskUsage?, enabled: Boolean, onCleanUp: () -> Unit) {

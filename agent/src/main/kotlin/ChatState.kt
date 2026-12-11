@@ -5,7 +5,6 @@ import org.json.JSONObject
 sealed interface ChatItem {
     val key: String
 
-    /** Set for what a subagent did inside the tool call with this id. */
     val parentToolUseId: String?
 
     data class UserMessage(
@@ -16,7 +15,6 @@ sealed interface ChatItem {
     ) : ChatItem {
         override val parentToolUseId: String? get() = null
 
-        /** Waits in Claude Code's queue for the agent's next step. */
         val queued: Boolean get() = sentWhileWorking && !delivered
     }
 
@@ -46,7 +44,6 @@ sealed interface ChatItem {
         override val parentToolUseId: String?,
     ) : ChatItem
 
-    /** A line from Claude Code itself, e.g. that the turn was interrupted or failed. */
     data class Notice(override val key: String, val text: String, val isError: Boolean) : ChatItem {
         override val parentToolUseId: String? get() = null
     }
@@ -56,28 +53,25 @@ enum class ToolState { RUNNING, DONE, FAILED, DENIED }
 
 enum class TaskStatus { PENDING, IN_PROGRESS, COMPLETED }
 
-/** A task of the agent's task list; [activeForm] is what it shows while in progress, e.g. "Running tests". */
 data class AgentTask(val id: String, val subject: String, val activeForm: String?, val status: TaskStatus)
 
 data class ChatState(
     val items: List<ChatItem> = emptyList(),
-    /** Permission requests waiting for the user, oldest first. */
+    /** Oldest first. */
     val permissions: List<AgentEvent.PermissionRequest> = emptyList(),
     val working: Boolean = false,
     val sessionId: String? = null,
-    /** Where Claude Code runs this conversation, once known (it resumes there). */
+    /** Claude Code resumes the conversation there. */
     val cwd: String? = null,
     val model: String? = null,
     val permissionMode: PermissionMode? = null,
     val effort: String? = null,
     val context: ContextUsage? = null,
     val tasks: List<AgentTask> = emptyList(),
-    /** Set when the usage limit was hit, until the next turn starts. */
     val rateLimited: AgentEvent.RateLimit? = null,
     val running: Boolean = true,
     private val nextKey: Int = 0,
 ) {
-    /** Shown entries: no subagent work, no empty finished thinking, no [HIDDEN_TOOLS] calls. */
     val topLevel: List<ChatItem>
         get() = items.filter {
             it.parentToolUseId == null &&
@@ -85,7 +79,6 @@ data class ChatState(
                 !(it is ChatItem.ToolCall && it.name in HIDDEN_TOOLS)
         }
 
-    /** The user sent [text] (queued by Claude Code while working); a task list that is all done goes away. */
     fun userSent(text: String): ChatState =
         add(ChatItem.UserMessage(key(), text, sentWhileWorking = working, delivered = false)).copy(
             working = true,
@@ -109,7 +102,6 @@ data class ChatState(
 
     internal fun toolDenied(toolUseId: String): ChatState = updateTool(toolUseId) { it.copy(state = ToolState.DENIED) }
 
-    /** A chat read back from session [id]'s transcript: nothing runs until the next message resumes it. */
     internal fun closed(id: String, model: String?, effort: String? = null, permissionMode: PermissionMode? = null): ChatState =
         finishStreaming().allDelivered().copy(
             working = false,
@@ -177,7 +169,6 @@ data class ChatState(
             val ended = finishStreaming().allDelivered().copy(working = false, permissions = emptyList(), running = false)
             if (event.code == 0) ended else ended.add(ChatItem.Notice(ended.key(), exitText(event), isError = true))
         }
-        // e.g. a model the account cannot use.
         is AgentEvent.ControlResponse -> if (event.error == null) this else add(ChatItem.Notice(key(), event.error, isError = true))
         is AgentEvent.Status,
         is AgentEvent.Output,
@@ -186,7 +177,6 @@ data class ChatState(
         -> this
     }
 
-    /** The task list after a task tool's [result]: TaskCreate, TaskUpdate, or the older TodoWrite. */
     private fun tasksAfter(result: AgentEvent.ToolResult): List<AgentTask> {
         if (result.isError) return tasks
         val tool = items.firstOrNull { it is ChatItem.ToolCall && it.toolUseId == result.toolUseId } as? ChatItem.ToolCall ?: return tasks
@@ -238,7 +228,6 @@ data class ChatState(
         else -> null
     }
 
-    /** The context after [turn], against the window of this conversation's model (or the largest one reported). */
     private fun contextAfter(turn: AgentEvent.TurnEnded): ContextUsage? {
         val tokens = turn.contextTokens ?: return null
         val window = turn.contextWindows[model] ?: turn.contextWindows.values.maxOrNull()
@@ -259,7 +248,6 @@ data class ChatState(
     private fun updateTool(toolUseId: String, change: (ChatItem.ToolCall) -> ChatItem.ToolCall): ChatState =
         copy(items = items.map { if (it is ChatItem.ToolCall && it.toolUseId == toolUseId) change(it) else it })
 
-    /** Appends to the streaming block of the same kind of [Delta.messageId], or starts one. */
     private fun appendDelta(delta: AgentEvent.Delta): ChatState {
         val index = items.indexOfLast { it.isStreaming(delta.messageId, delta.kind) }
         if (index < 0) {
@@ -277,7 +265,6 @@ data class ChatState(
         return copy(items = items.toMutableList().apply { set(index, updated) })
     }
 
-    /** Replaces the oldest streaming block of [block]'s kind with the finished block, or adds it. */
     private fun finish(message: AgentEvent.AssistantMessage, block: Block): ChatState {
         val parent = message.parentToolUseId
         return when (block) {
@@ -328,8 +315,7 @@ data class ChatState(
     }
 
     /**
-     * Claude Code puts some output in user-text tags (e.g. `<local-command-stdout>Set model to …`): shows what
-     * is inside, drops caveats meant for the model.
+     * Claude Code puts some output in user-text tags (e.g. `<local-command-stdout>`), with caveats meant for the model.
      */
     private fun noticeText(text: String): String? {
         if (text.contains("<local-command-caveat>")) return null
@@ -342,10 +328,9 @@ data class ChatState(
     }
 
     companion object {
-        /** Tools that keep the agent's task list; their calls show as [tasks], not as cards. */
         val TASK_TOOLS = setOf("TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TodoWrite")
 
-        /** Tools whose calls are not shown as cards: the task tools, and ToolSearch, which only loads other tools. */
+        /** ToolSearch only loads other tools. */
         val HIDDEN_TOOLS = TASK_TOOLS + "ToolSearch"
 
         private val CREATED_TASK = Regex("""Task #(\w+) created""")

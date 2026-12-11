@@ -12,7 +12,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
 class AgentChatTest {
-    /** A Claude Code that prints [fixture] after reading [linesIn] lines, saving them to [received]. */
     private class FakeClaude(val fixture: String, val linesIn: Int, val received: File) : GuestShell {
         val commands = CopyOnWriteArrayList<List<String>>()
         override fun start(command: List<String>): Process {
@@ -88,7 +87,6 @@ class AgentChatTest {
         }
     }
 
-    /** A Claude Code that prints [fixture] for its first message, then stays up until stdin closes. */
     private class StayingClaude(val fixture: String) : GuestShell {
         val commands = CopyOnWriteArrayList<List<String>>()
         val processes = CopyOnWriteArrayList<Process>()
@@ -115,7 +113,6 @@ class AgentChatTest {
         assertEquals("high", second[second.indexOf("--effort") + 1])
         assertEquals(sessionId, second[second.indexOf("--resume") + 1])
         assertTrue(shell.processes[0].waitFor(10, TimeUnit.SECONDS))
-        // The old process ending is not reported: the conversation goes on.
         assertTrue(chat.state.items.none { it is ChatItem.Notice })
         chat.close()
     }
@@ -209,7 +206,6 @@ class AgentChatTest {
         }
     }
 
-    /** Records the commands; Claude Code never starts. */
     private class NoClaude : GuestShell {
         val commands = CopyOnWriteArrayList<List<String>>()
         override fun start(command: List<String>): Process {

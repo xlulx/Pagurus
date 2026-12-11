@@ -3,10 +3,7 @@ package io.github.xlulx.pagurus.agent
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-/**
- * One conversation: starts Claude Code on the first message and resumes it with `--resume` after it exits.
- * Thread-safe; [onChange] runs under a lock and must not block.
- */
+/** Thread-safe; [onChange] runs under a lock and must not block. */
 class AgentChat(
     private val shell: GuestShell,
     options: ChatOptions = ChatOptions(),
@@ -29,7 +26,7 @@ class AgentChat(
     var options: ChatOptions = options
         private set
 
-    /** The id a new conversation starts with, kept until Claude Code reports it (a failed start reuses it). */
+    /** Kept until Claude Code reports it: a failed start reuses it. */
     private var newSessionId: String? = null
 
     /** Set when the effort changed while Claude Code ran: it takes effect when Claude Code starts again. */
@@ -52,7 +49,6 @@ class AgentChat(
         }
     }
 
-    /** Lets the tool run; with [forSession], Claude Code stops asking for calls like it this session. */
     fun allow(request: AgentEvent.PermissionRequest, forSession: Boolean = false) {
         update { it.permissionAnswered(request.requestId, allowed = true) }
         io.execute { write { session?.allow(request, forSession) } }
@@ -63,10 +59,7 @@ class AgentChat(
         io.execute { write { session?.deny(request, reason) } }
     }
 
-    /**
-     * Model and mode apply live; effort is only read at start, so Claude Code restarts with `--resume` at the
-     * next message outside a turn.
-     */
+    /** Effort is only read at start, so Claude Code restarts with `--resume` at the next message outside a turn. */
     fun setOptions(next: ChatOptions) {
         val previous = synchronized(lock) { options.also { options = next } }
         if (next.effort != previous.effort) restartForEffort = true
@@ -80,7 +73,7 @@ class AgentChat(
         }
     }
 
-    /** Where the conversation runs; null without a home. A new conversation gets its id here. */
+    /** Null without a home. A new conversation gets its id here. */
     fun folder(): String? = synchronized(lock) {
         val home = options.home ?: return null
         if (state.sessionId != null) state.cwd ?: home else harness.conversationFolder(home, newId())
@@ -112,7 +105,7 @@ class AgentChat(
         io.execute { old?.close() }
     }
 
-    /** Ends [running] without reporting it, so the next [start] takes the new effort. Runs on [io]. */
+    /** Runs on [io]. */
     private fun restart(running: AgentConnection) {
         synchronized(lock) {
             // Its exit is not news: the conversation goes on in the next process.
@@ -145,10 +138,6 @@ class AgentChat(
         }
     }
 
-    /**
-     * How to start Claude Code: resuming the conversation where it ran, or, with a home, a new one in its own
-     * folder.
-     */
     private fun startOptions(): ChatOptions {
         val home = options.home
         val resume = state.sessionId
@@ -164,7 +153,7 @@ class AgentChat(
 
     private fun newId(): String = newSessionId ?: java.util.UUID.randomUUID().toString().also { newSessionId = it }
 
-    /** Writes to Claude Code; a write to a process that has exited is reported by its Exited event. */
+    /** A write to an exited process is reported by its Exited event. */
     private inline fun write(block: () -> Unit) {
         try {
             block()
@@ -183,7 +172,7 @@ class AgentChat(
     }
 
     private companion object {
-        /** How long a restart waits for the old Claude Code to exit (it is stopped after 5 s). */
+        /** The old Claude Code is stopped after 5 s. */
         const val RESTART_WAIT_MS = 7_000L
     }
 

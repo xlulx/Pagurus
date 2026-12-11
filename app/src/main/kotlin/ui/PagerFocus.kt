@@ -12,7 +12,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import kotlinx.coroutines.flow.drop
 
-/** Drops focus and closes the keyboard when [pager] leaves a page, so typing can't go on in a page off screen. */
+/** So typing can't go on in a page off screen. */
 @Composable
 fun ReleaseFocusOnPageChange(pager: PagerState) {
     val focus = LocalFocusManager.current
@@ -28,7 +28,7 @@ fun ReleaseFocusOnPageChange(pager: PagerState) {
     }
 }
 
-/** Keeps focus out of [page] while it isn't [pager]'s current page; pages off screen stay composed. */
+/** Pages off screen stay composed. */
 fun Modifier.pagerPageFocus(pager: PagerState, page: Int): Modifier = this
     .focusProperties { onEnter = { if (page != pager.currentPage) cancelFocusChange() } }
     .focusGroup()

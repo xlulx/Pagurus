@@ -15,7 +15,6 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import kotlin.random.Random
 
-/** Downloads from a local HTTP server that can honour or ignore Range requests. */
 class DownloaderTest {
     @get:Rule val tmp = TemporaryFolder()
 

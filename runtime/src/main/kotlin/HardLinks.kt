@@ -28,10 +28,7 @@ object HardLinks {
         folder(rootfs).mkdirs()
     }
 
-    /**
-     * Deletes the hidden files no link in [homes] leads to, as after an update replaced the rest of the rootfs.
-     * Deletes nothing if a folder could not be read. Returns how many went.
-     */
+    /** Deletes nothing if a folder could not be read. */
     fun removeUnreferenced(rootfs: File, homes: List<File>): Int = try {
         unreferenced(rootfs, homes)
     } catch (e: IOException) {

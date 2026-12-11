@@ -5,7 +5,7 @@ import com.flyfishxu.kadb.cert.OkioFilePrivateKeyStore
 import okio.Path.Companion.toOkioPath
 import java.io.File
 
-/** The app's adb key. It stays in app-private storage, outside the Linux environment. */
+/** Stays in app-private storage, outside the Linux environment. */
 object AdbKey {
     fun file(filesDir: File) = File(filesDir, "adb/adbkey.pem")
 

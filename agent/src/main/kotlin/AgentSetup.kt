@@ -28,10 +28,6 @@ internal class AgentSetup(private val shell: GuestShell) {
 
     fun signOut(onLine: (String) -> Unit = {}): Int = run(ClaudeCode.signOutCommand, onLine)
 
-    /**
-     * Starts sign-in: [onUrl] gets the page to open; the page completes sign-in or shows a code for
-     * [SignIn.submitCode].
-     */
     fun signIn(onUrl: (String) -> Unit, onLine: (String) -> Unit = {}): SignIn =
         SignIn(shell.start(ClaudeCode.signInCommand), onUrl, onLine)
 
@@ -68,7 +64,7 @@ internal class AgentSetup(private val shell: GuestShell) {
             flush()
         }, "agent-sign-in").apply { isDaemon = true; start() }
 
-        /** Passes the code shown by claude.ai, for when it does not reach Claude Code by itself. */
+        /** For when the code shown by claude.ai does not reach Claude Code by itself. */
         override fun submitCode(code: String) {
             val writer = process.outputStream.bufferedWriter()
             writer.write(code.trim())

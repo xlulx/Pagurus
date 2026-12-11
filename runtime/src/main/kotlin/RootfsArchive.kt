@@ -12,14 +12,13 @@ import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 
 object RootfsArchive {
-    /** What [extract] did. [skipped] lists entries it refused or could not create, with why. */
     data class Result(val entries: Int, val skipped: List<String>)
 
     fun interface Progress {
         fun onEntries(count: Int)
     }
 
-    /** Sets a file's mode with its set-user-ID and set-group-ID bits, which Java's file API cannot. */
+    /** Java's file API cannot set the set-user-ID and set-group-ID bits. */
     fun interface Chmod {
         fun chmod(path: String, mode: Int)
     }
@@ -30,9 +29,6 @@ object RootfsArchive {
     private const val MODE_BITS = 0b111_111_111_111
 
     /**
-     * Unpacks the xz-compressed tar [archive] into [destination], which should be
-     * empty or missing.
-     *
      * - Entries that would land outside [destination] (`../`, absolute paths) are skipped.
      * - Symlinks are created last, so no entry is ever written through one.
      *   Their targets are kept as they are: they are resolved inside the guest.

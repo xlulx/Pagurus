@@ -9,9 +9,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** Runs AgentSession against a script that prints a recorded session. */
 class AgentSessionTest {
-    /** Prints [fixture] after reading [linesIn] lines of stdin into [received]. */
     private fun shell(fixture: String, linesIn: Int, received: File, exit: Int = 0) = GuestShell { command ->
         assertEquals(ClaudeCode.chatCommand(ChatOptions()), command)
         val script = buildString {

@@ -29,7 +29,6 @@ import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.agent.ChatOptions
 import io.github.xlulx.pagurus.agent.PermissionMode
 
-/** Effort applies from the next message; with [warnBeforeBypass], "Accept everything" asks first. */
 @Composable
 fun ChatOptionsPanel(options: ChatOptions, onChange: (ChatOptions) -> Unit, warnBeforeBypass: Boolean = false) {
     var confirmingBypass by remember { mutableStateOf(false) }
@@ -115,13 +114,11 @@ private fun RadioRow(name: String, hint: String?, selected: Boolean, onSelect: (
     }
 }
 
-/** A full name maps to the alias it contains. */
 internal fun modelChoice(model: String?): String? = when {
     model == null || model in AppSettings.AGENT_MODELS -> model
     else -> AppSettings.AGENT_MODELS.firstOrNull { it != null && model.contains(it) }
 }
 
-/** "claude-sonnet-5-5" → "Sonnet 5.5". */
 internal fun modelLabel(chosen: String?, reported: String?): String? {
     val model = chosen ?: reported ?: return null
     if (model in AppSettings.AGENT_MODELS) return model.replaceFirstChar { it.uppercase() }

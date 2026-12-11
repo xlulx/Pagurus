@@ -11,11 +11,10 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 
-/** File helpers that are safe on a Linux rootfs, which is full of symlinks. */
 object FileTrees {
     /**
-     * Deletes [root] without following symlinks: a rootfs holds absolute links (e.g. `etc/mtab ->
-     * /proc/self/mounts`) that [File.deleteRecursively] would follow out of it.
+     * A rootfs holds absolute links (e.g. `etc/mtab -> /proc/self/mounts`) that [File.deleteRecursively] would follow
+     * out of it.
      */
     fun deleteRecursively(root: File) {
         val path = root.toPath()

@@ -22,13 +22,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** The agent the app offers; the only one so far. */
 val defaultAgent: AgentHarness get() = ClaudeCode
 
 enum class AgentBusy { CHECKING, INSTALLING, SIGNING_IN, SIGNING_OUT }
 
 data class AgentUiState(
-    /** Null until checked, or while there is no Linux environment. */
     val status: AgentStatus? = null,
     val busy: AgentBusy? = null,
     val lastLine: String? = null,
@@ -49,7 +47,6 @@ class AgentController(
     var state by mutableStateOf(AgentUiState())
         private set
 
-    /** Call when the Linux environment changes. */
     fun refresh() {
         if (environment.installer.installed() == null) {
             state = AgentUiState()

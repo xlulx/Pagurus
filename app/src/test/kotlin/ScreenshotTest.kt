@@ -21,7 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Saves screenshots of the main screens to $PAGURUS_SCREENSHOTS (a directory) for design reviews. */
+/** For design reviews: saved to the directory $PAGURUS_SCREENSHOTS. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -35,7 +35,6 @@ class ScreenshotTest {
         File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    /** The tab labelled [text]: in the bottom bar, or else the highest one (the settings tabs). */
     private fun tab(text: String, bar: Boolean): SemanticsNodeInteraction {
         val matcher = hasText(text) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
         val nodes = compose.onAllNodes(matcher).fetchSemanticsNodes()

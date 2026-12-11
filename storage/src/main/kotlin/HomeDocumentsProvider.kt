@@ -16,7 +16,6 @@ import io.github.xlulx.pagurus.runtime.LinuxEnvironment
 import io.github.xlulx.pagurus.runtime.RootfsInstaller
 import java.io.FileNotFoundException
 
-/** The Linux home folder in Android's file manager and in other apps' file pickers. Absent until Linux is installed. */
 class HomeDocumentsProvider : DocumentsProvider() {
     override fun onCreate(): Boolean = true
 
@@ -133,7 +132,6 @@ class HomeDocumentsProvider : DocumentsProvider() {
 
         fun authority(context: Context) = "${context.packageName}.documents"
 
-        /** Linux was installed, replaced or removed: file managers show or hide the folder. */
         fun rootsChanged(context: Context) {
             context.contentResolver.notifyChange(DocumentsContract.buildRootsUri(authority(context)), null)
         }
@@ -145,7 +143,7 @@ class HomeDocumentsProvider : DocumentsProvider() {
             return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
         }
 
-        /** Some apps give the type apart from a name without an extension; a name with one stays (main.py). */
+        /** Some apps give the type apart from a name without an extension. */
         private fun withExtension(name: String, mimeType: String): String {
             if (name.substringAfterLast('.', "").isNotEmpty()) return name
             val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType) ?: return name

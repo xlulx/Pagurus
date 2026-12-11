@@ -2,9 +2,8 @@ package io.github.xlulx.pagurus.runtime
 
 import java.io.File
 
-/** Files in the rootfs that follow the device and are rewritten at every start. */
+/** Rewritten at every start. */
 object GuestFiles {
-    /** Used when Android reports no DNS servers (e.g. no network yet). */
     val FALLBACK_DNS = listOf("1.1.1.1", "8.8.8.8")
 
     fun resolvConf(servers: List<String>): String {
@@ -12,10 +11,7 @@ object GuestFiles {
         return (usable.ifEmpty { FALLBACK_DNS }).joinToString("") { "nameserver $it\n" } + "options timeout:2\n"
     }
 
-    /**
-     * Writes /etc/resolv.conf; a symlink there is replaced, not followed. Renamed into place, as running programs
-     * reread it when it changes.
-     */
+    /** A symlink there is replaced, not followed. Renamed into place: running programs reread it when it changes. */
     @Synchronized
     fun writeResolvConf(rootfs: File, servers: List<String>) {
         val file = File(rootfs, "etc/resolv.conf")
@@ -27,11 +23,11 @@ object GuestFiles {
             java.nio.file.StandardCopyOption.ATOMIC_MOVE)
     }
 
-    /** Installs a tool as /usr/local/bin/[name] when it changed; a symlink there is replaced. */
+    /** A symlink there is replaced. */
     fun installTool(rootfs: File, name: String, content: ByteArray) =
         installFile(File(rootfs, "usr/local/bin/$name"), content, executable = true)
 
-    /** Writes [content] at [guestPath] (absolute) when it changed; a symlink there is replaced. */
+    /** A symlink there is replaced. */
     fun writeFile(rootfs: File, guestPath: String, content: ByteArray) =
         installFile(File(rootfs, guestPath.removePrefix("/")), content, executable = false)
 

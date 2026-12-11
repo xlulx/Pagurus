@@ -27,8 +27,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Pairs with wireless debugging. The pairing dialog closes when the user leaves Settings, so the code is entered
- * in this service's notification, and the service keeps the app alive meanwhile.
+ * The pairing dialog closes when the user leaves Settings, so the code is entered in this service's notification, and
+ * the service keeps the app alive meanwhile.
  */
 class PairingService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

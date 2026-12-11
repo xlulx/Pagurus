@@ -16,7 +16,7 @@ class TerminalTab internal constructor(val id: Int, val session: TerminalSession
     val title: String get() = session.title?.takeIf { it.isNotBlank() } ?: "bash"
 }
 
-/** Outlive the activity; the service keeps them alive. Main thread only. */
+/** Main thread only. Outlives the activity: the service keeps the sessions. */
 object TerminalTabs {
     private val _tabs = MutableStateFlow<List<TerminalTab>>(emptyList())
     val tabs: StateFlow<List<TerminalTab>> = _tabs.asStateFlow()
@@ -81,7 +81,6 @@ object TerminalTabs {
         }
 
         override fun onSessionFinished(finishedSession: TerminalSession) {
-            // The shell exited (e.g. "exit"): close its tab, as most terminals do.
             remove(finishedSession)
         }
 

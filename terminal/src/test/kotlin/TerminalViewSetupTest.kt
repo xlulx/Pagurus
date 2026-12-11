@@ -10,7 +10,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.lang.reflect.Proxy
 
-/** Sets up the terminal view the way the screen does. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class TerminalViewSetupTest {
@@ -25,7 +24,6 @@ class TerminalViewSetupTest {
         onZoom = {},
     )
 
-    /** A session client that does nothing; the session never starts a process here. */
     private val sessionClient = Proxy.newProxyInstance(
         TerminalSessionClient::class.java.classLoader, arrayOf(TerminalSessionClient::class.java),
     ) { _, _, _ -> null } as TerminalSessionClient

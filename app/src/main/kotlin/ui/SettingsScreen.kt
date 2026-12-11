@@ -219,7 +219,6 @@ fun SettingsRoute(
     )
 }
 
-/** Developer options, scrolled to Wireless debugging where Settings supports that. */
 private fun openWirelessDebugging(context: Context) {
     context.startActivity(
         Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
@@ -466,7 +465,6 @@ private enum class LinuxAction { RESET, REMOVE }
 
 private val Busy.isBackup get() = this is Busy.BackingUp || this is Busy.Restoring
 
-/** Back up and restore the home folder; Linux must be installed. */
 @Composable
 fun BackupSection(linux: LinuxUiState, actions: LinuxActions) {
     var confirming by rememberSaveable { mutableStateOf(false) }
@@ -491,7 +489,6 @@ fun BackupSection(linux: LinuxUiState, actions: LinuxActions) {
     }
 }
 
-/** Closes itself before [onConfirm]. */
 @Composable
 private fun ConfirmDialog(title: String, body: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
@@ -551,7 +548,6 @@ fun SharedStorageRow(enabled: Boolean, granted: Boolean, onEnabled: (Boolean) ->
     }
 }
 
-/** [status] is null while unknown. */
 @Composable
 fun FastPathRow(enabled: Boolean, status: FastPathStatus?, onEnabled: (Boolean) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

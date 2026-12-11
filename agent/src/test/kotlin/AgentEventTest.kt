@@ -90,7 +90,6 @@ class AgentEventTest {
         assertEquals(AgentEvent.Output("Error: not logged in"), AgentEvent.parse("Error: not logged in"))
         assertEquals(AgentEvent.Output("{broken"), AgentEvent.parse("{broken"))
         assertEquals(AgentEvent.Ignored("something_new"), AgentEvent.parse("""{"type":"something_new"}"""))
-        // A known type with an unexpected shape is ignored, not fatal.
         assertEquals(AgentEvent.Ignored("assistant"), AgentEvent.parse("""{"type":"assistant","message":42}"""))
         // Recorded from a set_permission_mode request with a bad mode.
         val error = AgentEvent.parse(
@@ -177,7 +176,6 @@ class AgentEventTest {
         assertFalse(asRoot, asRoot.contains("dangerously"))
         val asUser = ClaudeCode.chatCommand(ChatOptions(permissionMode = PermissionMode.BYPASS, bypassAllowed = true)).joinToString(" ")
         assertTrue(asUser, asUser.contains("--permission-mode bypassPermissions --allow-dangerously-skip-permissions"))
-        // Allowed later in the session, whatever it starts with.
         val manual = ClaudeCode.chatCommand(ChatOptions(bypassAllowed = true)).joinToString(" ")
         assertTrue(manual, manual.contains("--permission-mode manual --allow-dangerously-skip-permissions"))
     }
@@ -213,7 +211,6 @@ class AgentEventTest {
 
     private fun assertJsonEquals(expected: JSONObject, actual: JSONObject) = assertEquals(canonical(expected), canonical(actual))
 
-    /** JSON with sorted keys, to compare objects whatever their key order. */
     private fun canonical(value: Any?): String = when (value) {
         is JSONObject -> value.keys().asSequence().sorted().joinToString(",", "{", "}") { "\"$it\":" + canonical(value.get(it)) }
         is org.json.JSONArray -> (0 until value.length()).joinToString(",", "[", "]") { canonical(value.get(it)) }

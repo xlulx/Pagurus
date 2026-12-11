@@ -66,7 +66,6 @@ class AppToolTest {
         assertFalse(settings.has("permissions"))
     }
 
-    /** Reads initialize, prints one tools/call request, reads the answer, exits. */
     private fun shell(received: File) = GuestShell {
         val call = Fixtures.output("app-tool").first { it.contains("\"tools/call\"") }.replace("'", "'\\''")
         ProcessBuilder(

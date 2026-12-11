@@ -27,9 +27,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * Keeps terminals and the agent running in the background. It runs only while a terminal is open or the agent works,
- * and, while its notification can be shown, holds a wake lock: without it, Android suspends the CPU once the screen
- * is off. The notification shows what runs; without it, nothing keeps running unseen.
+ * Runs only while a terminal is open or the agent works. While its notification can be shown it holds a wake lock:
+ * without it, Android suspends the CPU once the screen is off. Without the notification, nothing keeps running unseen.
  */
 class SessionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -143,14 +142,12 @@ class SessionService : Service() {
 
         @Volatile private var running = false
 
-        /** Whether the session notification can be shown: the app's notifications and its channel are on. */
         fun notificationsShown(context: Context): Boolean {
             val manager = NotificationManagerCompat.from(context)
             val channel = manager.getNotificationChannel(CHANNEL_ID)
             return manager.areNotificationsEnabled() && channel?.importance != NotificationManager.IMPORTANCE_NONE
         }
 
-        /** The notification permission may have changed: a running service takes or drops its wake lock. */
         fun refresh(context: Context) {
             if (running) context.startService(Intent(context, SessionService::class.java))
         }

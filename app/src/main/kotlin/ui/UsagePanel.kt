@@ -47,7 +47,7 @@ import kotlin.math.roundToInt
 data class AccountUsage(val windows: List<UsageWindow>, val updatedAt: Long) {
     val fullest: Double get() = windows.mapNotNull { it.utilization }.maxOrNull() ?: 0.0
 
-    /** At [now]: windows past their reset are empty, though no report says so yet (reports come only with a turn). */
+    /** Windows past their reset are empty, though no report says so yet: reports come only with a turn. */
     fun at(now: Long): AccountUsage = copy(
         windows = windows.map { window ->
             val resetsAt = window.resetsAtEpochSeconds

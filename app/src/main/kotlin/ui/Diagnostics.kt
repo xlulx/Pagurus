@@ -32,8 +32,8 @@ import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
 /**
- * The diagnostics file: what it takes to understand a problem report. It never holds conversations, file contents,
- * the home folder's listing, environment variables, the adb key or account details.
+ * Never holds conversations, file contents, the home folder's listing, environment variables, the adb key or account
+ * details.
  */
 object Diagnostics {
     const val MIME_TYPE = "text/plain"
@@ -51,17 +51,16 @@ object Diagnostics {
         }
     }.trimEnd() + "\n"
 
-    /** Whether Claude Code is there and signed in; not how or as whom. */
+    /** Not how or as whom. */
     fun agentLines(status: AgentStatus?): List<String> = when {
         status == null -> listOf("not checked")
         !status.installed -> listOf("not installed")
         else -> listOf("version: ${status.version ?: "unknown"}", "signed in: ${status.signedIn}")
     }
 
-    /** The last [max] lines of [text]. */
     fun tail(text: String, max: Int): List<String> = text.trimEnd().lines().takeLast(max)
 
-    /** Runs the self-test and reads the app's log: up to a few minutes. */
+    /** Up to a few minutes. */
     fun collect(context: Context, environment: LinuxEnvironment, agent: AgentStatus?): String = render(
         listOf(
             Section("Pagurus", app()),
@@ -133,7 +132,6 @@ object Diagnostics {
         listOf("cannot read: ${e.message}")
     }
 
-    /** Output and exit code, or null when [process] did not finish in [seconds]. */
     private fun run(process: Process, seconds: Long): Pair<String, Int?> {
         process.outputStream.close()
         val output = StringBuilder()
@@ -160,7 +158,7 @@ class DiagnosticsController(
     var state by mutableStateOf(DiagnosticsUiState())
         private set
 
-    /** Set by [rememberDiagnostics]: the system's "save as" for a file with this name. */
+    /** Set by [rememberDiagnostics]. */
     internal var pickTarget: (String) -> Unit = {}
 
     /** Set by [rememberDiagnostics]. */

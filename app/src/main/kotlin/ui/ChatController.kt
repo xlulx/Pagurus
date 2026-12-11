@@ -61,7 +61,7 @@ data class ChatActions(
     val deleteConversation: (String) -> Unit = {},
     val attach: () -> Unit = {},
     val removeAttachment: (Int) -> Unit = {},
-    /** Size of a file the agent linked, by its guest path; null when it is not there. Blocking. */
+    /** Blocking. */
     val fileSize: (String) -> Long? = { null },
     val openFile: (String) -> Unit = {},
     val shareFile: (String) -> Unit = {},
@@ -136,7 +136,6 @@ class ChatController private constructor(private val context: Context) {
 
     val pendingAttachments: List<PendingAttachment> get() = attachments[state.sessionId.orEmpty()].orEmpty()
 
-    /** True while attached files are copied into the conversation's folder. */
     var attaching by mutableStateOf(false)
         private set
 
@@ -217,7 +216,7 @@ class ChatController private constructor(private val context: Context) {
         }
     }
 
-    /** Returns the file's path in the guest. Runs on [io]. */
+    /** Runs on [io]. */
     private fun copyAttachment(dir: String, file: PendingAttachment): String {
         val rootfs = rootfs()
         val name = Attachments.uniqueName(file.name) { File(rootfs, "$dir/$it".removePrefix("/")).exists() }
@@ -226,10 +225,7 @@ class ChatController private constructor(private val context: Context) {
         return "$dir/$name"
     }
 
-    /**
-     * Copies the agent's file at [path] out of the rootfs, so other apps get that file and nothing else of the
-     * Linux environment, then hands it to [use] on the main thread.
-     */
+    /** Copied out of the rootfs, so other apps get that file and nothing else of the Linux environment. */
     private fun export(path: String, use: (Uri, String, String) -> Unit) {
         io.execute {
             val name = path.substringAfterLast('/')
@@ -264,7 +260,6 @@ class ChatController private constructor(private val context: Context) {
         context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    /** Writes the agent's file at [path] to [target], a document the user created. */
     fun saveFile(path: String, target: Uri) {
         io.execute {
             val name = path.substringAfterLast('/')
@@ -357,7 +352,6 @@ class ChatController private constructor(private val context: Context) {
         FileTrees.deleteRecursively(File(rootfs, harness.conversationFolder(home, id).removePrefix("/")))
     }
 
-    /** Changes the conversation on screen; what changed is also what new conversations start with. */
     private fun changeOptions(next: ChatOptions) {
         if (next.permissionMode == PermissionMode.BYPASS && !bypassWarned) {
             AppSettings.setBypassWarned(context)

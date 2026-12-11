@@ -7,7 +7,6 @@ import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 
-/** Builds small .tar.xz archives for tests, entry by entry. */
 class TestArchive {
     private val bytes = ByteArrayOutputStream()
     private val tar = TarArchiveOutputStream(XZCompressorOutputStream(bytes)).apply {
@@ -51,7 +50,6 @@ class TestArchive {
     fun writeTo(file: File): File = file.apply { writeBytes(bytes()) }
 
     companion object {
-        /** The smallest archive [RootfsInstaller] accepts as a rootfs. */
         fun minimalRootfs(marker: String = "1") = TestArchive()
             .dir("./")
             .dir("./usr/bin")

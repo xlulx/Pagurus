@@ -18,7 +18,6 @@ object Fixtures {
 
     fun events(name: String): List<AgentEvent> = output(name).map(AgentEvent::parse)
 
-    /** Replays [name]: the user's messages as the app adds them, then Claude Code's events. */
     fun replay(name: String, allow: Boolean = true): ChatState {
         var state = ChatState()
         val messages = input(name).map { org.json.JSONObject(it) }.filter { it.getString("type") == "user" }

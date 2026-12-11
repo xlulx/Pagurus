@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.dp
 
 data class Segment(val label: String, val icon: Int? = null)
 
-/** [fill] spreads the tabs over the width. */
 @Composable
 fun SegmentedTabs(
     segments: List<Segment>,

@@ -4,31 +4,22 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
 data class ChatOptions(
-    /** A model alias such as "sonnet", or a full model name; null for Claude Code's default. */
     val model: String? = null,
     val permissionMode: PermissionMode = PermissionMode.MANUAL,
-    /** One of [AgentHarness.efforts]; null for the model's default. Only taken at start. */
+    /** Only taken at start. */
     val effort: String? = null,
     val resume: String? = null,
     val appendSystemPrompt: String? = null,
-    /**
-     * Whether [PermissionMode.BYPASS] may be used: Claude Code refuses it as root, so only where the agent runs as a
-     * user. Otherwise bypass starts as [PermissionMode.MANUAL].
-     */
+    /** Claude Code refuses [PermissionMode.BYPASS] as root; without this, bypass starts as [PermissionMode.MANUAL]. */
     val bypassAllowed: Boolean = false,
-    /** The guest user's home; with it, each conversation runs in its own folder ([AgentHarness.conversationFolder]). */
     val home: String? = null,
     val sessionId: String? = null,
-    /** Where Claude Code runs, made if missing; null for the guest's default. */
     val cwd: String? = null,
-    /** Served by the app; Claude Code asks the user before each call as for its own tools. */
+    /** Claude Code asks the user before each call, as for its own tools. */
     val appTools: List<AppTool> = emptyList(),
 )
 
-/**
- * A running Claude Code: writes [AgentInput] lines and parses its output on a reader thread; the last event is
- * always [AgentEvent.Exited].
- */
+/** The last event is always [AgentEvent.Exited]. */
 internal class AgentSession private constructor(
     private val process: Process,
     private val onEvent: (AgentEvent) -> Unit,
@@ -38,7 +29,6 @@ internal class AgentSession private constructor(
     private val requestIds = AtomicInteger()
     private val toolServer = appTools.takeIf { it.isNotEmpty() }?.let(::AppToolServer)
 
-    /** Non-JSON lines, kept to explain an unexpected exit. */
     private val lastOutput = ArrayDeque<String>()
 
     private val reader = Thread({
@@ -85,7 +75,7 @@ internal class AgentSession private constructor(
 
     override fun setModel(model: String?) = write(AgentInput.setModel(nextRequestId(), model))
 
-    /** Ends the session: closes stdin, which makes Claude Code exit, and stops it if it does not. */
+    /** Closing stdin makes Claude Code exit; it is stopped if it does not. */
     override fun close() {
         runCatching { synchronized(writer) { writer.close() } }
         if (!reader.isAlive) return
@@ -99,7 +89,7 @@ internal class AgentSession private constructor(
 
     private fun nextRequestId() = "pagurus-${requestIds.incrementAndGet()}"
 
-    /** Answers on a thread of its own, since a tool may take a while. Claude Code has asked the user already. */
+    /** On its own thread, since a tool may take a while. Claude Code has asked the user already. */
     private fun serve(event: AgentEvent.McpMessage) {
         val server = toolServer?.takeIf { event.server == AppTools.SERVER } ?: AppToolServer(emptyList())
         Thread({
@@ -115,7 +105,6 @@ internal class AgentSession private constructor(
         }, "agent-app-tool").apply { isDaemon = true }.start()
     }
 
-    /** Writes one line. Throws IOException when Claude Code has exited. */
     private fun write(line: String) {
         synchronized(writer) {
             writer.write(line)

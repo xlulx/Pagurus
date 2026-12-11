@@ -70,7 +70,6 @@ class AttachmentsTest {
         val error = assertThrows(IOException::class.java) {
             Attachments.copy(shell, File(dir, "blocked/attachments").path, "a.txt", "x".byteInputStream())
         }
-        // The shell's own words, whatever they are, rather than only its exit code.
         assertNotEquals("exit 1", error.message)
         assertTrue(error.message!!.isNotBlank())
     }

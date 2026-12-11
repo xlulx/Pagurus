@@ -9,12 +9,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/**
- * Runs AgentSetup against shell scripts that print what Claude Code 2.1 prints, instead of a real Linux
- * environment.
- */
+/** The scripts print what Claude Code 2.1 prints. */
 class AgentSetupTest {
-    /** A shell that answers each Claude Code command with a script. */
     private class FakeShell(private val scripts: Map<List<String>, String>) : GuestShell {
         val started = CopyOnWriteArrayList<List<String>>()
         override fun start(command: List<String>): Process {
@@ -43,7 +39,6 @@ class AgentSetupTest {
         val signedOut = AgentStatus.parse("PAGURUS_AGENT_VERSION 2.1.333 (Claude Code)\n{\"loggedIn\": false}\n")
         assertTrue(signedOut.installed)
         assertFalse(signedOut.signedIn)
-        // A Claude Code that prints no JSON is installed but not known to be signed in.
         assertEquals(AgentStatus(true, "2.1.333 (Claude Code)"), AgentStatus.parse("PAGURUS_AGENT_VERSION 2.1.333 (Claude Code)\n"))
     }
 

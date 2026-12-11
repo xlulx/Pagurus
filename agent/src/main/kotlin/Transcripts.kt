@@ -7,25 +7,23 @@ import java.io.File
 
 data class SessionSummary(
     val id: String,
-    /** Its title, or the start of its first message. */
     val title: String,
     val lastActivity: Long,
 )
 
 /**
- * Conversations from Claude Code's transcripts (`~/.claude/projects/<cwd>/<id>.jsonl`); the app keeps no copy.
- * Undocumented format, read leniently, in file order (rewound branches show too).
+ * Claude Code's transcripts (`~/.claude/projects/<cwd>/<id>.jsonl`): undocumented, read leniently, in file order
+ * (rewound branches show too). The app keeps no copy.
  */
 internal object Transcripts {
     fun directory(rootfs: File, home: String, cwd: String = home): File =
         File(rootfs, "${home.removePrefix("/")}/.claude/projects/${projectKey(cwd)}")
 
-    /** Each conversation's own folder, where it runs: `~/agents/<id>`. Deleted with the conversation. */
     fun folder(home: String, id: String): String = "$home/$FOLDERS/$id"
 
     fun isSessionId(id: String): Boolean = SESSION_FILE.matches("$id.jsonl")
 
-    /** Where [id]'s transcript is: its folder's project, or the home's (conversations from before folders). */
+    /** Its folder's project, or the home's for conversations from before folders. */
     fun directoryOf(rootfs: File, home: String, id: String): File? =
         listOf(directory(rootfs, home, folder(home, id)), directory(rootfs, home)).firstOrNull { File(it, "$id.jsonl").isFile }
 
@@ -44,10 +42,9 @@ internal object Transcripts {
         return (list(directory(rootfs, home)) + inFolders).sortedByDescending { it.lastActivity }
     }
 
-    /** Claude Code's name for a working directory: every character but letters and digits becomes '-'. */
+    /** Claude Code's name for a working directory. */
     fun projectKey(cwd: String): String = cwd.replace(NOT_ALPHANUMERIC, "-")
 
-    /** Conversations without a message are left out. */
     fun list(directory: File): List<SessionSummary> {
         val files = directory.listFiles { file -> file.isFile && SESSION_FILE.matches(file.name) } ?: return emptyList()
         return files.mapNotNull(::summary).sortedByDescending { it.lastActivity }
@@ -97,7 +94,7 @@ internal object Transcripts {
         return File(directory, "$id.jsonl").delete()
     }
 
-    /** Sets [id]'s title as Claude Code does: a `custom-title` line appended to the transcript. */
+    /** As Claude Code does: a `custom-title` line appended to the transcript. */
     fun rename(directory: File, id: String, title: String): Boolean {
         if (!SESSION_FILE.matches("$id.jsonl")) return false
         val file = File(directory, "$id.jsonl")
@@ -142,7 +139,7 @@ internal object Transcripts {
         return state.closed(id, model, effort, mode)
     }
 
-    /** What the user typed, or null for tool results, notices and command output (also user lines). */
+    /** Tool results, notices and command output are user lines too. */
     private fun userPrompt(json: JSONObject): String? {
         if (json.optString("type") != "user" || json.optBoolean("isMeta") || json.optBoolean("isSidechain")) return null
         val message = json.optJSONObject("message") ?: return null

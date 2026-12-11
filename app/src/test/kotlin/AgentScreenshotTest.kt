@@ -45,7 +45,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
-/** Saves the agent pane's setup steps to $PAGURUS_SCREENSHOTS; skipped when it is not set. */
+/** Skipped unless $PAGURUS_SCREENSHOTS is set. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -86,7 +86,6 @@ class AgentScreenshotTest {
         File(dir, "agent-5-chat.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    /** A turn in progress with a queued message, and text being typed. */
     @Test fun queued() {
         assumeTrue(dir != null)
         var state = ChatState().userSent("The tests fail, can you fix them?")
@@ -119,7 +118,6 @@ class AgentScreenshotTest {
         File(dir, "agent-7-empty.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    /** The ⋮ menu, then the conversation list in place of the chat, with a working and an unseen conversation. */
     @Test fun conversations() {
         assumeTrue(dir != null)
         val now = System.currentTimeMillis()
@@ -155,7 +153,6 @@ class AgentScreenshotTest {
         )
     }
 
-    /** The model, effort and permissions sheet. */
     @Test fun optionsSheet() {
         assumeTrue(dir != null)
         compose.setContent {
@@ -167,7 +164,6 @@ class AgentScreenshotTest {
         save("agent-10-options")
     }
 
-    /** The usage panel. */
     @Test fun usagePanel() {
         assumeTrue(dir != null)
         val state = sampleChat().reduce(AgentEvent.TurnEnded("success", false, null, "s1", 1, 310_000, mapOf("claude-sonnet-5-5" to 1_000_000L)))
@@ -177,7 +173,6 @@ class AgentScreenshotTest {
         save("agent-11-usage")
     }
 
-    /** A reply in Markdown: headings, lists, inline code, a code block and a table. */
     @Test fun markdown() {
         assumeTrue(dir != null)
         compose.setContent { PagurusTheme { Surface { ChatPane(markdownChat(), ChatActions(), options = ChatOptions(model = "sonnet")) } } }
@@ -185,7 +180,6 @@ class AgentScreenshotTest {
         save("agent-12-markdown")
     }
 
-    /** The empty chat on a tablet: suggestions in two columns. */
     @Test
     @Config(qualifiers = "w960dp-h600dp-xhdpi")
     fun emptyChatTablet() {
@@ -194,7 +188,6 @@ class AgentScreenshotTest {
         save("agent-13-empty-tablet")
     }
 
-    /** A turn in progress with its task list, closed and open. */
     @Test fun tasks() {
         assumeTrue(dir != null)
         val tasks = listOf(
@@ -212,7 +205,6 @@ class AgentScreenshotTest {
         save("agent-15-tasks-open")
     }
 
-    /** A long press on a conversation in the list, then deleting it. */
     @Test fun conversationMenu() {
         assumeTrue(dir != null)
         val now = System.currentTimeMillis()
@@ -235,7 +227,6 @@ class AgentScreenshotTest {
         save("agent-17-delete")
     }
 
-    /** A question just sent: at the top, its reply being written below it. */
     @Test fun pinnedTurn() {
         assumeTrue(dir != null)
         var state by mutableStateOf(markdownChat())

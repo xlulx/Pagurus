@@ -22,7 +22,6 @@ data class DeviceControlUi(
     val state: DeviceControlState = DeviceControlState(),
     /** Wireless debugging needs Android 11. */
     val supported: Boolean = false,
-    /** Set after the user turned the switch on while notifications were not allowed. */
     val notificationsBlocked: Boolean = false,
     val xiaomi: Boolean = false,
 )

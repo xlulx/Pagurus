@@ -8,7 +8,6 @@ import androidx.compose.ui.graphics.toArgb
 import com.termux.terminal.TerminalColors
 import java.util.Properties
 
-/** The tab row, the screen and the extra keys share [background], so the terminal reads as one block. */
 @Immutable
 data class TerminalPalette(
     val background: Color,
@@ -21,7 +20,7 @@ data class TerminalPalette(
 ) {
     val dark: Boolean get() = background.luminance() < 0.5f
 
-    /** 0-15, normal then bright; they keep their hues with Material You. */
+    /** 0-15, normal then bright. */
     val ansi: List<Int> get() = if (dark) TerminalTheme.ANSI_DARK else TerminalTheme.ANSI_LIGHT
 
     companion object {
@@ -57,7 +56,7 @@ object TerminalTheme {
 
     private var applied: TerminalPalette? = null
 
-    /** Also for open sessions (colours a program set are reset). Main thread. */
+    /** Main thread. Also resets the colours programs set in open sessions. */
     fun apply(palette: TerminalPalette, open: List<TerminalTab>): Boolean {
         if (palette == applied) return false
         TerminalColors.COLOR_SCHEME.updateWith(properties(palette))

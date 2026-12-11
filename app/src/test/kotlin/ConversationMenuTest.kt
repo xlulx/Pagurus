@@ -23,10 +23,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/**
- * Rename and delete in the side menu, on the default screen: with phone qualifiers a dialog holding a text field
- * never lets Robolectric go idle.
- */
+/** On the default screen: with phone qualifiers a dialog holding a text field never lets Robolectric go idle. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ConversationMenuTest {

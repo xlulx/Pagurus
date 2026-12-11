@@ -5,11 +5,11 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /**
- * Claude Code's stream-json output, one event per line. Undocumented (recorded from 2.1, see the fixtures):
- * unknown types are [Ignored], missing fields mean unknown.
+ * Claude Code's stream-json output. Undocumented (recorded from 2.1, see the fixtures): unknown types are [Ignored],
+ * missing fields mean unknown.
  */
 sealed interface AgentEvent {
-    /** The session started or restarted (Claude Code sends this at every turn). */
+    /** Claude Code sends this at every turn. */
     data class SessionStarted(
         val sessionId: String,
         val model: String?,
@@ -33,14 +33,13 @@ sealed interface AgentEvent {
         val parentToolUseId: String?,
     ) : AgentEvent
 
-    /** An assistant message part: one per content block, all with the same [messageId]. */
+    /** One per content block, all with the same [messageId]. */
     data class AssistantMessage(
         val messageId: String,
         val blocks: List<Block>,
         val parentToolUseId: String?,
     ) : AgentEvent
 
-    /** A finished tool; [data] is Claude Code's structured result when given (e.g. TaskCreate's task). */
     data class ToolResult(
         val toolUseId: String,
         val output: String,
@@ -49,41 +48,28 @@ sealed interface AgentEvent {
         val data: JSONObject? = null,
     ) : AgentEvent
 
-    /**
-     * A message was handed to the agent (`--replay-user-messages`): at once, or at the next tool step if it was
-     * queued.
-     */
+    /** From `--replay-user-messages`: sent at once, or at the next tool step if the message was queued. */
     data class UserReplayed(val text: String) : AgentEvent
 
-    /** Text Claude Code put in the user's place, e.g. "[Request interrupted by user]". */
     data class UserText(val text: String, val parentToolUseId: String?) : AgentEvent
 
-    /** Claude Code asks whether a tool may run. Answer with [AgentInput.allow] or [AgentInput.deny]. */
     data class PermissionRequest(
         val requestId: String,
         val toolName: String,
         val toolUseId: String?,
         val input: JSONObject,
         val description: String?,
-        /** Rules Claude Code proposes to stop asking, as JSON; see [AgentInput.allow]. */
         val suggestions: JSONArray?,
     ) : AgentEvent
 
-    /** A JSON-RPC message for an MCP server the app serves ([AppTool]); [AgentSession] answers it. */
     data class McpMessage(val requestId: String, val server: String, val message: JSONObject) : AgentEvent
 
-    /** Claude Code no longer waits for the answer to [requestId], e.g. after an interrupt. */
     data class PermissionCancelled(val requestId: String) : AgentEvent
 
     data class ControlResponse(val requestId: String, val error: String?) : AgentEvent
 
-    /** e.g. "requesting" while waiting for the model. */
     data class Status(val status: String) : AgentEvent
 
-    /**
-     * [status] is "allowed" unless the limit was hit; [windows] are the account's usage windows (5-hour, weekly,
-     * …).
-     */
     data class RateLimit(
         val status: String,
         val resetsAtEpochSeconds: Long?,
@@ -92,23 +78,20 @@ sealed interface AgentEvent {
     ) : AgentEvent
 
     data class TurnEnded(
-        /** "success", or an error such as "error_during_execution" or "error_max_turns". */
         val subtype: String,
         val isError: Boolean,
         val result: String?,
         val sessionId: String?,
         val durationMs: Long?,
-        /** Tokens in the context after the turn's last request, when reported. */
         val contextTokens: Long? = null,
         val contextWindows: Map<String, Long> = emptyMap(),
     ) : AgentEvent
 
-    /** A line that is not JSON, e.g. an error Claude Code printed before starting. */
     data class Output(val line: String) : AgentEvent
 
     data class Ignored(val type: String) : AgentEvent
 
-    /** The Claude Code process ended. Sent by [AgentSession], not Claude Code. */
+    /** Sent by [AgentSession], not Claude Code. */
     data class Exited(val code: Int, val lastOutput: List<String>) : AgentEvent
 
     companion object {
@@ -263,7 +246,6 @@ sealed interface AgentEvent {
             }.toList()
         }
 
-        /** Input, cached and output tokens of the turn's last request: what the context holds now. */
         private fun contextTokens(usage: JSONObject?): Long? {
             if (usage == null) return null
             val last = usage.optJSONArray("iterations")?.let { it.optJSONObject(it.length() - 1) } ?: usage
@@ -287,7 +269,7 @@ sealed interface AgentEvent {
             else -> ""
         }
 
-        /** A tool result's content is a string or a list of blocks. */
+        /** Claude Code gives a string or a list of blocks. */
         private fun toolOutput(content: Any?): String = when (content) {
             is String -> content
             is JSONArray -> (0 until content.length())
@@ -298,13 +280,10 @@ sealed interface AgentEvent {
     }
 }
 
-/** One of the account's usage windows, e.g. "five_hour" or "seven_day". */
 data class UsageWindow(
     val name: String,
-    /** How much of it is used, 0 to 1; null when not reported. */
     val utilization: Double?,
     val resetsAtEpochSeconds: Long?,
-    /** "allowed" unless the limit was hit. */
     val status: String?,
 )
 
@@ -335,7 +314,6 @@ sealed interface Block {
     }
 }
 
-/** Permission modes: [cliName] for `--permission-mode`, [protocolName] as reported and in control requests. */
 enum class PermissionMode(val cliName: String, val protocolName: String = cliName) {
     MANUAL("manual", "default"),
     ACCEPT_EDITS("acceptEdits"),

@@ -67,7 +67,6 @@ import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.getTextInNode
 import kotlin.math.roundToInt
 
-/** While [streaming], a steady reveal with the newest characters fading in; finished replies are parsed once. */
 @Composable
 fun MarkdownReply(text: String, streaming: Boolean, modifier: Modifier = Modifier) {
     val revealed = rememberRevealedText(text, streaming)
@@ -190,11 +189,6 @@ internal object ReplyCache {
 @Immutable
 internal data class Revealed(val text: String, val fading: Int)
 
-/**
- * The shown part of [text]: a streaming reply starts empty and catches up steadily (at least
- * [MIN_CHARS_PER_SECOND], about [CATCH_UP_SECONDS] behind at most), whole words at a time; characters from the
- * last [FADE_SECONDS] are fading. Other text shows at once.
- */
 @Composable
 internal fun rememberRevealedText(text: String, streaming: Boolean): Revealed {
     var shown by remember { mutableStateOf(Revealed(if (streaming) "" else text, 0)) }

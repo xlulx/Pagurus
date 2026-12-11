@@ -133,7 +133,6 @@ class ChatStateTest {
         state = state.reduce(AgentEvent.UserText("sub prompt", "t1"))
         assertEquals(3, state.items.size)
         assertEquals(2, state.topLevel.size)
-        // A finished thinking block without text is not shown.
         state = state.reduce(AgentEvent.AssistantMessage("m3", listOf(Block.Thinking("")), null))
         state = state.reduce(AgentEvent.Delta("m4", 0, Block.Kind.THINKING, "", null))
         assertEquals(3, state.topLevel.size)
@@ -149,7 +148,6 @@ class ChatStateTest {
         state = state.reduce(AgentEvent.Delta("m1", 1, Block.Kind.TEXT, "llo", null))
         assertEquals("hmm", (state.items[0] as ChatItem.Thinking).text)
         assertEquals("hello", (state.items[1] as ChatItem.AssistantText).text)
-        // Without partial messages, whole messages are added as they come.
         state = ChatState().reduce(AgentEvent.AssistantMessage("m1", listOf(Block.Text("whole")), null))
         assertEquals("whole", (state.items.single() as ChatItem.AssistantText).text)
     }
@@ -175,7 +173,7 @@ class ChatStateTest {
         assertEquals(listOf("Set model to `sonnet (claude-sonnet-5-5)`"), state.items.map { (it as ChatItem.Notice).text })
     }
 
-    /** Replays [name] where the second message was sent after the first tool result, as the recorder did. */
+    /** The recorder sent the second message after the first tool result. */
     private fun replayQueued(name: String, check: (ChatState) -> Unit = {}): ChatState {
         val texts = Fixtures.input(name).map { org.json.JSONObject(it) }.filter { it.getString("type") == "user" }
             .map { it.getJSONObject("message").getJSONArray("content").getJSONObject(0).getString("text") }
@@ -241,7 +239,6 @@ class ChatStateTest {
         }
         assertEquals(listOf("Read", "Fix", "Test"), state.tasks.map { it.subject })
         assertTrue(state.tasks.all { it.status == TaskStatus.COMPLETED })
-        // On the way: Read done, Fix in progress, Test waiting.
         assertTrue(
             states.any { s ->
                 s.tasks.map { it.status } == listOf(TaskStatus.COMPLETED, TaskStatus.IN_PROGRESS, TaskStatus.PENDING)
@@ -249,12 +246,10 @@ class ChatStateTest {
         )
         val shownTools = state.topLevel.filterIsInstance<ChatItem.ToolCall>().map { it.name }.toSet()
         assertTrue(shownTools.none { it in ChatState.TASK_TOOLS })
-        // ToolSearch, which loaded the task tools, is not shown either.
         assertTrue(state.items.filterIsInstance<ChatItem.ToolCall>().any { it.name == "ToolSearch" })
         assertTrue("ToolSearch" !in shownTools)
         assertTrue(state.items.filterIsInstance<ChatItem.ToolCall>().any { it.name == "TaskCreate" })
 
-        // A list whose tasks are all done goes away with the next message.
         assertTrue(state.userSent("next").tasks.isEmpty())
     }
 

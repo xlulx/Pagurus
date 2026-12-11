@@ -4,7 +4,6 @@ internal object SelftestReport {
     const val COMMAND = "/usr/local/bin/pagurus-selftest"
     const val TIMEOUT_SECONDS = 180L
 
-    /** [exit] is null when the test did not finish in [TIMEOUT_SECONDS]. */
     fun summary(output: String, exit: Int?): String {
         val lines = output.lines()
         val header = lines.firstOrNull { it.startsWith(HEADER) }
