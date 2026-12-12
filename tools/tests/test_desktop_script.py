@@ -78,13 +78,24 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertNotEqual(themerc.read_text(), "old\n")
 
     def test_scale_fits_the_screen(self):
-        for mode, expected in [("2252x1026", "1.5"), ("2560x1600", "2"), ("1280x720", "1"), ("1000x500", "1")]:
+        for mode, expected in [("2252x1026", "1.5"), ("2560x1600", "2"), ("1000x500", "1")]:
             with self.subTest(mode=mode):
                 self.log.unlink(missing_ok=True)
-                self.fake("wlr-randr", f'[[ $# -eq 0 ]] && printf "WL-1\\n  Modes:\\n    {mode} px (current)\\n" '
-                                       '|| echo "wlr-randr $*" >> "$LOG"')
+                self.fake_mode(mode)
                 self.run_script("scale")
                 self.assertEqual(self.logged(), f"wlr-randr --output WL-1 --scale {expected}\n")
+
+    def fake_mode(self, mode):
+        self.fake("wlr-randr", f'[[ $# -eq 0 ]] && printf "WL-1\\n  Modes:\\n    {mode} px (current)\\n" '
+                               '|| echo "wlr-randr $*" >> "$LOG"')
+
+    def test_scale_waits_for_the_screen_size(self):
+        # wlroots' first size: setting the scale now would keep it.
+        self.fake("sleep", "true")
+        self.fake_mode("1280x720")
+        result = self.run_script("scale")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(self.logged(), "")
 
     def test_scale_can_be_given(self):
         self.fake("wlr-randr", 'echo "wlr-randr $*" >> "$LOG"')
