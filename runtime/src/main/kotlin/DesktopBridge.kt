@@ -10,6 +10,9 @@ object DesktopBridge {
     const val GUEST_RUNTIME_DIR = "/run/user/1000"
     const val DISPLAY = "wayland-0"
 
+    /** For a nested desktop (pagurus-desktop): while one is connected, the output scale is 1. */
+    const val DESKTOP_DISPLAY = "wayland-desktop"
+
     fun runtimeDir(filesDir: File): File = File(filesDir, "desktop/run")
 
     fun binds(runtimeDir: File?): List<String> = listOfNotNull(runtimeDir?.let { "${it.path}:$GUEST_RUNTIME_DIR" })

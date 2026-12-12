@@ -257,6 +257,7 @@ test_desktop() {
   local socket=$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY
   check "desktop: the Wayland socket is there" test -S "$socket"
   check "desktop: a client connects" wayland_connects "$socket"
+  check "desktop: the socket for pagurus-desktop is there" test -S "$XDG_RUNTIME_DIR/wayland-desktop"
 }
 
 test_apt() {

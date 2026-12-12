@@ -172,12 +172,16 @@ class SelftestTest(unittest.TestCase):
             server = socket.socket(socket.AF_UNIX)
             server.bind(str(Path(tmp) / "wayland-0"))
             server.listen(1)
+            nested = socket.socket(socket.AF_UNIX)
+            nested.bind(str(Path(tmp) / "wayland-desktop"))
             try:
                 result = self.run_desktop(Path(tmp))
             finally:
                 server.close()
+                nested.close()
             self.assertIn("PASS  desktop: the Wayland socket is there", result.stdout)
             self.assertIn("PASS  desktop: a client connects", result.stdout)
+            self.assertIn("PASS  desktop: the socket for pagurus-desktop is there", result.stdout)
             missing = self.run_desktop(Path(tmp), display="wayland-1")
             self.assertIn("FAIL  desktop: the Wayland socket is there", missing.stdout)
 

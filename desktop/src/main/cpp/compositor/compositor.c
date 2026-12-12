@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <time.h>
@@ -87,6 +88,8 @@ static void bind_output(struct wl_client *c, void *data, uint32_t version, uint3
 
 static void resize(int width, int height, int scale) {
     if (width <= 0 || height <= 0 || scale <= 0) return;
+    g_comp.app_scale = scale;
+    if (g_comp.desktop_clients > 0) scale = 1;
     if (width == g_comp.width && height == g_comp.height && scale == g_comp.scale) return;
     g_comp.width = width;
     g_comp.height = height;
@@ -95,6 +98,42 @@ static void resize(int width, int height, int scale) {
     wl_resource_for_each(r, &g_comp.outputs) output_send_state(r);
     toplevels_configure();
     comp_schedule_render();
+}
+
+/* ---- the desktop socket */
+
+struct desktop_client {
+    struct wl_listener destroy;
+};
+
+static int g_stopping;
+
+static void restore_scale(void *data) { resize(g_comp.width, g_comp.height, g_comp.app_scale); }
+
+/* Runs before the client's resources are gone: the other clients hear of the new scale from an idle callback. */
+static void desktop_client_destroyed(struct wl_listener *listener, void *data) {
+    struct desktop_client *dc = wl_container_of(listener, dc, destroy);
+    wl_list_remove(&dc->destroy.link);
+    free(dc);
+    if (--g_comp.desktop_clients == 0 && !g_stopping)
+        wl_event_loop_add_idle(wl_display_get_event_loop(g_comp.display), restore_scale, NULL);
+}
+
+static int on_desktop_connect(int fd, uint32_t mask, void *data) {
+    int client_fd = accept4(fd, NULL, NULL, SOCK_CLOEXEC);
+    if (client_fd < 0) return 0;
+    struct desktop_client *dc = calloc(1, sizeof(*dc));
+    struct wl_client *client = dc ? wl_client_create(g_comp.display, client_fd) : NULL;
+    if (!client) {
+        free(dc);
+        close(client_fd);
+        return 0;
+    }
+    dc->destroy.notify = desktop_client_destroyed;
+    wl_client_add_destroy_listener(client, &dc->destroy);
+    g_comp.desktop_clients++;
+    resize(g_comp.width, g_comp.height, g_comp.app_scale);
+    return 0;
 }
 
 /* ---- the queue */
@@ -140,12 +179,43 @@ static int on_queue(int fd, uint32_t mask, void *data) {
 
 /* ---- start and stop */
 
+/* Held while the compositor runs: libwayland servers (a nested labwc) take the first name whose lock is free, and
+ * would replace a socket without one. */
+static int g_lock_fds[2] = {-1, -1};
+
+static int lock_socket(const char *path) {
+    char lock_path[sizeof(((struct sockaddr_un *)0)->sun_path) + 8];
+    snprintf(lock_path, sizeof(lock_path), "%s.lock", path);
+    int fd = open(lock_path, O_CREAT | O_CLOEXEC | O_RDWR, 0640);
+    if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        comp_log("%s is in use", path);
+        if (fd >= 0) close(fd);
+        return -1;
+    }
+    for (int i = 0; i < 2; i++) {
+        if (g_lock_fds[i] < 0) {
+            g_lock_fds[i] = fd;
+            return 0;
+        }
+    }
+    close(fd);
+    return -1;
+}
+
+static void unlock_sockets(void) {
+    for (int i = 0; i < 2; i++) {
+        if (g_lock_fds[i] >= 0) close(g_lock_fds[i]);
+        g_lock_fds[i] = -1;
+    }
+}
+
 static int listen_socket(const char *dir, const char *name) {
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
     if (snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/%s", dir, name) >= (int)sizeof(addr.sun_path)) {
         comp_log("socket path too long: %s/%s", dir, name);
         return -1;
     }
+    if (lock_socket(addr.sun_path) != 0) return -1;
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) return -1;
     unlink(addr.sun_path);
@@ -159,11 +229,12 @@ static int listen_socket(const char *dir, const char *name) {
 
 int comp_run(const struct comp_config *config) {
     memset(&g_comp, 0, sizeof(g_comp));
+    g_stopping = 0;
     g_comp.renderer = *config->renderer;
     g_comp.log = config->log;
     g_comp.width = config->width > 0 ? config->width : 1280;
     g_comp.height = config->height > 0 ? config->height : 720;
-    g_comp.scale = config->scale > 0 ? config->scale : 1;
+    g_comp.scale = g_comp.app_scale = config->scale > 0 ? config->scale : 1;
     g_comp.refresh_mhz = config->refresh_mhz > 0 ? config->refresh_mhz : 60000;
     g_comp.runtime_dir = strdup(config->runtime_dir);
     wl_list_init(&g_comp.surfaces);
@@ -172,7 +243,8 @@ int comp_run(const struct comp_config *config) {
 
     const char *name = config->socket_name ? config->socket_name : "wayland-0";
     int queue_fds[2] = {-1, -1};
-    int listen_fd = -1;
+    int listen_fd = -1, desktop_fd = -1;
+    struct wl_event_source *desktop_source = NULL;
     g_comp.display = wl_display_create();
     if (!g_comp.display) goto fail;
     if (pipe2(queue_fds, O_CLOEXEC | O_NONBLOCK) != 0) goto fail;
@@ -182,6 +254,11 @@ int comp_run(const struct comp_config *config) {
 
     struct wl_event_loop *loop = wl_display_get_event_loop(g_comp.display);
     struct wl_event_source *queue_source = wl_event_loop_add_fd(loop, queue_fds[0], WL_EVENT_READABLE, on_queue, NULL);
+    if (config->desktop_socket_name) {
+        if ((desktop_fd = listen_socket(g_comp.runtime_dir, config->desktop_socket_name)) < 0) goto fail;
+        desktop_source = wl_event_loop_add_fd(loop, desktop_fd, WL_EVENT_READABLE, on_desktop_connect, NULL);
+        if (!desktop_source) goto fail;
+    }
     wl_display_init_shm(g_comp.display);
     wl_global_create(g_comp.display, &wl_output_interface, 4, NULL, bind_output);
     surface_globals_init(g_comp.display);
@@ -193,9 +270,13 @@ int comp_run(const struct comp_config *config) {
     if (config->ready) config->ready();
     wl_display_run(g_comp.display);
     atomic_store(&g_queue_fd, -1);
+    g_stopping = 1;
 
     wl_display_destroy_clients(g_comp.display);
     if (queue_source) wl_event_source_remove(queue_source);
+    if (desktop_source) wl_event_source_remove(desktop_source);
+    if (desktop_fd >= 0) close(desktop_fd);
+    unlock_sockets();
     seat_finish();
     wl_display_destroy(g_comp.display);
     close(queue_fds[0]);
@@ -206,6 +287,8 @@ int comp_run(const struct comp_config *config) {
 fail:
     comp_log("compositor did not start");
     if (listen_fd >= 0) close(listen_fd);
+    if (desktop_fd >= 0) close(desktop_fd);
+    unlock_sockets();
     if (queue_fds[0] >= 0) close(queue_fds[0]);
     if (queue_fds[1] >= 0) close(queue_fds[1]);
     if (g_comp.display) wl_display_destroy(g_comp.display);

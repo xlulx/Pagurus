@@ -90,7 +90,7 @@ agent/        Agent bridge, chat, permissions, conversations
 adb/          Device settings help, wireless debugging (Kadb)
 storage/      The Linux home folder in Android's file manager
 desktop/      The Wayland desktop (in progress): compositor, Vulkan renderer, screen
-guest/        The Linux side: rootfs build, selftest and bench scripts, bench results
+guest/        The Linux side: rootfs build, desktop, selftest and bench scripts, bench results
 docs/         Design notes
 tools/        Host tools (upstream sync, release, components) and their tests
 third_party/  Code from other projects, unmodified, with our patches

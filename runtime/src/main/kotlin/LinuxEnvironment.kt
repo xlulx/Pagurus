@@ -283,7 +283,7 @@ class LinuxEnvironment(
 
         private const val DOWNLOADS = "downloads"
 
-        private val GUEST_TOOLS = listOf("pagurus-bench", "pagurus-selftest")
+        private val GUEST_TOOLS = listOf("pagurus-bench", "pagurus-desktop", "pagurus-selftest")
 
         private const val CHECK_SECONDS = 30L
 

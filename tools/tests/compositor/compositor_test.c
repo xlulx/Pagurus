@@ -2,12 +2,14 @@
 // Runs the desktop compositor with a stub renderer in one thread and a Wayland client in another, and checks
 // what the client sees and what would be drawn. Usage: compositor_test RUNTIME_DIR
 #define _GNU_SOURCE
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -83,6 +85,7 @@ static void *run_compositor(void *arg) {
     struct comp_config config = {
         .runtime_dir = g_runtime,
         .socket_name = "wayland-test",
+        .desktop_socket_name = "wayland-test-desktop",
         .renderer = &stub_renderer,
         .log = log_line,
         .width = 800,
@@ -366,6 +369,12 @@ int main(int argc, char **argv) {
         fprintf(stderr, "FAIL: cannot connect to %s\n", path);
         return 1;
     }
+    /* Its sockets are locked as libwayland's are, so other servers (a nested labwc) take another name. */
+    snprintf(path, sizeof(path), "%s/wayland-test.lock", g_runtime);
+    int lock_fd = open(path, O_RDWR | O_CLOEXEC);
+    CHECK(lock_fd >= 0 && flock(lock_fd, LOCK_EX | LOCK_NB) != 0, "%s is not locked", path);
+    if (lock_fd >= 0) close(lock_fd);
+
     struct wl_registry *registry = wl_display_get_registry(dpy);
     wl_registry_add_listener(registry, &registry_listener, NULL);
     wl_display_roundtrip(dpy);
@@ -508,6 +517,20 @@ int main(int argc, char **argv) {
     comp_redraw();
     WAIT_FOR(frame_done == 3);
     CHECK(frame_done == 3, "frame after the window came back: %d", frame_done);
+
+    /* A client of the desktop socket gets pixels: scale 1 while it is connected, then the app's scale again. */
+    snprintf(path, sizeof(path), "%s/wayland-test-desktop", g_runtime);
+    struct wl_display *nested = wl_display_connect(path);
+    CHECK(nested != NULL, "cannot connect to %s", path);
+    if (nested) {
+        WAIT_FOR(out.scale == 1 && configure.width == 800);
+        CHECK(out.scale == 1 && configure.width == 800 && configure.height == 600,
+              "desktop client: scale %d, configure %dx%d", out.scale, configure.width, configure.height);
+        wl_display_disconnect(nested);
+        WAIT_FOR(out.scale == 2 && configure.width == 400);
+        CHECK(out.scale == 2 && configure.width == 400 && configure.height == 300,
+              "desktop client gone: scale %d, configure %dx%d", out.scale, configure.width, configure.height);
+    }
 
     /* A resize reaches outputs and toplevels. */
     int configures = configure.count, before = draws();
