@@ -181,6 +181,9 @@ class SelftestTest(unittest.TestCase):
             missing = self.run_desktop(Path(tmp), display="wayland-1")
             self.assertIn("FAIL  desktop: the Wayland socket is there", missing.stdout)
 
+    def test_shared_memory_works(self):
+        self.assertIn("PASS  env: shared memory works", self.run_desktop().stdout)
+
     def test_unknown_section(self):
         result = self.run_selftest("nope")
         self.assertEqual(2, result.returncode)
