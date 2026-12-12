@@ -13,3 +13,8 @@ add_executable(compositor_test compositor_test.c)
 target_compile_options(compositor_test PRIVATE -Wall -Wextra -Werror -Wno-unused-parameter
         -Wno-missing-field-initializers)
 target_link_libraries(compositor_test compositor wayland-client Threads::Threads)
+
+add_executable(compositor_serve compositor_serve.c)
+target_compile_options(compositor_serve PRIVATE -Wall -Wextra -Werror -Wno-unused-parameter
+        -Wno-missing-field-initializers)
+target_link_libraries(compositor_serve compositor Threads::Threads)

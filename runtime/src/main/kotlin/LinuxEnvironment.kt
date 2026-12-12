@@ -57,6 +57,7 @@ class LinuxEnvironment(
             user = user,
             binds = (if (terminal) ProotCommand.TERMINAL_BINDS else ProotCommand.DEFAULT_BINDS) +
                 ProcFakes.binds(File(baseDir, "proc")) +
+                SharedMemory.binds(File(baseDir, "shm")) +
                 listOfNotNull(SharedStorage.bind(sharedStorageEnabled(), SharedStorage.granted(context), SharedStorage.directory())) +
                 DesktopBridge.binds(desktop),
             guestEnv = ProotCommand.guestEnv(user) + deviceEnv(backend) + DesktopBridge.guestEnv(desktop),
@@ -282,7 +283,7 @@ class LinuxEnvironment(
 
         private const val DOWNLOADS = "downloads"
 
-        private val GUEST_TOOLS = listOf("pagurus-bench", "pagurus-selftest")
+        private val GUEST_TOOLS = listOf("pagurus-bench", "pagurus-desktop", "pagurus-selftest")
 
         private const val CHECK_SECONDS = 30L
 

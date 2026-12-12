@@ -12,10 +12,13 @@ struct comp_config {
     const char *runtime_dir;
     /* NULL: "wayland-0". */
     const char *socket_name;
+    /* NULL, or a second socket for nested desktops. While a client of it is connected the output scale is 1:
+     * wlroots' Wayland backend ignores the output scale, so it gets the size in pixels and scales by itself. */
+    const char *desktop_socket_name;
     const struct comp_renderer *renderer;
     /* NULL: no log. Called on the compositor thread. */
     void (*log)(const char *message);
-    /* The output, in pixels; scale is the integer factor clients render at. */
+    /* The output, in pixels; scale is the integer factor clients render at (see desktop_socket_name). */
     int width, height, scale;
     int refresh_mhz;
     /* NULL, or called on the compositor thread once clients can connect and the calls below are taken. */

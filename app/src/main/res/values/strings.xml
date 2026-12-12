@@ -83,7 +83,7 @@
     <string name="settings_material_you_hint">Use the wallpaper\'s colours instead of Pagurus blue.</string>
     <string name="settings_material_you_unavailable">Needs Android 12 or later.</string>
     <string name="settings_desktop">Desktop (experimental)</string>
-    <string name="settings_desktop_hint">A screen for Linux apps with windows (Wayland). Terminals opened after it starts can run them, for example foot after apt install foot.</string>
+    <string name="settings_desktop_hint">A screen for Linux apps with windows (Wayland). Open it, then in a new terminal run pagurus-desktop for a full desktop, or one app, for example foot after apt install foot.</string>
     <string name="settings_desktop_open">Open desktop</string>
     <string name="settings_about">About</string>
     <string name="settings_agent">Agent</string>

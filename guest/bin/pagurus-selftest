@@ -257,6 +257,7 @@ test_desktop() {
   local socket=$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY
   check "desktop: the Wayland socket is there" test -S "$socket"
   check "desktop: a client connects" wayland_connects "$socket"
+  check "desktop: the socket for pagurus-desktop is there" test -S "$XDG_RUNTIME_DIR/wayland-desktop"
 }
 
 test_apt() {
@@ -299,6 +300,9 @@ app_cpus() {
   fi
 }
 check "env: nproc sees every CPU" same "$(nproc)" "$(app_cpus)"
+# Android has no /dev/shm; the app binds a folder there (shm_open).
+check "env: shared memory works" python3 -c 'from multiprocessing import shared_memory as s
+m = s.SharedMemory(create=True, size=16); m.close(); m.unlink()'
 rm -f "$owned"
 for s in "${sections[@]}"; do "test_$s"; done
 if [[ $failed -eq 0 ]]; then echo "All checks passed."; else echo "Some checks failed."; fi

@@ -30,17 +30,33 @@ static void set_state(int state) {
 
 static void on_ready(void) { set_state(2); }
 
+/* NULL if it could not be copied. */
+static char *copy_string(JNIEnv *env, jstring string) {
+    const char *chars = (*env)->GetStringUTFChars(env, string, NULL);
+    if (!chars) return NULL;
+    char *copy = strdup(chars);
+    (*env)->ReleaseStringUTFChars(env, string, chars);
+    return copy;
+}
+
+static void free_config(struct comp_config *config) {
+    free((char *)config->runtime_dir);
+    free((char *)config->socket_name);
+    free((char *)config->desktop_socket_name);
+    free(config);
+}
+
 static void *run(void *arg) {
     struct comp_config *config = arg;
     comp_run(config);
-    free((char *)config->runtime_dir);
-    free(config);
+    free_config(config);
     set_state(0);
     return NULL;
 }
 
-JNIEXPORT jboolean JNICALL JNI_METHOD(nativeStart)(JNIEnv *env, jobject thiz, jstring runtime_dir, jint width,
-                                                   jint height, jint scale, jint refresh_mhz) {
+JNIEXPORT jboolean JNICALL JNI_METHOD(nativeStart)(JNIEnv *env, jobject thiz, jstring runtime_dir, jstring display,
+                                                   jstring desktop_display, jint width, jint height, jint scale,
+                                                   jint refresh_mhz) {
     static const struct comp_renderer *renderer;
     pthread_mutex_lock(&g_lock);
     while (g_state == 1) pthread_cond_wait(&g_changed, &g_lock);
@@ -50,26 +66,24 @@ JNIEXPORT jboolean JNICALL JNI_METHOD(nativeStart)(JNIEnv *env, jobject thiz, js
     }
     if (!renderer) renderer = vk_renderer_create(log_line);
     struct comp_config *config = calloc(1, sizeof(*config));
-    const char *dir = (*env)->GetStringUTFChars(env, runtime_dir, NULL);
-    if (!renderer || !config || !dir) {
-        if (dir) (*env)->ReleaseStringUTFChars(env, runtime_dir, dir);
+    if (!renderer || !config) {
         free(config);
         pthread_mutex_unlock(&g_lock);
         return JNI_FALSE;
     }
     *config = (struct comp_config){
-        .runtime_dir = strdup(dir), .renderer = renderer, .log = log_line, .width = width, .height = height,
-        .scale = scale, .refresh_mhz = refresh_mhz, .ready = on_ready};
-    (*env)->ReleaseStringUTFChars(env, runtime_dir, dir);
+        .runtime_dir = copy_string(env, runtime_dir), .socket_name = copy_string(env, display),
+        .desktop_socket_name = copy_string(env, desktop_display), .renderer = renderer, .log = log_line,
+        .width = width, .height = height, .scale = scale, .refresh_mhz = refresh_mhz, .ready = on_ready};
     pthread_t thread;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
     g_state = 1;
-    if (!config->runtime_dir || pthread_create(&thread, &attr, run, config) != 0) {
+    if (!config->runtime_dir || !config->socket_name || !config->desktop_socket_name ||
+        pthread_create(&thread, &attr, run, config) != 0) {
         g_state = 0;
-        free((char *)config->runtime_dir);
-        free(config);
+        free_config(config);
     } else {
         pthread_setname_np(thread, "compositor");
     }

@@ -66,7 +66,9 @@ struct comp {
     struct comp_renderer renderer;
     void (*log)(const char *message);
     char *runtime_dir;
-    int width, height, scale, refresh_mhz;
+    /* scale is what clients get: 1 while desktop_clients > 0, else app_scale. */
+    int width, height, scale, app_scale, refresh_mhz;
+    int desktop_clients;
     struct wl_list surfaces;
     /* Mapped and unmapped toplevels, bottom first. */
     struct wl_list toplevels;

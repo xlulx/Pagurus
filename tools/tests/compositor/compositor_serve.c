@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Runs the desktop compositor with a stub renderer, for real clients to connect to (test_compositor.py), and prints
+// the size of what it would draw when that changes. Usage: compositor_serve RUNTIME_DIR SECONDS [WIDTH HEIGHT SCALE]
+// (RUNTIME_DIR holds keymap.xkb; the output is 800x600 at scale 2 unless given).
+#define _GNU_SOURCE
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "compositor.h"
+
+struct comp_texture {
+    int width, height;
+};
+
+static int stub_upload(void *data, struct comp_texture **texture, const void *pixels, int width, int height,
+                       int stride, uint32_t format) {
+    if (!*texture) *texture = calloc(1, sizeof(**texture));
+    if (!*texture) return -1;
+    (*texture)->width = width;
+    (*texture)->height = height;
+    return 0;
+}
+
+static void stub_destroy(void *data, struct comp_texture *texture) { free(texture); }
+
+static int g_last_width, g_last_height;
+
+/* The largest texture drawn: a nested desktop's output. */
+static int stub_draw(void *data, const struct comp_draw_item *items, int count) {
+    int width = 0, height = 0;
+    for (int i = 0; i < count; i++) {
+        if (items[i].texture->width * items[i].texture->height > width * height) {
+            width = items[i].texture->width;
+            height = items[i].texture->height;
+        }
+    }
+    if (width != g_last_width || height != g_last_height) {
+        printf("texture %dx%d\n", width, height);
+        fflush(stdout);
+        g_last_width = width;
+        g_last_height = height;
+    }
+    return 1;
+}
+
+static const struct comp_renderer stub_renderer = {.upload = stub_upload, .destroy = stub_destroy, .draw = stub_draw};
+
+static void log_line(const char *message) { fprintf(stderr, "compositor: %s\n", message); }
+
+static void on_ready(void) {
+    printf("ready\n");
+    fflush(stdout);
+}
+
+static void *stop_later(void *arg) {
+    sleep((unsigned)(long)arg);
+    comp_stop();
+    return NULL;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 3 && argc != 6) return 2;
+    pthread_t thread;
+    pthread_create(&thread, NULL, stop_later, (void *)(long)atoi(argv[2]));
+    struct comp_config config = {
+        .runtime_dir = argv[1],
+        .socket_name = "wayland-0",
+        .desktop_socket_name = "wayland-desktop",
+        .renderer = &stub_renderer,
+        .log = log_line,
+        .width = argc == 6 ? atoi(argv[3]) : 800,
+        .height = argc == 6 ? atoi(argv[4]) : 600,
+        .scale = argc == 6 ? atoi(argv[5]) : 2,
+        .refresh_mhz = 60000,
+        .ready = on_ready,
+    };
+    return comp_run(&config) == 0 ? 0 : 1;
+}

@@ -203,6 +203,11 @@ static void set_mapped(struct surface *s, int mapped) {
         wl_list_remove(&s->toplevel_link);
         wl_list_insert(g_comp.toplevels.prev, &s->toplevel_link);
         seat_toplevel_mapped(s);
+        /* wlroots' Wayland backend loses the size of a configure that comes while it commits its first frame. */
+        int width = s->geometry[2], height = s->geometry[3];
+        if (width <= 0) surface_size(s, &width, &height);
+        if (width != g_comp.width / g_comp.scale || height != g_comp.height / g_comp.scale)
+            send_toplevel_configure(s);
     }
     comp_schedule_render();
 }

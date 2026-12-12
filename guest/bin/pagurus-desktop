@@ -1,0 +1,256 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Starts a Linux desktop (labwc with the LXQt panel) in the app's desktop. The
+# app installs it as /usr/local/bin/pagurus-desktop.
+#
+#   pagurus-desktop [--yes]   install what is missing (asks first, unless
+#                             --yes), write the default settings, start
+#   pagurus-desktop setup     only write the default settings
+#   pagurus-desktop scale [FACTOR]
+#                             set the desktop's scale; without FACTOR, one
+#                             that fits about 1280x640 on the screen
+#
+# Settings are written only where there are none, so changes are kept. The
+# desktop's theme and wallpaper are Pagurus' own and are always updated.
+set -u
+
+PACKAGES=(
+  labwc swaybg wlr-randr dbus-x11
+  lxqt-panel lxqt-qtplugin lxqt-themes pcmanfm-qt qterminal
+  qt6-wayland layer-shell-qt qt6-svg-plugins
+  qt6-style-kvantum qt-style-kvantum-themes papirus-icon-theme fonts-inter
+)
+# The compositor's socket for a nested desktop, in XDG_RUNTIME_DIR.
+DESKTOP_DISPLAY=wayland-desktop
+OUTPUT=WL-1
+
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+wallpaper=$data/pagurus/wallpaper.png
+
+die() { printf 'pagurus-desktop: %s\n' "$1" >&2; exit 1; }
+
+missing_packages() {
+  local p
+  for p in "${PACKAGES[@]}"; do
+    [[ $(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null) == installed ]] || printf '%s\n' "$p"
+  done
+}
+
+install_packages() {
+  local missing yes=$1
+  mapfile -t missing < <(missing_packages)
+  ((${#missing[@]})) || return 0
+  printf 'The desktop needs %d packages (about 190 MB to download, 800 MB on disk):\n  %s\n' "${#missing[@]}" "${missing[*]}"
+  if [[ $yes != 1 ]]; then
+    local answer
+    read -r -p 'Install them now? [Y/n] ' answer || answer=n
+    [[ -z $answer || $answer == [Yy]* ]] || die "not installed"
+  fi
+  local as_root=()
+  ((EUID == 0)) || as_root=(sudo)
+  "${as_root[@]}" apt-get update && "${as_root[@]}" apt-get install -y --no-install-recommends "${missing[@]}" ||
+    die "the packages could not be installed"
+}
+
+# write PATH: stdin to PATH, unless PATH is there.
+write() {
+  [[ -e $1 ]] && { cat >/dev/null; return; }
+  mkdir -p "$(dirname "$1")" && cat >"$1"
+}
+
+# replace PATH: stdin to PATH.
+replace() { mkdir -p "$(dirname "$1")" && cat >"$1"; }
+
+make_wallpaper() {
+  [[ -s $wallpaper ]] && return
+  mkdir -p "$(dirname "$wallpaper")"
+  python3 - "$wallpaper" <<'EOF'
+import math, random, struct, sys, zlib
+
+# Small: swaybg scales it to the screen, and the soft shapes stay smooth.
+W, H = 640, 360
+blobs = [(0.22, 0.30, 0.20, (255, 110, 70), 0.55),
+         (0.78, 0.72, 0.24, (60, 140, 255), 0.55),
+         (0.55, 0.15, 0.16, (170, 80, 255), 0.35)]
+rng = random.Random(1)
+rows = bytearray()
+for y in range(H):
+    rows.append(0)
+    t = y / H
+    base = (14 * (1 - t) + 8 * t, 18 * (1 - t) + 10 * t, 38 * (1 - t) + 20 * t)
+    falloff = []
+    for bx, by, r, color, a in blobs:
+        dy = (y - by * H) ** 2
+        falloff.append((bx * W, 2 * (r * W) ** 2, dy, color, a))
+    for x in range(W):
+        c = list(base)
+        for cx, two_r2, dy, color, a in falloff:
+            d = math.exp(-((x - cx) ** 2 + dy) / two_r2) * a
+            c[0] += color[0] * d
+            c[1] += color[1] * d
+            c[2] += color[2] * d
+        n = rng.random() - 0.5
+        rows += bytes(max(0, min(255, int(v + n))) for v in c)
+
+def chunk(kind, body):
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+with open(sys.argv[1], "wb") as f:
+    f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b""))
+EOF
+}
+
+setup() {
+  make_wallpaper || die "the wallpaper could not be made"
+
+  write "$config/labwc/autostart" <<EOF
+pagurus-desktop scale
+swaybg -m fill -i "$wallpaper" >/dev/null 2>&1 &
+lxqt-panel >/dev/null 2>&1 &
+EOF
+  write "$config/labwc/rc.xml" <<'EOF'
+<?xml version="1.0"?>
+<labwc_config>
+  <theme>
+    <name>Pagurus</name>
+    <cornerRadius>10</cornerRadius>
+    <dropShadows>yes</dropShadows>
+    <font place="ActiveWindow"><name>Inter</name><size>10</size><weight>Bold</weight></font>
+    <font place="InactiveWindow"><name>Inter</name><size>10</size></font>
+    <font place="MenuItem"><name>Inter</name><size>10</size></font>
+  </theme>
+</labwc_config>
+EOF
+  write "$config/lxqt/lxqt.conf" <<'EOF'
+[General]
+theme=kvantum
+icon_theme=Papirus-Dark
+
+[Qt]
+font="Inter,10,-1,5,50,0,0,0,0,0"
+style=kvantum
+EOF
+  write "$config/Kvantum/kvantum.kvconfig" <<'EOF'
+[General]
+theme=KvArcDark
+EOF
+  write "$config/lxqt/panel.conf" <<'EOF'
+[General]
+__userfile__=true
+
+[panel1]
+plugins=fancymenu, quicklaunch, taskbar, tray, worldclock
+position=Bottom
+alignment=0
+width=70
+width-percent=true
+panelSize=40
+iconSize=24
+lineCount=1
+background-color=@Variant(\0\0\0\x43\x1\xff\xff\x14\x14\x1a\x1a\x24\x24\0\0)
+hidable=false
+
+[fancymenu]
+type=fancymenu
+ownIcon=true
+icon=/usr/share/icons/Papirus-Dark/64x64/apps/debian-logo.svg
+
+[quicklaunch]
+type=quicklaunch
+apps\size=2
+apps\1\desktop=/usr/share/applications/qterminal.desktop
+apps\2\desktop=/usr/share/applications/pcmanfm-qt.desktop
+
+[taskbar]
+type=taskbar
+buttonWidth=200
+
+[tray]
+type=tray
+
+[worldclock]
+type=worldclock
+EOF
+  write "$config/qterminal.org/qterminal.ini" <<'EOF'
+[General]
+colorScheme=BreezeModified
+fontFamily=DejaVu Sans Mono
+fontSize=10
+MenuVisible=false
+HideTabBarWithOneTab=true
+EOF
+
+  replace "$data/themes/Pagurus/labwc/themerc" <<'EOF'
+border.width: 1
+padding.height: 6
+window.active.border.color: #2a2f45
+window.inactive.border.color: #1c1f2c
+window.active.title.bg.color: #1c1f2e
+window.inactive.title.bg.color: #161824
+window.active.label.text.color: #e6e8f0
+window.inactive.label.text.color: #7c8098
+window.label.text.justify: center
+window.active.button.unpressed.image.color: #c8cbe0
+window.inactive.button.unpressed.image.color: #5c6078
+window.button.width: 30
+window.button.spacing: 4
+window.button.hover.bg.corner-radius: 8
+window.active.shadow.size: 40
+window.inactive.shadow.size: 20
+window.active.shadow.color: #00000080
+menu.items.bg.color: #1c1f2e
+menu.items.text.color: #e6e8f0
+menu.items.active.bg.color: #3d5afe
+menu.items.active.text.color: #ffffff
+osd.bg.color: #1c1f2e
+osd.label.text.color: #e6e8f0
+EOF
+}
+
+# The output's mode, WIDTHxHEIGHT.
+current_mode() { wlr-randr 2>/dev/null | awk '/current/ { print $1; exit }'; }
+
+scale() {
+  local factor=${1:-}
+  if [[ -z $factor ]]; then
+    # wlroots starts a nested output at 1280x720 and takes the screen's size
+    # right after.
+    local mode i
+    for ((i = 0; i < 20; i++)); do
+      mode=$(current_mode)
+      [[ -n $mode && $mode != 1280x720 ]] && break
+      sleep 0.1
+    done
+    [[ $mode =~ ^([0-9]+)x([0-9]+)$ ]] || die "no output"
+    factor=$(awk -v w="${BASH_REMATCH[1]}" -v h="${BASH_REMATCH[2]}" 'BEGIN {
+      s = w / 1280; if (h / 640 < s) s = h / 640
+      s = int(s * 4) / 4; if (s < 1) s = 1
+      print s }')
+  fi
+  [[ $factor =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "not a scale: $factor"
+  wlr-randr --output "$OUTPUT" --scale "$factor"
+}
+
+start() {
+  local yes=0
+  [[ ${1:-} == --yes ]] && yes=1
+  [[ -n ${XDG_RUNTIME_DIR:-} && -S $XDG_RUNTIME_DIR/$DESKTOP_DISPLAY ]] ||
+    die "the desktop is not open: open it in Settings > General > Desktop, then run pagurus-desktop in a new terminal"
+  pgrep -u "$EUID" -x labwc >/dev/null && die "the desktop is already running"
+  install_packages "$yes"
+  setup
+  export WAYLAND_DISPLAY=$DESKTOP_DISPLAY WLR_BACKENDS=wayland WLR_RENDERER=pixman
+  export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=LXQt:labwc:wlroots QT_QPA_PLATFORM=wayland
+  export XDG_CONFIG_DIRS=${XDG_CONFIG_DIRS:-/etc/xdg}:/usr/share
+  exec dbus-run-session -- labwc
+}
+
+case ${1:-} in
+  setup) setup ;;
+  scale) shift; scale "$@" ;;
+  "" | --yes) start "$@" ;;
+  *) die "usage: pagurus-desktop [--yes] | setup | scale [FACTOR]" ;;
+esac

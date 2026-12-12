@@ -25,7 +25,8 @@ object Compositor {
         val dir = DesktopBridge.runtimeDir(context.filesDir)
         prepareRuntimeDir(dir) { context.assets.open(KEYMAP) }
         System.loadLibrary("pagurus-desktop")
-        running = nativeStart(dir.path, width, height, scale, refreshMhz)
+        running = nativeStart(dir.path, DesktopBridge.DISPLAY, DesktopBridge.DESKTOP_DISPLAY, width, height, scale,
+            refreshMhz)
         return running
     }
 
@@ -62,7 +63,15 @@ object Compositor {
 
     private const val PRIVATE_DIR = 0b111_000_000
 
-    private external fun nativeStart(runtimeDir: String, width: Int, height: Int, scale: Int, refreshMhz: Int): Boolean
+    private external fun nativeStart(
+        runtimeDir: String,
+        display: String,
+        desktopDisplay: String,
+        width: Int,
+        height: Int,
+        scale: Int,
+        refreshMhz: Int,
+    ): Boolean
     private external fun nativeSetSurface(surface: Surface?)
     private external fun nativeResize(width: Int, height: Int, scale: Int)
     private external fun nativePointerMotion(x: Float, y: Float)
