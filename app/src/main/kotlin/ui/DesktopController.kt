@@ -196,7 +196,7 @@ data class DesktopMessages(val failed: String, val stopped: String)
 private const val DESKTOP_SCRIPT = "/usr/local/bin/pagurus-desktop"
 
 private fun runDesktopScript(linux: LinuxController, args: List<String>, timeoutSeconds: Long): DesktopCommandResult {
-    val process = linux.environment.start(listOf(DESKTOP_SCRIPT) + args)
+    val process = linux.environment.start(listOf(DESKTOP_SCRIPT) + args, desktop = true)
     process.outputStream.close()
     val output = StringBuilder()
     val reader = thread(isDaemon = true, name = "pagurus-desktop") {
@@ -223,7 +223,7 @@ fun rememberDesktopController(linux: LinuxController): DesktopController {
         DesktopController(
             scope = scope,
             command = { args, seconds -> runDesktopScript(linux, args, seconds) },
-            launch = { linux.environment.start(listOf(DESKTOP_SCRIPT)) },
+            launch = { linux.environment.start(listOf(DESKTOP_SCRIPT), desktop = true) },
             prepare = { DesktopEntry.startCompositor(app) },
             show = { DesktopEntry.show(context) },
             messages = messages,

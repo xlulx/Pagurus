@@ -43,12 +43,14 @@ class LinuxEnvironment(
     /** Read when proot starts, not when this is created (it can be unset in tests). */
     private val nativeLibDir: File get() = File(context.applicationInfo.nativeLibraryDir)
 
+    /** [desktop]: the running desktop's folder too, as terminals get it. */
     fun command(
         terminal: Boolean = false,
         backend: RuntimeBackend = RuntimeBackend.PROOT,
         user: GuestUser = guestUser(),
+        desktop: Boolean = terminal,
     ): ProotCommand {
-        val desktop = if (terminal) desktopRuntimeDir() else null
+        val runtimeDir = if (desktop) desktopRuntimeDir() else null
         return ProotCommand(
             proot = File(nativeLibDir, "libproot.so"),
             loader = File(nativeLibDir, "libproot-loader.so"),
@@ -59,8 +61,8 @@ class LinuxEnvironment(
                 ProcFakes.binds(File(baseDir, "proc")) +
                 SharedMemory.binds(File(baseDir, "shm")) +
                 listOfNotNull(SharedStorage.bind(sharedStorageEnabled(), SharedStorage.granted(context), SharedStorage.directory())) +
-                DesktopBridge.binds(desktop),
-            guestEnv = ProotCommand.guestEnv(user) + deviceEnv(backend) + DesktopBridge.guestEnv(desktop),
+                DesktopBridge.binds(runtimeDir),
+            guestEnv = ProotCommand.guestEnv(user) + deviceEnv(backend) + DesktopBridge.guestEnv(runtimeDir),
             fastPath = if (backend == RuntimeBackend.PROOT_FASTPATH) FastPath.Ids(Os.getuid(), Os.getgid()) else null,
         )
     }
@@ -170,8 +172,9 @@ class LinuxEnvironment(
         return input.use { HomeBackup.restore(start(HomeBackup.RESTORE_COMMAND, mergeErrors = false), it, progress) }
     }
 
-    fun start(command: List<String>, mergeErrors: Boolean = true): Process {
-        val launch = prepare(command, terminal = false)
+    /** [desktop]: for programs that use the running desktop, as terminals can. */
+    fun start(command: List<String>, mergeErrors: Boolean = true, desktop: Boolean = false): Process {
+        val launch = prepare(command, terminal = false, desktop = desktop)
         val builder = ProcessBuilder(launch.argv).redirectErrorStream(mergeErrors).directory(File(launch.cwd))
         val env = builder.environment()
         env.clear()
@@ -180,9 +183,9 @@ class LinuxEnvironment(
     }
 
     fun terminalLaunch(shell: List<String> = listOf("/bin/bash", "--login")): Launch =
-        prepare(shell, terminal = true)
+        prepare(shell, terminal = true, desktop = true)
 
-    private fun prepare(command: List<String>, terminal: Boolean): Launch {
+    private fun prepare(command: List<String>, terminal: Boolean, desktop: Boolean): Launch {
         check(installer.installed() != null) { "the Linux environment is not installed" }
         installer.migrate()
         val user = setUpUser()
@@ -191,7 +194,7 @@ class LinuxEnvironment(
         for (tool in GUEST_TOOLS) {
             context.assets.open(tool).use { GuestFiles.installTool(installer.rootfsDir, tool, it.readBytes()) }
         }
-        val proot = command(terminal, fastPathBackend(), user)
+        val proot = command(terminal, fastPathBackend(), user, desktop)
         return Launch(proot.argv(command), proot.hostEnv(System.getenv()), proot.hostCwd.path)
     }
 
