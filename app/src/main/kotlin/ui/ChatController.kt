@@ -92,7 +92,7 @@ class ChatController private constructor(private val context: Context) {
         options = ::chatOptions,
         harness = harness,
         onUsage = { windows -> main.post { usageReported(windows) } },
-        onNotSent = { chat, text -> main.post { giveBack(chat.state.sessionId.orEmpty(), text) } },
+        onNotSent = { id, text -> main.post { drafts.giveBack(id, text) } },
         onChange = { main.post { publish() } },
     )
 
@@ -129,13 +129,16 @@ class ChatController private constructor(private val context: Context) {
     var usage by mutableStateOf(AccountUsage.fromJson(prefs.getString(KEY_USAGE, null)))
         private set
 
-    private val drafts = mutableStateMapOf<String, String>()
+    private val drafts = Drafts()
 
-    val draft: String get() = drafts[state.sessionId.orEmpty()].orEmpty()
+    /** Every conversation has its own from the start, so new ones never share a draft. */
+    private val key: String get() = conversations.current.id
+
+    val draft: String get() = drafts[key]
 
     private val attachments = mutableStateMapOf<String, List<PendingAttachment>>()
 
-    val pendingAttachments: List<PendingAttachment> get() = attachments[state.sessionId.orEmpty()].orEmpty()
+    val pendingAttachments: List<PendingAttachment> get() = attachments[key].orEmpty()
 
     var attaching by mutableStateOf(false)
         private set
@@ -157,7 +160,7 @@ class ChatController private constructor(private val context: Context) {
         stop = { conversations.current.interrupt() },
         sendNow = { conversations.current.interrupt() },
         newChat = { conversations.newChat() },
-        editDraft = { drafts[state.sessionId.orEmpty()] = it },
+        editDraft = { drafts[key] = it },
         openConversation = ::open,
         refreshConversations = ::refreshList,
         setOptions = ::changeOptions,
@@ -176,12 +179,12 @@ class ChatController private constructor(private val context: Context) {
 
     fun addAttachments(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        val key = state.sessionId.orEmpty()
+        val key = this.key
         attachments[key] = attachments[key].orEmpty() + uris.map { PendingAttachment(it, displayName(it)) }
     }
 
     private fun removeAttachment(index: Int) {
-        val key = state.sessionId.orEmpty()
+        val key = this.key
         attachments[key] = attachments[key].orEmpty().filterIndexed { i, _ -> i != index }
     }
 
@@ -189,7 +192,7 @@ class ChatController private constructor(private val context: Context) {
         val files = pendingAttachments
         if (files.isEmpty()) return sendText(text)
         if (attaching) return
-        val key = state.sessionId.orEmpty()
+        val key = this.key
         val folder = conversations.currentFolder() ?: return
         attaching = true
         io.execute {
@@ -289,16 +292,10 @@ class ChatController private constructor(private val context: Context) {
 
     private fun sendText(text: String) {
         if (!conversations.send(text)) return
-        drafts.remove(state.sessionId.orEmpty())
+        drafts.remove(key)
         publish()
         // Android may stop a background app mid-turn; the service keeps it running.
         SessionService.ensureRunning(context)
-    }
-
-    /** Before anything typed since, which is kept too. */
-    private fun giveBack(key: String, text: String) {
-        val newer = drafts[key].orEmpty()
-        drafts[key] = if (newer.isBlank()) text else "$text\n\n$newer"
     }
 
     private fun open(id: String) {

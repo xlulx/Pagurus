@@ -15,8 +15,8 @@ class Conversations(
     private val harness: AgentHarness = ClaudeCode,
     private val maxWorking: Int = MAX_WORKING,
     private val onUsage: (List<UsageWindow>) -> Unit = {},
-    /** See [AgentChat]'s. */
-    private val onNotSent: (AgentChat, String) -> Unit = { _, _ -> },
+    /** See [AgentChat]'s; the id is that of the conversation the message goes back to. */
+    private val onNotSent: (id: String, text: String) -> Unit = { _, _ -> },
     private val onChange: () -> Unit = {},
 ) {
     @Volatile
@@ -27,6 +27,9 @@ class Conversations(
     private val switching = Any()
 
     private val background = CopyOnWriteArrayList<AgentChat>()
+
+    /** A new chat that was left before its first message: the next new chat, so that its draft is not lost. */
+    private var spare: AgentChat? = null
     private val unseen = CopyOnWriteArrayList<AgentChat>()
 
     val state: ChatState get() = current.state
@@ -65,7 +68,13 @@ class Conversations(
     }
 
     fun newChat() = synchronized(switching) {
-        leave(newAgentChat())
+        if (current.unstarted) return
+        leave(takeSpare() ?: newAgentChat())
+    }
+
+    private fun takeSpare(): AgentChat? = spare?.also {
+        spare = null
+        it.setOptions(options())
     }
 
     fun switchTo(sessionId: String): Boolean = synchronized(switching) {
@@ -100,7 +109,7 @@ class Conversations(
         val chat = all().firstOrNull { it.state.sessionId == sessionId } ?: return true
         if (chat.state.working) return false
         if (chat === current) {
-            current = newAgentChat()
+            current = takeSpare() ?: newAgentChat()
         } else {
             background.remove(chat)
             unseen.remove(chat)
@@ -111,7 +120,7 @@ class Conversations(
     }
 
     fun closeAll() {
-        for (chat in all()) {
+        for (chat in all() + listOfNotNull(spare)) {
             chat.interrupt()
             chat.close()
         }
@@ -123,15 +132,37 @@ class Conversations(
         val previous = current
         current = next
         if (previous !== next) {
-            if (previous.state.working) background.add(previous) else previous.close()
+            when {
+                previous.state.working -> background.add(previous)
+                previous.unstarted -> {
+                    spare?.close()
+                    spare = previous
+                }
+                else -> previous.close()
+            }
         }
         onChange()
     }
 
     private fun newAgentChat(chatOptions: ChatOptions = options()): AgentChat {
         lateinit var chat: AgentChat
-        chat = AgentChat(shell, chatOptions, harness, onUsage, onNotSent = { onNotSent(chat, it) }) { state -> changed(chat, state) }
+        chat = AgentChat(shell, chatOptions, harness, onUsage, onNotSent = { id, text -> onNotSent(returnTo(chat, id), text) }) { state ->
+            changed(chat, state)
+        }
         return chat
+    }
+
+    /**
+     * A message goes back to its own conversation. One that never started and was left cannot be shown again: the
+     * message goes to the next new conversation instead, which has nothing in it yet.
+     */
+    private fun returnTo(chat: AgentChat, id: String): String = synchronized(switching) {
+        if (chat === current || chat.state.sessionId != null) return id
+        background.remove(chat)
+        unseen.remove(chat)
+        chat.close()
+        val next = current.takeIf { it.unstarted } ?: spare ?: newAgentChat().also { spare = it }
+        next.id
     }
 
     /** Called by [chat] after each change, while it holds its own lock: takes no lock here. */

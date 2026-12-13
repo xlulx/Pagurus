@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.ProviderInfo
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.webkit.MimeTypeMap
@@ -12,6 +13,7 @@ import io.github.xlulx.pagurus.runtime.LinuxEnvironment
 import io.github.xlulx.pagurus.runtime.LinuxGate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.After
@@ -145,5 +147,15 @@ class HomeDocumentsProviderTest {
         document.close()
         shadowOf(Looper.getMainLooper()).idle()
         LinuxGate.shared.maintain(timeoutMs = 1_000).close()
+    }
+
+    @Test
+    fun `maintenance reads a document as the file behind it, and only this provider's`() {
+        install(user = true)
+        val authority = HomeDocumentsProvider.authority(context)
+        val own = DocumentsContract.buildDocumentUri(authority, "/home/pagurus/b.tar")
+        assertEquals(File(base, "rootfs/home/pagurus/b.tar"), HomeDocumentsProvider.fileOf(context, own))
+        assertNull(HomeDocumentsProvider.fileOf(context, DocumentsContract.buildDocumentUri("other", "/home/pagurus/b.tar")))
+        assertNull(HomeDocumentsProvider.fileOf(context, DocumentsContract.buildRootsUri(authority)))
     }
 }

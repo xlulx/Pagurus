@@ -9,8 +9,8 @@ class AgentChat(
     options: ChatOptions = ChatOptions(),
     private val harness: AgentHarness = ClaudeCode,
     private val onUsage: (List<UsageWindow>) -> Unit = {},
-    /** A message that reached no process, because none could start: given back, not lost. */
-    private val onNotSent: (String) -> Unit = {},
+    /** A message that reached no process, because none could start: given back with its conversation's [id], not lost. */
+    private val onNotSent: (id: String, text: String) -> Unit = { _, _ -> },
     private val onChange: (ChatState) -> Unit = {},
 ) {
     private val lock = Any()
@@ -19,6 +19,9 @@ class AgentChat(
 
     /** Bumped by [newChat], so events of a closed session are dropped. */
     private var generation = 0
+
+    /** Bumped only when another conversation takes this chat's place; a restart keeps it. */
+    private var conversation = 0
 
     @Volatile
     var state = ChatState(running = false)
@@ -40,9 +43,9 @@ class AgentChat(
         if (message.isEmpty()) return
         val wasWorking = state.working
         var key = ""
-        val myGeneration = synchronized(lock) {
+        val (myConversation, id) = synchronized(lock) {
             update { it.userSent(message).also { sent -> key = sent.items.last().key } }
-            generation
+            conversation to id
         }
         io.execute {
             var running = synchronized(lock) { session?.takeIf { it.isRunning } }
@@ -51,8 +54,8 @@ class AgentChat(
                 running = null
             }
             val current = running ?: start {
-                update(myGeneration) { it.unsent(key) }
-                onNotSent(message)
+                synchronized(lock) { if (conversation == myConversation) update { it.unsent(key) } }
+                onNotSent(id, message)
             } ?: return@execute
             write { current.send(message) }
         }
@@ -82,6 +85,12 @@ class AgentChat(
         }
     }
 
+    /** The conversation's id from the start: a new one gets the id Claude Code will be given. */
+    val id: String get() = synchronized(lock) { state.sessionId ?: newId() }
+
+    /** Nothing sent yet, nothing on its way. */
+    val unstarted: Boolean get() = state.let { it.sessionId == null && it.items.isEmpty() && !it.working }
+
     /** Null without a home. A new conversation gets its id here. */
     fun folder(): String? = synchronized(lock) {
         val home = options.home ?: return null
@@ -102,6 +111,7 @@ class AgentChat(
     private fun replace(next: ChatState) {
         val old = synchronized(lock) {
             generation++
+            conversation++
             newSessionId = null
             session.also { session = null }
         }

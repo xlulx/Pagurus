@@ -17,6 +17,7 @@ import io.github.xlulx.pagurus.runtime.GuestUser
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
 import io.github.xlulx.pagurus.runtime.LinuxGate
 import io.github.xlulx.pagurus.runtime.RootfsInstaller
+import java.io.File
 import java.io.FileNotFoundException
 
 class HomeDocumentsProvider : DocumentsProvider() {
@@ -163,6 +164,15 @@ class HomeDocumentsProvider : DocumentsProvider() {
         )
 
         fun authority(context: Context) = "${context.packageName}.documents"
+
+        /** The file behind one of these documents, for maintenance, which the provider itself refuses; else null. */
+        fun fileOf(context: Context, uri: Uri): File? {
+            if (uri.authority != authority(context)) return null
+            val id = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull() ?: return null
+            val installer = installer(context)
+            if (installer.installed() == null) throw FileNotFoundException("Linux is not installed")
+            return HomeTree(installer.rootfsDir, GuestUser.of(installer.rootfsDir).home).file(id)
+        }
 
         fun rootsChanged(context: Context) {
             context.contentResolver.notifyChange(DocumentsContract.buildRootsUri(authority(context)), null)

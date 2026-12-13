@@ -7,7 +7,9 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 
@@ -178,5 +180,36 @@ class ConversationsTest {
         await("its process is closed") { !shell.processes[0].isAlive }
         assertFalse(conversations.switchTo(working))
         assertTrue(conversations.forget("not-open"))
+    }
+
+    @Test
+    fun `a message refused to a new chat that was left goes back to the next new chat, which has nothing yet`() {
+        val release = CountDownLatch(1)
+        val shell = GuestShell {
+            release.await()
+            throw IOException("Linux is busy")
+        }
+        val back = CopyOnWriteArrayList<Pair<String, String>>()
+        val conversations = Conversations(shell, onNotSent = { id, text -> back += id to text })
+        val left = conversations.current
+        conversations.send("hi")
+        conversations.newChat()
+        val next = conversations.current
+        assertTrue(left.id != next.id)
+        release.countDown()
+        await("the message is given back") { back.isNotEmpty() }
+        assertEquals(listOf(next.id to "hi"), back)
+        assertFalse(conversations.anyWorking)
+    }
+
+    @Test
+    fun `a new chat left before its first message is the next new chat, with the same id`() {
+        val conversations = Conversations(GuestShell { error("nothing is sent") })
+        val first = conversations.current
+        conversations.newChat()
+        assertSame(first, conversations.current)
+        conversations.open(ChatState(sessionId = "b"))
+        conversations.newChat()
+        assertSame(first, conversations.current)
     }
 }

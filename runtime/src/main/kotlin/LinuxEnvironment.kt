@@ -171,22 +171,20 @@ class LinuxEnvironment(
     }
 
     /**
-     * The backup is copied first, so that the closed gate never waits on the app that serves it (or refuses it,
-     * when it is Pagurus' own Linux home). [maintain] then closes the gate.
+     * Opened once sessions have stopped, so none changes it while it is read. [inLinux] gives the file behind a backup
+     * kept in Linux itself, read directly because its provider refuses everyone during maintenance.
      */
-    fun restoreHome(uri: Uri, maintain: () -> LinuxGate.Maintenance, progress: (Long) -> Unit): Long {
-        // Its own: a restore from an earlier screen may still be copying.
-        val copy = File.createTempFile("restore", ".tar", context.cacheDir)
-        try {
-            val input = context.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
-            input.use { source -> copy.outputStream().use { source.copyTo(it, 1 shl 16) } }
-            val during = maintain()
-            return copy.inputStream().use {
-                HomeBackup.restore(start(HomeBackup.RESTORE_COMMAND, mergeErrors = false, during), it, progress)
-            }
-        } finally {
-            copy.delete()
-        }
+    fun restoreHome(
+        uri: Uri,
+        maintain: () -> LinuxGate.Maintenance,
+        inLinux: (Uri) -> File? = { null },
+        progress: (Long) -> Unit,
+    ): Long {
+        val during = maintain()
+        val input = inLinux(uri)?.inputStream()
+            ?: context.contentResolver.openInputStream(uri)
+            ?: throw IOException("cannot open $uri")
+        return input.use { HomeBackup.restore(start(HomeBackup.RESTORE_COMMAND, mergeErrors = false, during), it, progress) }
     }
 
     /** For changes the app makes to Linux files itself; refused like [start]. */

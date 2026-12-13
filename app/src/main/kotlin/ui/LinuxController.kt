@@ -27,6 +27,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 import java.time.LocalDate
 import java.util.Locale
@@ -91,6 +92,9 @@ class LinuxController(
     internal var stopSessions: () -> Unit = {}
 
     internal var rootfsChanged: () -> Unit = {}
+
+    /** The file behind a backup picked from Linux's own documents. */
+    internal var backupInLinux: (Uri) -> File? = { null }
 
     private var checkedForUpdate = false
 
@@ -196,7 +200,7 @@ class LinuxController(
     fun restore() = pickBackup()
 
     internal fun restoreFrom(uri: Uri) = work(Busy.Restoring(0), backup = true) {
-        val bytes = environment.restoreHome(uri, ::maintain) { state = state.copy(busy = Busy.Restoring(it)) }
+        val bytes = environment.restoreHome(uri, ::maintain, backupInLinux) { state = state.copy(busy = Busy.Restoring(it)) }
         "Restored: ${megabytes(bytes)} MB."
     }
 
@@ -313,6 +317,7 @@ class LinuxController(
                     ChatController.existing()?.close()
                 }
                 rootfsChanged = { HomeDocumentsProvider.rootsChanged(context) }
+                backupInLinux = { HomeDocumentsProvider.fileOf(context, it) }
             }
     }
 }
