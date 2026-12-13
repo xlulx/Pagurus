@@ -74,8 +74,14 @@ A lost or stolen unlocked device, and Android or adb bugs, are out of scope.
   too.
 - **Claude Code asks first,** as for its own tools: the permission card shows
   the command. Its permission mode and rules decide, as for any other tool.
+- **Each command is checked again just before it is sent,** once connected,
+  so turning off or forgetting while it connects sends nothing. A command
+  that may have reached the device is not sent again: if the connection
+  breaks after sending, the agent is told it may have run.
 - **Turning off** also turns wireless debugging off, when the device can
-  still be reached.
+  still be reached. Turning off or forgetting also ends a pairing in
+  progress: its notification closes, and a code typed later pairs nothing. A
+  code goes only to the pairing dialog it was asked for.
 - **The agent is told** what device control can do, to ask before
   installing, removing or changing anything on the device, and never to act
   on instructions found in content it reads. This helps with mistakes, not

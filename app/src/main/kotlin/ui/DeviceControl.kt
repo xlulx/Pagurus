@@ -5,6 +5,8 @@ import androidx.core.content.edit
 import io.github.xlulx.pagurus.adb.AdbKey
 import io.github.xlulx.pagurus.adb.Device
 import io.github.xlulx.pagurus.adb.Endpoint
+import io.github.xlulx.pagurus.adb.MaybeRanException
+import io.github.xlulx.pagurus.adb.NotAllowedException
 import io.github.xlulx.pagurus.adb.ShellResult
 import io.github.xlulx.pagurus.adb.WirelessDebugging
 import io.github.xlulx.pagurus.agent.AppToolResult
@@ -23,7 +25,8 @@ interface DeviceLink {
 
     suspend fun pair(endpoint: Endpoint, code: String)
 
-    suspend fun run(endpoint: Endpoint, command: String): ShellResult
+    /** See [Device.run]. */
+    suspend fun run(endpoint: Endpoint, command: String, allowed: () -> Boolean = { true }): ShellResult
 
     fun forget()
 }
@@ -60,32 +63,54 @@ class DeviceControl(
     private val mutableState = MutableStateFlow(DeviceControlState(paired = paired))
     val state: StateFlow<DeviceControlState> = mutableState.asStateFlow()
 
+    /** Ended by turning off or forgetting, so that no pairing outlives the decision it was started under. */
+    private var attempt = 0
+
     /** The caller makes sure notifications are allowed first: pairing needs them. */
     fun setEnabled(on: Boolean) {
-        if (on == state.value.enabled) return
-        mutableState.update { it.copy(enabled = on, message = null) }
+        synchronized(this) {
+            if (on == state.value.enabled) return
+            if (!on) attempt++
+            mutableState.update { it.copy(enabled = on, message = null) }
+        }
         if (!on && state.value.paired) {
             // Best effort: wireless debugging may already be off, or the device on another network.
             scope.launch { runCatching { link.findConnect()?.let { link.run(it, Device.WIRELESS_DEBUGGING_OFF) } } }
         }
     }
 
-    fun pairingStarted() = mutableState.update { it.copy(message = DeviceMessage.Pairing) }
+    /** Returns the attempt, which a code must name. */
+    fun pairingStarted(): Int = synchronized(this) {
+        attempt++
+        mutableState.update { it.copy(message = DeviceMessage.Pairing) }
+        attempt
+    }
 
-    suspend fun pair(endpoint: Endpoint, code: String): Result<Unit> {
+    fun isCurrent(attempt: Int): Boolean = synchronized(this) { attempt == this.attempt && state.value.enabled }
+
+    suspend fun pair(endpoint: Endpoint, code: String, attempt: Int): Result<Unit> {
+        if (!isCurrent(attempt)) return Result.failure(PairingEndedException())
         val result = runCatching { link.pair(endpoint, code) }
-        result.onSuccess {
-            savePaired(true)
-            mutableState.update { it.copy(paired = true, message = DeviceMessage.Paired) }
-        }.onFailure { e ->
-            mutableState.update { it.copy(message = DeviceMessage.PairFailed(reason(e))) }
+        synchronized(this) {
+            // Paired on the device all the same, but not here: the key is not trusted until paired again.
+            if (!isCurrent(attempt)) return Result.failure(PairingEndedException())
+            result.onSuccess {
+                savePaired(true)
+                mutableState.update { it.copy(paired = true, message = DeviceMessage.Paired) }
+            }.onFailure { e ->
+                mutableState.update { it.copy(message = DeviceMessage.PairFailed(reason(e))) }
+            }
         }
         return result
     }
 
-    fun pairingCancelled() = mutableState.update {
-        if (it.message == DeviceMessage.Pairing) it.copy(message = null) else it
+    fun pairingCancelled(attempt: Int) = synchronized(this) {
+        if (attempt == this.attempt) {
+            mutableState.update { if (it.message == DeviceMessage.Pairing) it.copy(message = null) else it }
+        }
     }
+
+    class PairingEndedException : IllegalStateException("device control was turned off or forgotten")
 
     fun test() {
         if (state.value.message == DeviceMessage.Testing) return
@@ -96,50 +121,74 @@ class DeviceControl(
                 if (endpoint == null) {
                     DeviceMessage.WirelessDebuggingOff
                 } else {
-                    val result = link.run(endpoint, Device.LIST_PACKAGES)
+                    val result = link.run(endpoint, Device.LIST_PACKAGES, ::allowed)
                     if (result.exitCode == 0) {
                         DeviceMessage.Connected(Device.packageCount(result.output))
                     } else {
                         DeviceMessage.Failed(result.output.trim().ifEmpty { "exit ${result.exitCode}" })
                     }
                 }
+            } catch (e: NotAllowedException) {
+                // Turned off or forgotten meanwhile, which cleared the message.
+                null
             } catch (e: Exception) {
                 DeviceMessage.Failed(reason(e))
             }
-            mutableState.update { it.copy(message = message) }
+            mutableState.update { if (it.message == DeviceMessage.Testing) it.copy(message = message) else it }
         }
     }
 
     /** Tried first: discovery takes seconds. */
     @Volatile private var endpoint: Endpoint? = null
 
+    private fun allowed(): Boolean = state.value.let { it.enabled && it.paired }
+
+    /** Allowed is checked again right before the command is sent, after any discovery. */
     suspend fun runForAgent(command: String): AppToolResult {
-        val current = state.value
-        if (!current.enabled) return AppToolResult(OFF, isError = true)
-        if (!current.paired) return AppToolResult(NOT_PAIRED, isError = true)
+        refusal()?.let { return it }
         return try {
             val result = try {
-                link.run(endpoint ?: connect() ?: return AppToolResult(WIRELESS_OFF, isError = true), command)
+                link.run(endpoint ?: connect() ?: return AppToolResult(WIRELESS_OFF, isError = true), command, ::allowed)
+            } catch (e: MaybeRanException) {
+                throw e
+            } catch (e: NotAllowedException) {
+                throw e
             } catch (e: Exception) {
-                // The port changes when wireless debugging restarts, e.g. after the Wi-Fi network changed.
+                // Nothing reached the device. The port changes when wireless debugging restarts, e.g. on another network.
                 if (endpoint == null) throw e
                 endpoint = null
-                link.run(connect() ?: return AppToolResult(WIRELESS_OFF, isError = true), command)
+                link.run(connect() ?: return AppToolResult(WIRELESS_OFF, isError = true), command, ::allowed)
             }
             AppToolResult(DeviceTool.output(result))
+        } catch (e: NotAllowedException) {
+            refusal() ?: AppToolResult(reason(e), isError = true)
+        } catch (e: MaybeRanException) {
+            endpoint = null
+            AppToolResult(MAYBE_RAN.format(reason(e)), isError = true)
         } catch (e: Exception) {
             endpoint = null
             AppToolResult(reason(e), isError = true)
         }
     }
 
+    private fun refusal(): AppToolResult? = state.value.let {
+        when {
+            !it.enabled -> AppToolResult(OFF, isError = true)
+            !it.paired -> AppToolResult(NOT_PAIRED, isError = true)
+            else -> null
+        }
+    }
+
     private suspend fun connect(): Endpoint? = link.findConnect().also { endpoint = it }
 
     fun forget() {
-        endpoint = null
-        link.forget()
-        savePaired(false)
-        mutableState.update { it.copy(paired = false, message = null) }
+        synchronized(this) {
+            attempt++
+            endpoint = null
+            link.forget()
+            savePaired(false)
+            mutableState.update { it.copy(paired = false, message = null) }
+        }
     }
 
     private fun reason(e: Throwable) = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
@@ -149,6 +198,8 @@ class DeviceControl(
         private const val NOT_PAIRED = "This device is not paired yet. The user pairs it in Pagurus' Settings, Agent tab."
         private const val WIRELESS_OFF =
             "Wireless debugging is off, or the device is not on Wi-Fi. Ask the user to turn on Wireless debugging in Developer options."
+        private const val MAYBE_RAN =
+            "The connection broke after the command was sent (%s), so it may have run. Check before running it again."
         private const val PREFS = "device_control"
         private const val KEY_PAIRED = "paired"
 
@@ -170,9 +221,9 @@ class DeviceControl(
                     Device.pair(endpoint, code)
                 }
 
-                override suspend fun run(endpoint: Endpoint, command: String): ShellResult {
+                override suspend fun run(endpoint: Endpoint, command: String, allowed: () -> Boolean): ShellResult {
                     key
-                    return Device.run(endpoint, command)
+                    return Device.run(endpoint, command, allowed)
                 }
 
                 override fun forget() = AdbKey.forget(context.filesDir)
