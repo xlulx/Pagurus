@@ -39,13 +39,14 @@ class DesktopControllerTest {
             when (args.first()) {
                 "status" -> DesktopCommandResult(0, "$status\n")
                 "reset" -> DesktopCommandResult(0, "Defaults again.\n")
+                "scale" -> if (args[1] == "3") DesktopCommandResult(null, "") else DesktopCommandResult(0, "")
                 else -> DesktopCommandResult(0, "")
             }
         },
         launch = { launches++; process },
         prepare = { prepared },
         show = { shows++ },
-        messages = DesktopMessages(failed = "could not start", stopped = "stopped"),
+        messages = DesktopMessages(failed = "could not start", stopped = "stopped", scaleFailed = "no scale"),
         session = session,
         io = Dispatchers.Unconfined,
     ).also { it.started = { starts++ } }
@@ -93,6 +94,23 @@ class DesktopControllerTest {
     }
 
     @Test
+    fun `open checks again whether it runs`() {
+        status = "running auto"
+        val desktop = controller()
+        desktop.refresh()
+        status = "stopped auto"
+        desktop.open()
+        assertEquals(1, launches)
+
+        val other = controller()
+        status = "running auto"
+        other.open()
+        assertEquals(1, launches)
+        assertEquals(2, shows)
+        process.exit(0)
+    }
+
+    @Test
     fun `without the compositor nothing starts`() {
         prepared = false
         val desktop = controller()
@@ -108,7 +126,7 @@ class DesktopControllerTest {
         desktop.open()
         status = "stopped auto"
         desktop.stop()
-        assertEquals(listOf(listOf("stop"), listOf("status")), commands)
+        assertEquals(listOf(listOf("status"), listOf("stop"), listOf("status")), commands)
         assertTrue(process.destroyed)
         assertEquals(DesktopStatus.INSTALLED, desktop.state.status)
         process.exit(143)
@@ -135,6 +153,13 @@ class DesktopControllerTest {
         desktop.reset()
         assertEquals(listOf(listOf("scale", "1.5"), listOf("scale", "auto"), listOf("reset")), commands)
         assertEquals("Defaults again.", desktop.state.message)
+    }
+
+    @Test
+    fun `a scale that does not finish in time says so`() {
+        val desktop = controller()
+        desktop.scale(3f)
+        assertEquals("no scale", desktop.state.message)
     }
 
     private fun waitUntil(condition: () -> Boolean) {

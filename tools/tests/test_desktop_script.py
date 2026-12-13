@@ -166,6 +166,21 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertEqual(self.logged(), "wlr-randr --output WL-1 --scale 1.25\n")
         self.assertNotEqual(self.run_script("scale", "big").returncode, 0)
 
+    def test_a_given_scale_does_not_wait(self):
+        # Only the autostart waits for the screen's size; 1280x720 can be a real one.
+        self.fake("pgrep", "exit 0")
+        self.fake_mode("1280x720")
+        result = self.run_script("scale", "1.5", display="wayland-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.logged(), "wlr-randr --output WL-1 --scale 1.5\n")
+
+    def test_a_scale_that_cannot_be_saved_fails(self):
+        (self.home / ".config").mkdir()
+        (self.home / ".config/pagurus").write_text("not a folder")
+        result = self.run_script("scale", "2")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not be saved", result.stderr)
+
     def test_a_given_scale_is_kept_for_the_next_start(self):
         result = self.run_script("scale", "2")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -204,8 +219,8 @@ class DesktopScriptTest(unittest.TestCase):
         result = self.run_script("stop")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("stopped", result.stdout)
-        self.assertTrue(self.logged().startswith("pkill -u "))
-        self.assertTrue(self.logged().rstrip().endswith("-x labwc"))
+        # Not by user: under proot, EUID is not the kernel's.
+        self.assertEqual(self.logged(), "pkill -x labwc\n")
         self.assertIn("not running", self.run_script("stop").stdout)
 
     def test_install_does_not_start(self):

@@ -396,7 +396,9 @@ reset() {
 # The output's mode, WIDTHxHEIGHT.
 current_mode() { wlr-randr 2>/dev/null | awk '/current/ { print $1; exit }'; }
 
-running() { pgrep -u "$EUID" -x labwc >/dev/null; }
+# Not by user: under proot, EUID is not the kernel's. Android shows an app
+# only its own processes.
+running() { pgrep -x labwc >/dev/null; }
 
 # The desktop's own socket, which its apps and wlr-randr use: in the desktop,
 # WAYLAND_DISPLAY; elsewhere, its newest socket next to the compositor's.
@@ -416,32 +418,39 @@ desktop_display() {
 }
 
 scale() {
-  local factor=${1:-}
+  local factor=${1:-} starting=0
   if [[ -n $factor ]]; then
     if [[ $factor == auto ]]; then
-      rm -f "$kept_scale"
+      rm -f "$kept_scale" || die "the scale could not be saved"
       factor=
     else
       [[ $factor =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "not a scale: $factor"
-      mkdir -p "$(dirname "$kept_scale")" && printf '%s\n' "$factor" >"$kept_scale"
+      { mkdir -p "$(dirname "$kept_scale")" && printf '%s\n' "$factor" >"$kept_scale"; } ||
+        die "the scale could not be saved"
     fi
     # Kept for the next start when the desktop is not running.
     running || return 0
   else
+    # In the desktop's autostart.
     factor=$(cat "$kept_scale" 2>/dev/null)
+    starting=1
   fi
   local display
   display=$(desktop_display) || display=
   [[ -n $display ]] && export WAYLAND_DISPLAY=$display
   local mode
-  # wlroots starts a nested output at 1280x720 and takes the screen's size
-  # once the desktop is on screen, which can be much later. wlr-randr sets
-  # the mode it sees with the scale, so it must not run before.
-  while mode=$(current_mode) && [[ $mode == 1280x720 ]]; do
-    sleep 0.5
-  done
-  [[ $mode =~ ^([0-9]+)x([0-9]+)$ ]] || die "no output"
+  if ((starting)); then
+    # wlroots starts a nested output at 1280x720 and takes the screen's size
+    # once the desktop is on screen, which can be much later. wlr-randr sets
+    # the mode it sees with the scale, so it must not run before.
+    while mode=$(current_mode) && [[ $mode == 1280x720 ]]; do
+      sleep 0.5
+    done
+  else
+    mode=$(current_mode)
+  fi
   if [[ -z $factor ]]; then
+    [[ $mode =~ ^([0-9]+)x([0-9]+)$ ]] || die "no output"
     factor=$(awk -v w="${BASH_REMATCH[1]}" -v h="${BASH_REMATCH[2]}" 'BEGIN {
       s = w / 1280; if (h / 720 < s) s = h / 720
       s = int(s * 4 + 0.5) / 4; if (s < 1) s = 1
@@ -463,13 +472,13 @@ status() {
 
 stop() {
   running || { echo "The desktop is not running."; return 0; }
-  pkill -u "$EUID" -x labwc
+  pkill -x labwc
   local i
   for ((i = 0; i < 50; i++)); do
     running || { echo "The desktop stopped."; return 0; }
     sleep 0.1
   done
-  pkill -KILL -u "$EUID" -x labwc
+  pkill -KILL -x labwc
   echo "The desktop stopped."
 }
 

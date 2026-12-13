@@ -118,11 +118,14 @@ class DesktopController(
     fun refresh() = work { readStatus() }
 
     fun open() = work {
+        // It may have ended since the status was read, or have been started elsewhere.
+        readStatus()
         if (!withContext(io) { prepare() }) {
             state = state.copy(message = messages.failed)
             return@work
         }
-        if (state.status != DesktopStatus.RUNNING) {
+        // Ours may not have started labwc yet.
+        if (state.status != DesktopStatus.RUNNING && !session.running.value) {
             stopping = false
             withContext(io) { session.start(launch(), ::exited) }
             state = state.copy(status = DesktopStatus.RUNNING, message = null)
@@ -141,7 +144,7 @@ class DesktopController(
     fun scale(scale: Float?) = work {
         state = state.copy(scale = scale)
         val result = withContext(io) { command(listOf("scale", desktopScaleArgument(scale)), COMMAND_SECONDS) }
-        if (result.exit != null && result.exit != 0) state = state.copy(message = result.output.trim().ifEmpty { null })
+        if (result.exit != 0) state = state.copy(message = result.output.trim().ifEmpty { messages.scaleFailed })
     }
 
     fun reset() = work {
@@ -191,7 +194,7 @@ class DesktopController(
     }
 }
 
-data class DesktopMessages(val failed: String, val stopped: String)
+data class DesktopMessages(val failed: String, val stopped: String, val scaleFailed: String)
 
 private const val DESKTOP_SCRIPT = "/usr/local/bin/pagurus-desktop"
 
@@ -217,6 +220,7 @@ fun rememberDesktopController(linux: LinuxController): DesktopController {
     val messages = DesktopMessages(
         failed = stringResource(R.string.desktop_start_failed),
         stopped = stringResource(R.string.desktop_ended),
+        scaleFailed = stringResource(R.string.desktop_scale_failed),
     )
     return remember {
         val app: Context = context.applicationContext

@@ -21,11 +21,13 @@ import io.github.xlulx.pagurus.terminal.TerminalTabs
 import io.github.xlulx.pagurus.ui.ChatController
 import io.github.xlulx.pagurus.ui.DesktopSession
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /**
@@ -38,6 +40,7 @@ class SessionService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun onCreate() {
         super.onCreate()
         running = true
@@ -55,9 +58,8 @@ class SessionService : Service() {
             },
         )
         scope.launch {
-            val chat = ChatController.existing()
-            val working = chat?.working ?: MutableStateFlow(false)
-            val waiting = chat?.waiting ?: MutableStateFlow(false)
+            val working = ChatController.created.flatMapLatest { it?.working ?: flowOf(false) }
+            val waiting = ChatController.created.flatMapLatest { it?.waiting ?: flowOf(false) }
             combine(TerminalTabs.tabs, DesktopSession.shared.running, working, waiting) { tabs, desktop, isWorking, isWaiting ->
                 Sessions(tabs.size, desktop, isWorking, isWaiting)
             }.collect { sessions ->
