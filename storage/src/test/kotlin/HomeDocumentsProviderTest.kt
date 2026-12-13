@@ -3,14 +3,18 @@ package io.github.xlulx.pagurus.storage
 import android.Manifest
 import android.content.Context
 import android.content.pm.ProviderInfo
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.webkit.MimeTypeMap
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
+import io.github.xlulx.pagurus.runtime.LinuxGate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,6 +23,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
 class HomeDocumentsProviderTest {
@@ -36,6 +42,12 @@ class HomeDocumentsProviderTest {
             ).get()
     }
     private val base by lazy { LinuxEnvironment.baseDir(context) }
+
+    @After
+    fun closeDocuments() {
+        // Their uses end on the main thread, and the gate outlives each test.
+        shadowOf(Looper.getMainLooper()).idle()
+    }
 
     @Before
     fun mimeTypes() {
@@ -106,5 +118,32 @@ class HomeDocumentsProviderTest {
         provider.deleteDocument(file)
         assertFalse(File(base, "rootfs/home/pagurus/src/notes.txt").exists())
         assertTrue(provider.isChildDocument("/home/pagurus", script))
+    }
+
+    @Test
+    fun `while Linux files are replaced, other apps see no home and change nothing`() {
+        install(user = true)
+        val maintenance = LinuxGate.shared.maintain()
+        try {
+            assertEquals(0, provider.queryRoots(null).count)
+            assertThrows(FileNotFoundException::class.java) { provider.queryChildDocuments("/home/pagurus", null, null as String?) }
+            assertThrows(FileNotFoundException::class.java) { provider.createDocument("/home/pagurus", "text/plain", "notes") }
+            assertThrows(FileNotFoundException::class.java) { provider.openDocument("/home/pagurus/x", "w", null) }
+        } finally {
+            maintenance.close()
+        }
+        assertFalse(File(base, "rootfs/home/pagurus/notes.txt").exists())
+        assertEquals(1, provider.queryRoots(null).count)
+    }
+
+    @Test
+    fun `an open document keeps Linux in use until it is closed`() {
+        install(user = true)
+        val file = provider.createDocument("/home/pagurus", "text/plain", "notes")
+        val document = provider.openDocument(file, "w", null)
+        assertThrows(IOException::class.java) { LinuxGate.shared.maintain(timeoutMs = 50) }
+        document.close()
+        shadowOf(Looper.getMainLooper()).idle()
+        LinuxGate.shared.maintain(timeoutMs = 1_000).close()
     }
 }

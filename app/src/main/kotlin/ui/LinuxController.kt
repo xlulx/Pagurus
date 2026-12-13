@@ -16,6 +16,7 @@ import io.github.xlulx.pagurus.runtime.DiskUsage
 import io.github.xlulx.pagurus.runtime.FastPathStatus
 import io.github.xlulx.pagurus.runtime.HomeBackup
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
+import io.github.xlulx.pagurus.runtime.LinuxGate
 import io.github.xlulx.pagurus.storage.HomeDocumentsProvider
 import io.github.xlulx.pagurus.terminal.TerminalTabs
 import kotlinx.coroutines.CoroutineScope
@@ -65,7 +66,11 @@ data class LinuxUiState(
     val backupOutput: String = "",
 )
 
-class LinuxController(val environment: LinuxEnvironment, private val scope: CoroutineScope) {
+class LinuxController(
+    val environment: LinuxEnvironment,
+    private val scope: CoroutineScope,
+    private val gate: LinuxGate = LinuxGate.shared,
+) {
     var state by mutableStateOf(LinuxUiState(environment.installer.installed()?.version, home = home()))
         private set
 
@@ -87,6 +92,9 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
     internal var rootfsChanged: () -> Unit = {}
 
     private var checkedForUpdate = false
+
+    /** Held from [maintain] until [work] ends. */
+    @Volatile private var maintenance: LinuxGate.Maintenance? = null
 
     init {
         setUpUser()
@@ -150,7 +158,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
             rootfs,
             download = { done, total -> state = state.copy(busy = Busy.Downloading(done, total)) },
             unpack = { count -> state = state.copy(busy = Busy.Unpacking(count)) },
-            beforeReplace = { runBlocking(Dispatchers.Main) { stopSessions() } },
+            beforeReplace = ::maintain,
         )
         "Updated to rootfs ${installed.version} (${installed.sha256.take(12)}…)"
     }
@@ -162,7 +170,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
             rootfs,
             download = { done, total -> state = state.copy(busy = Busy.Downloading(done, total)) },
             unpack = { count -> state = state.copy(busy = Busy.Unpacking(count)) },
-            beforeReplace = { runBlocking(Dispatchers.Main) { stopSessions() } },
+            beforeReplace = ::maintain,
         )
         "Reset to rootfs ${installed.version} (${installed.sha256.take(12)}…)"
     }
@@ -186,10 +194,8 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
 
     fun restore() = pickBackup()
 
-    /** Terminals and conversations close first: they could write over what is being restored. */
     internal fun restoreFrom(uri: Uri) = work(Busy.Restoring(0), backup = true) {
-        runBlocking(Dispatchers.Main) { stopSessions() }
-        val bytes = environment.restoreHome(uri) { state = state.copy(busy = Busy.Restoring(it)) }
+        val bytes = environment.restoreHome(uri, maintain()) { state = state.copy(busy = Busy.Restoring(it)) }
         "Restored: ${megabytes(bytes)} MB."
     }
 
@@ -202,6 +208,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
             rootfs,
             download = { done, total -> state = state.copy(busy = Busy.Downloading(done, total)) },
             unpack = { count -> state = state.copy(busy = Busy.Unpacking(count)) },
+            beforeReplace = ::maintain,
         )
         "Installed rootfs ${installed.version} (${installed.sha256.take(12)}…)"
     }
@@ -211,9 +218,12 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
     internal fun installFromDocument(uri: Uri) = work(Busy.Checking) {
         val expected = environment.rootfsComponent()
         state = state.copy(busy = Busy.Copying)
-        val installed = environment.installFromDocument(uri, expected, progress = { count ->
-            state = state.copy(busy = Busy.Unpacking(count))
-        })
+        val installed = environment.installFromDocument(
+            uri,
+            expected,
+            progress = { count -> state = state.copy(busy = Busy.Unpacking(count)) },
+            beforeReplace = ::maintain,
+        )
         "Installed rootfs ${installed.version} (${installed.sha256.take(12)}…)"
     }
 
@@ -231,9 +241,17 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
     }
 
     fun remove() = work(Busy.Removing) {
+        maintain()
         environment.installer.uninstall()
         "Removed."
     }
+
+    /**
+     * Before Linux files are replaced or removed: terminals, conversations and every other use end first, and none
+     * starts until [work] ends. Off the main thread.
+     */
+    private fun maintain(): LinuxGate.Maintenance =
+        gate.maintain { runBlocking(Dispatchers.Main) { stopSessions() } }.also { maintenance = it }
 
     private fun home(): String? = if (environment.installer.installed() == null) null else environment.guestUser().home
 
@@ -242,7 +260,14 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
         state = state.copy(busy = step)
         scope.launch {
             val output = try {
-                withContext(Dispatchers.IO) { block() }
+                withContext(Dispatchers.IO) {
+                    try {
+                        block()
+                    } finally {
+                        maintenance?.close()
+                        maintenance = null
+                    }
+                }
             } catch (e: Exception) {
                 "Failed: ${e.message ?: e.javaClass.simpleName}"
             }

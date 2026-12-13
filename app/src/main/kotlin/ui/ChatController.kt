@@ -312,7 +312,7 @@ class ChatController private constructor(private val context: Context) {
     private fun rename(id: String, title: String) {
         if (conversations.isWorking(id)) return
         io.execute {
-            harness.renameConversation(rootfs(), home(), id, title)
+            changeFiles { harness.renameConversation(rootfs(), home(), id, title) }
             refreshList()
         }
     }
@@ -322,7 +322,7 @@ class ChatController private constructor(private val context: Context) {
         drafts.remove(id)
         if (prefs.getString(KEY_LAST, null) == id) prefs.edit { remove(KEY_LAST) }
         io.execute {
-            deleteFiles(id)
+            changeFiles { deleteFiles(id) }
             refreshList()
         }
     }
@@ -342,6 +342,15 @@ class ChatController private constructor(private val context: Context) {
     private fun home(): String = environment.guestUser().home
 
     private fun load(id: String): ChatState? = harness.loadConversation(rootfs(), home(), id)
+
+    /** Runs on [io]; not while Linux files are replaced. */
+    private fun changeFiles(change: () -> Unit) {
+        try {
+            environment.use(change)
+        } catch (e: IOException) {
+            main.post { toast(context.getString(R.string.chat_change_failed, e.message ?: e.javaClass.simpleName)) }
+        }
+    }
 
     /** Links inside are removed, not followed. */
     private fun deleteFiles(id: String) {

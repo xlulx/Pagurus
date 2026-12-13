@@ -38,6 +38,15 @@ object TerminalTabs {
         val session = TerminalSession(
             launch.argv.first(), launch.cwd, launch.argv.toTypedArray(), env, TRANSCRIPT_ROWS, Client,
         )
+        try {
+            // Started now, not when first shown: Linux use is counted from here until it ends, and a session that
+            // never started has no process to end (Termux would signal process 0, the app's own group).
+            session.updateSize(START_COLUMNS, START_ROWS, 0, 0)
+        } catch (e: Throwable) {
+            launch.use.close()
+            throw e
+        }
+        uses[session] = launch.use
         val tab = TerminalTab(nextId++, session)
         _tabs.update { it + tab }
         _selected.value = _tabs.value.lastIndex
@@ -52,8 +61,9 @@ object TerminalTabs {
 
     fun selectNext(step: Int) = select(_selected.value + step)
 
+    /** Linux use ends when the process has. */
     fun close(tab: TerminalTab) {
-        tab.session.finishIfRunning()
+        if (tab.session.pid > 0) tab.session.finishIfRunning()
         remove(tab.session)
     }
 
@@ -68,7 +78,11 @@ object TerminalTabs {
         _revision.update { it + 1 }
     }
 
+    private val uses = java.util.concurrent.ConcurrentHashMap<TerminalSession, AutoCloseable>()
+
     private const val TRANSCRIPT_ROWS = 5000
+    private const val START_COLUMNS = 80
+    private const val START_ROWS = 24
     private const val TAG = "PagurusTerminal"
 
     private object Client : TerminalSessionClient {
@@ -81,6 +95,7 @@ object TerminalTabs {
         }
 
         override fun onSessionFinished(finishedSession: TerminalSession) {
+            uses.remove(finishedSession)?.close()
             remove(finishedSession)
         }
 
