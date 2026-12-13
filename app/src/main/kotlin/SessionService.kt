@@ -19,6 +19,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import io.github.xlulx.pagurus.terminal.TerminalTabs
 import io.github.xlulx.pagurus.ui.ChatController
+import io.github.xlulx.pagurus.ui.DesktopSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,7 +29,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * Runs only while a terminal is open or the agent works. While its notification can be shown it holds a wake lock:
+ * Runs only while a terminal is open, the desktop runs or the agent works. While its notification can be shown it holds a wake lock:
  * without it, Android suspends the CPU once the screen is off. Without the notification, nothing keeps running unseen.
  */
 class SessionService : Service() {
@@ -46,7 +47,7 @@ class SessionService : Service() {
         createChannel()
         updateWakeLock()
         ServiceCompat.startForeground(
-            this, NOTIFICATION_ID, notification(TerminalTabs.tabs.value.size, agentWorking(), agentWaiting()),
+            this, NOTIFICATION_ID, notification(Sessions(TerminalTabs.tabs.value.size, DesktopSession.shared.running.value, agentWorking(), agentWaiting())),
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             } else {
@@ -57,15 +58,16 @@ class SessionService : Service() {
             val chat = ChatController.existing()
             val working = chat?.working ?: MutableStateFlow(false)
             val waiting = chat?.waiting ?: MutableStateFlow(false)
-            combine(TerminalTabs.tabs, working, waiting) { tabs, isWorking, isWaiting -> Triple(tabs.size, isWorking, isWaiting) }
-                .collect { (tabs, isWorking, isWaiting) ->
-                    if (tabs == 0 && !isWorking) {
-                        stopSelf()
-                    } else {
-                        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(tabs, isWorking, isWaiting))
-                        updateWakeLock()
-                    }
+            combine(TerminalTabs.tabs, DesktopSession.shared.running, working, waiting) { tabs, desktop, isWorking, isWaiting ->
+                Sessions(tabs.size, desktop, isWorking, isWaiting)
+            }.collect { sessions ->
+                if (sessions.idle) {
+                    stopSelf()
+                } else {
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(sessions))
+                    updateWakeLock()
                 }
+            }
         }
     }
 
@@ -73,6 +75,7 @@ class SessionService : Service() {
         if (intent?.action == ACTION_EXIT) {
             ChatController.existing()?.close()
             TerminalTabs.closeAll()
+            DesktopSession.shared.kill()
         }
         updateWakeLock()
         return START_NOT_STICKY
@@ -111,7 +114,7 @@ class SessionService : Service() {
 
     private fun agentWaiting() = ChatController.existing()?.waiting?.value == true
 
-    private fun notification(tabs: Int, agentWorking: Boolean, agentWaiting: Boolean): Notification {
+    private fun notification(sessions: Sessions): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE,
@@ -126,11 +129,12 @@ class SessionService : Service() {
             .setContentText(
                 listOfNotNull(
                     when {
-                        agentWaiting -> getString(R.string.sessions_agent_waiting)
-                        agentWorking -> getString(R.string.sessions_agent_working)
+                        sessions.agentWaiting -> getString(R.string.sessions_agent_waiting)
+                        sessions.agentWorking -> getString(R.string.sessions_agent_working)
                         else -> null
                     },
-                    resources.getQuantityString(R.plurals.sessions_running, tabs, tabs).takeIf { tabs > 0 },
+                    getString(R.string.sessions_desktop).takeIf { sessions.desktop },
+                    resources.getQuantityString(R.plurals.sessions_running, sessions.tabs, sessions.tabs).takeIf { sessions.tabs > 0 },
                 ).joinToString(" · "),
             )
             .setContentIntent(open)
@@ -165,6 +169,11 @@ class SessionService : Service() {
             ContextCompat.startForegroundService(context, Intent(context, SessionService::class.java))
         }
     }
+}
+
+/** What keeps the service running. */
+internal data class Sessions(val tabs: Int, val desktop: Boolean, val agentWorking: Boolean, val agentWaiting: Boolean) {
+    val idle get() = tabs == 0 && !desktop && !agentWorking
 }
 
 /** How long a wake lock has been held. */

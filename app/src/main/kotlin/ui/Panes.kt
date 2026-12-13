@@ -42,13 +42,7 @@ fun TerminalPane(
     modifier: Modifier = Modifier,
 ) {
     if (linux.state.installedVersion == null) {
-        Box(modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-            Card(Modifier.widthIn(max = 480.dp)) {
-                Box(Modifier.padding(16.dp)) {
-                    LinuxSection(linux.state, linux.actions)
-                }
-            }
-        }
+        InstallLinux(linux, modifier)
     } else {
         TerminalScreen(
             onNewTab = onNewTab,
@@ -56,6 +50,26 @@ fun TerminalPane(
             onFontSize = settings::updateTerminalFontSize,
             modifier = modifier,
         )
+    }
+}
+
+@Composable
+fun DesktopRoute(linux: LinuxController, desktop: DesktopController, modifier: Modifier = Modifier) {
+    if (linux.state.installedVersion == null) {
+        InstallLinux(linux, modifier)
+    } else {
+        DesktopPane(desktop.state, desktop.actions, modifier)
+    }
+}
+
+@Composable
+private fun InstallLinux(linux: LinuxController, modifier: Modifier) {
+    Box(modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+        Card(Modifier.widthIn(max = 480.dp)) {
+            Box(Modifier.padding(16.dp)) {
+                LinuxSection(linux.state, linux.actions)
+            }
+        }
     }
 }
 

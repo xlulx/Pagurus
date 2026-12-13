@@ -5,7 +5,11 @@ import java.io.File
 
 /** Releases have no desktop yet: it is experimental. */
 object DesktopEntry {
-    fun opener(context: Context): (() -> Unit)? = null
+    val available = false
+
+    fun startCompositor(context: Context): Boolean = false
+
+    fun show(context: Context) = Unit
 
     fun runtimeDir(context: Context): File? = null
 }

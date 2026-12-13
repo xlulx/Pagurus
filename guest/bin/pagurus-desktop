@@ -6,12 +6,18 @@
 #
 #   pagurus-desktop [--yes]   install what is missing (asks first, unless
 #                             --yes), write the default settings, start
+#   pagurus-desktop install [--yes]
+#                             install what is missing and write the settings
 #   pagurus-desktop setup     only write the default settings
 #   pagurus-desktop reset     put the default settings back, keeping the old
 #                             ones as *.bak
-#   pagurus-desktop scale [FACTOR]
-#                             set the desktop's scale; without FACTOR, one
+#   pagurus-desktop scale [FACTOR|auto]
+#                             keep and set the desktop's scale; without
+#                             FACTOR, the kept one or, with none (auto), one
 #                             that fits about 1280x720 on the screen
+#   pagurus-desktop status    print missing, stopped or running, and the
+#                             kept scale (auto without one)
+#   pagurus-desktop stop      stop the desktop
 #
 # Settings are written only where there are none, so changes are kept. The
 # desktop's theme, icons and wallpaper are Pagurus' own and are always updated.
@@ -31,8 +37,9 @@ SETTINGS=(
 )
 WALLPAPER_VERSION=3
 BREEZE_COLORS=/usr/share/color-schemes/BreezeDark.colors
-# The compositor's socket for a nested desktop, in XDG_RUNTIME_DIR.
+# The compositor's sockets in XDG_RUNTIME_DIR: for a nested desktop, for apps.
 DESKTOP_DISPLAY=wayland-desktop
+APP_DISPLAY=wayland-0
 OUTPUT=WL-1
 
 config=${XDG_CONFIG_HOME:-$HOME/.config}
@@ -40,6 +47,7 @@ data=${XDG_DATA_HOME:-$HOME/.local/share}
 wallpaper=$data/pagurus/wallpaper.png
 menu_icon=$data/pagurus/menu.svg
 theme=$data/themes/Pagurus/labwc
+kept_scale=$config/pagurus/desktop-scale
 
 die() { printf 'pagurus-desktop: %s\n' "$1" >&2; exit 1; }
 
@@ -388,17 +396,52 @@ reset() {
 # The output's mode, WIDTHxHEIGHT.
 current_mode() { wlr-randr 2>/dev/null | awk '/current/ { print $1; exit }'; }
 
+running() { pgrep -u "$EUID" -x labwc >/dev/null; }
+
+# The desktop's own socket, which its apps and wlr-randr use: in the desktop,
+# WAYLAND_DISPLAY; elsewhere, its newest socket next to the compositor's.
+desktop_display() {
+  if [[ -n ${WAYLAND_DISPLAY:-} && $WAYLAND_DISPLAY != "$APP_DISPLAY" && $WAYLAND_DISPLAY != "$DESKTOP_DISPLAY" ]]; then
+    printf '%s\n' "$WAYLAND_DISPLAY"
+    return
+  fi
+  [[ -n ${XDG_RUNTIME_DIR:-} ]] || return 1
+  local socket newest=
+  for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
+    [[ -S $socket ]] || continue
+    case ${socket##*/} in "$APP_DISPLAY" | "$DESKTOP_DISPLAY") continue ;; esac
+    [[ -z $newest || $socket -nt $newest ]] && newest=$socket
+  done
+  [[ -n $newest ]] && printf '%s\n' "${newest##*/}"
+}
+
 scale() {
   local factor=${1:-}
+  if [[ -n $factor ]]; then
+    if [[ $factor == auto ]]; then
+      rm -f "$kept_scale"
+      factor=
+    else
+      [[ $factor =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "not a scale: $factor"
+      mkdir -p "$(dirname "$kept_scale")" && printf '%s\n' "$factor" >"$kept_scale"
+    fi
+    # Kept for the next start when the desktop is not running.
+    running || return 0
+  else
+    factor=$(cat "$kept_scale" 2>/dev/null)
+  fi
+  local display
+  display=$(desktop_display) || display=
+  [[ -n $display ]] && export WAYLAND_DISPLAY=$display
+  local mode
+  # wlroots starts a nested output at 1280x720 and takes the screen's size
+  # once the desktop is on screen, which can be much later. wlr-randr sets
+  # the mode it sees with the scale, so it must not run before.
+  while mode=$(current_mode) && [[ $mode == 1280x720 ]]; do
+    sleep 0.5
+  done
+  [[ $mode =~ ^([0-9]+)x([0-9]+)$ ]] || die "no output"
   if [[ -z $factor ]]; then
-    # wlroots starts a nested output at 1280x720 and takes the screen's size
-    # once the desktop is on screen, which can be much later. wlr-randr sets
-    # the mode it sees with the scale, so it must not run before.
-    local mode
-    while mode=$(current_mode) && [[ $mode == 1280x720 ]]; do
-      sleep 0.5
-    done
-    [[ $mode =~ ^([0-9]+)x([0-9]+)$ ]] || die "no output"
     factor=$(awk -v w="${BASH_REMATCH[1]}" -v h="${BASH_REMATCH[2]}" 'BEGIN {
       s = w / 1280; if (h / 720 < s) s = h / 720
       s = int(s * 4 + 0.5) / 4; if (s < 1) s = 1
@@ -408,12 +451,42 @@ scale() {
   wlr-randr --output "$OUTPUT" --scale "$factor"
 }
 
+status() {
+  local state=stopped
+  if [[ -n $(missing_packages) ]]; then
+    state=missing
+  elif running; then
+    state=running
+  fi
+  printf '%s %s\n' "$state" "$(cat "$kept_scale" 2>/dev/null || echo auto)"
+}
+
+stop() {
+  running || { echo "The desktop is not running."; return 0; }
+  pkill -u "$EUID" -x labwc
+  local i
+  for ((i = 0; i < 50; i++)); do
+    running || { echo "The desktop stopped."; return 0; }
+    sleep 0.1
+  done
+  pkill -KILL -u "$EUID" -x labwc
+  echo "The desktop stopped."
+}
+
+install_desktop() {
+  local yes=0
+  [[ ${1:-} == --yes ]] && yes=1
+  install_packages "$yes"
+  setup
+  echo "The desktop is installed. Open it in the Desktop tab."
+}
+
 start() {
   local yes=0
   [[ ${1:-} == --yes ]] && yes=1
   [[ -n ${XDG_RUNTIME_DIR:-} && -S $XDG_RUNTIME_DIR/$DESKTOP_DISPLAY ]] ||
-    die "the desktop is not open: open it in Settings > General > Desktop, then run pagurus-desktop in a new terminal"
-  pgrep -u "$EUID" -x labwc >/dev/null && die "the desktop is already running"
+    die "the desktop is not open: open it in the Desktop tab"
+  running && die "the desktop is already running"
   install_packages "$yes"
   setup
   export WAYLAND_DISPLAY=$DESKTOP_DISPLAY WLR_BACKENDS=wayland WLR_RENDERER=pixman
@@ -427,6 +500,9 @@ case ${1:-} in
   setup) setup ;;
   reset) reset ;;
   scale) shift; scale "$@" ;;
+  install) shift; install_desktop "$@" ;;
+  status) status ;;
+  stop) stop ;;
   "" | --yes) start "$@" ;;
-  *) die "usage: pagurus-desktop [--yes] | setup | reset | scale [FACTOR]" ;;
+  *) die "usage: pagurus-desktop [--yes] | install [--yes] | setup | reset | scale [FACTOR|auto] | status | stop" ;;
 esac

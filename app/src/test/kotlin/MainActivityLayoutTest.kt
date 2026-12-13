@@ -46,6 +46,11 @@ class MainActivityLayoutTest {
         compose.onRoot().performTouchInput { swipeLeft() }
         compose.waitForIdle()
         barTab("Terminal").assertIsSelected()
+        if (DesktopEntry.available) {
+            compose.onRoot().performTouchInput { swipeLeft() }
+            compose.waitForIdle()
+            barTab("Desktop").assertIsSelected()
+        }
         compose.onRoot().performTouchInput { swipeLeft() }
         compose.waitForIdle()
         barTab("Settings").assertIsSelected()

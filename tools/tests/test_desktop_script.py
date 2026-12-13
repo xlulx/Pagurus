@@ -35,18 +35,21 @@ class DesktopScriptTest(unittest.TestCase):
         path.write_text(f"#!/bin/bash\n{body}\n")
         path.chmod(0o755)
 
-    def run_script(self, *args, runtime_dir=None, stdin=""):
+    def run_script(self, *args, runtime_dir=None, stdin="", display=None):
         env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.home), "LOG": str(self.log)}
         if runtime_dir is not None:
             env["XDG_RUNTIME_DIR"] = str(runtime_dir)
+        if display is not None:
+            env["WAYLAND_DISPLAY"] = display
         return subprocess.run(["bash", str(SCRIPT), *args], env=env, input=stdin, capture_output=True, text=True)
 
-    def runtime_with_socket(self):
+    def runtime_with_socket(self, *names):
         runtime = self.root / "run"
-        runtime.mkdir()
-        server = socket.socket(socket.AF_UNIX)
-        server.bind(str(runtime / "wayland-desktop"))
-        self.addCleanup(server.close)
+        runtime.mkdir(exist_ok=True)
+        for name in names or ["wayland-desktop"]:
+            server = socket.socket(socket.AF_UNIX)
+            server.bind(str(runtime / name))
+            self.addCleanup(server.close)
         return runtime
 
     def logged(self):
@@ -131,7 +134,7 @@ class DesktopScriptTest(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.log.unlink(missing_ok=True)
                 self.fake_mode(mode)
-                self.run_script("scale")
+                self.run_script("scale", display="wayland-1")
                 self.assertEqual(self.logged(), f"wlr-randr --output WL-1 --scale {expected}\n")
 
     def fake_mode(self, mode):
@@ -146,21 +149,74 @@ class DesktopScriptTest(unittest.TestCase):
                                f'echo $n > "{count}"; mode=1280x720; ((n > 300)) && mode=2252x1026; '
                                'printf "WL-1\\n  Modes:\\n    $mode px (current)\\n"; '
                                'else echo "wlr-randr $*" >> "$LOG"; fi')
-        result = self.run_script("scale")
+        result = self.run_script("scale", display="wayland-1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.logged(), "wlr-randr --output WL-1 --scale 1.5\n")
 
     def test_scale_stops_without_a_desktop(self):
         self.fake("wlr-randr", "exit 1")
-        result = self.run_script("scale")
+        result = self.run_script("scale", display="wayland-1")
         self.assertEqual(result.returncode, 1)
         self.assertIn("no output", result.stderr)
 
     def test_scale_can_be_given(self):
-        self.fake("wlr-randr", 'echo "wlr-randr $*" >> "$LOG"')
-        self.run_script("scale", "1.25")
+        self.fake("pgrep", "exit 0")
+        self.fake_mode("2252x1026")
+        self.run_script("scale", "1.25", display="wayland-1")
         self.assertEqual(self.logged(), "wlr-randr --output WL-1 --scale 1.25\n")
         self.assertNotEqual(self.run_script("scale", "big").returncode, 0)
+
+    def test_a_given_scale_is_kept_for_the_next_start(self):
+        result = self.run_script("scale", "2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.logged(), "")
+        self.assertEqual(self.run_script("status").stdout, "stopped 2\n")
+        self.fake_mode("2252x1026")
+        self.run_script("scale", display="wayland-1")
+        self.assertEqual(self.logged(), "wlr-randr --output WL-1 --scale 2\n")
+
+    def test_auto_forgets_the_kept_scale(self):
+        self.run_script("scale", "2")
+        self.run_script("scale", "auto")
+        self.assertEqual(self.run_script("status").stdout, "stopped auto\n")
+
+    def test_scale_from_outside_finds_the_desktop(self):
+        # The app runs it with the compositor's own socket; labwc's is the other one.
+        self.fake("pgrep", "exit 0")
+        self.fake("wlr-randr", '[[ $# -eq 0 ]] && printf "WL-1\\n    2252x1026 px (current)\\n" '
+                               '|| echo "wlr-randr $* on $WAYLAND_DISPLAY" >> "$LOG"')
+        runtime = self.runtime_with_socket("wayland-0", "wayland-desktop", "wayland-1")
+        result = self.run_script("scale", "1", runtime_dir=runtime, display="wayland-0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.logged(), "wlr-randr --output WL-1 --scale 1 on wayland-1\n")
+
+    def test_status(self):
+        self.assertEqual(self.run_script("status").stdout, "stopped auto\n")
+        self.fake("pgrep", "exit 0")
+        self.assertEqual(self.run_script("status").stdout, "running auto\n")
+        self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
+        self.assertEqual(self.run_script("status").stdout, "missing auto\n")
+
+    def test_stop(self):
+        self.fake("pkill", 'echo "pkill $*" >> "$LOG"; rm -f "$LOG.running"')
+        self.fake("pgrep", '[[ -e "$LOG.running" ]]')
+        Path(f"{self.log}.running").touch()
+        result = self.run_script("stop")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("stopped", result.stdout)
+        self.assertTrue(self.logged().startswith("pkill -u "))
+        self.assertTrue(self.logged().rstrip().endswith("-x labwc"))
+        self.assertIn("not running", self.run_script("stop").stdout)
+
+    def test_install_does_not_start(self):
+        self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
+        self.fake("sudo", '"$@"')
+        self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"')
+        result = self.run_script("install", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.logged().splitlines(), ["apt-get update", "apt-get install -y --no-install-recommends labwc"])
+        self.assertIn("Desktop tab", result.stdout)
+        self.assertTrue((self.home / ".config/labwc/autostart").is_file())
 
     def test_start_needs_the_open_desktop(self):
         result = self.run_script()
