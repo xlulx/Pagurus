@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -80,6 +81,7 @@ class SessionService : Service() {
     override fun onDestroy() {
         running = false
         wakeLock?.takeIf { it.isHeld }?.release()
+        awake.held(false)
         wakeLock = null
         scope.cancel()
         super.onDestroy()
@@ -90,9 +92,13 @@ class SessionService : Service() {
     private fun updateWakeLock() {
         val lock = wakeLock ?: return
         if (notificationsShown(this)) {
-            if (!lock.isHeld) lock.acquire()
+            if (!lock.isHeld) {
+                lock.acquire()
+                awake.held(true)
+            }
         } else if (lock.isHeld) {
             lock.release()
+            awake.held(false)
         }
     }
 
@@ -142,6 +148,9 @@ class SessionService : Service() {
 
         @Volatile private var running = false
 
+        /** Since the app started. */
+        val awake = AwakeTime()
+
         fun notificationsShown(context: Context): Boolean {
             val manager = NotificationManagerCompat.from(context)
             val channel = manager.getNotificationChannel(CHANNEL_ID)
@@ -156,4 +165,23 @@ class SessionService : Service() {
             ContextCompat.startForegroundService(context, Intent(context, SessionService::class.java))
         }
     }
+}
+
+/** How long a wake lock has been held. */
+class AwakeTime {
+    private var since = -1L
+    private var total = 0L
+
+    @Synchronized
+    fun held(on: Boolean, nowMs: Long = SystemClock.elapsedRealtime()) {
+        if (on && since < 0) {
+            since = nowMs
+        } else if (!on && since >= 0) {
+            total += nowMs - since
+            since = -1L
+        }
+    }
+
+    @Synchronized
+    fun ms(nowMs: Long = SystemClock.elapsedRealtime()): Long = total + if (since >= 0) nowMs - since else 0L
 }

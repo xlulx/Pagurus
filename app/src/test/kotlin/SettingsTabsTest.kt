@@ -31,6 +31,7 @@ class SettingsTabsTest {
     @get:Rule val compose = createComposeRule()
 
     private var diagnosticsSaves = 0
+    private var cpuShows = 0
 
     private var batteryOpens = 0
     private var notificationAsks = 0
@@ -60,6 +61,7 @@ class SettingsTabsTest {
                     onOpenDeveloperOptions = {},
                     diagnostics = diagnostics,
                     onSaveDiagnostics = { diagnosticsSaves++ },
+                    onShowCpu = { cpuShows++ },
                     batteryUnrestricted = batteryUnrestricted,
                     onBatterySettings = { batteryOpens++ },
                     backgroundNotifications = notifications,
@@ -136,6 +138,26 @@ class SettingsTabsTest {
         show(LinuxUiState(), DiagnosticsUiState(busy = true))
         compose.onNodeWithText("Save diagnostics…").assertIsNotEnabled()
         compose.onNodeWithText("Collecting", substring = true).assertExists()
+    }
+
+    @Test
+    fun `CPU use is measured from General and shown there`() {
+        show(LinuxUiState())
+        compose.onNodeWithText("CPU use").performScrollTo().performClick()
+        assertEquals(1, cpuShows)
+    }
+
+    @Test
+    fun `CPU use shows its measurement`() {
+        show(LinuxUiState(), DiagnosticsUiState(cpuBusy = true))
+        compose.onNodeWithText("CPU use").assertIsNotEnabled()
+        compose.onNodeWithText("Measuring", substring = true).assertExists()
+    }
+
+    @Test
+    fun `CPU use shows its result`() {
+        show(LinuxUiState(), DiagnosticsUiState(cpu = "app: 1m 02s"))
+        compose.onNodeWithText("app: 1m 02s").performScrollTo().assertExists()
     }
 
     @Test

@@ -19,7 +19,7 @@ class DiagnosticsTest {
         val context = RuntimeEnvironment.getApplication()
         val text = Diagnostics.collect(context, LinuxEnvironment(context), AgentStatus(false))
 
-        for (title in listOf("Pagurus", "Device", "Linux", "Self-test", "Agent", "App log")) {
+        for (title in listOf("Pagurus", "Device", "Linux", "Self-test", "Agent", "CPU", "App log")) {
             assertTrue(title, text.contains("## $title"))
         }
         assertTrue(text.contains("## Linux\nnot installed\n"))
