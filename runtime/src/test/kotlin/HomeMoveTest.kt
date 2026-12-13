@@ -49,6 +49,7 @@ class HomeMoveTest {
         write(File(root, ".claude/projects/-root/a.jsonl"), "a")
         write(File(root, ".claude/projects/-root/a/subagents/x.jsonl"), "x")
         write(File(root, ".claude/projects/-root-other/b.jsonl"), "b")
+        write(File(root, ".claude/projects/-root-agents-c1/c1.jsonl"), "c")
         home.mkdirs()
 
         HomeMove.run(rootfs)
@@ -57,7 +58,9 @@ class HomeMoveTest {
         assertEquals("a", File(projects, "-home-pagurus/a.jsonl").readText())
         assertEquals("x", File(projects, "-home-pagurus/a/subagents/x.jsonl").readText())
         assertEquals("b", File(projects, "-root-other/b.jsonl").readText())
+        assertEquals("c", File(projects, "-home-pagurus-agents-c1/c1.jsonl").readText())
         assertFalse(File(projects, "-root").exists())
+        assertFalse(File(projects, "-root-agents-c1").exists())
     }
 
     @Test

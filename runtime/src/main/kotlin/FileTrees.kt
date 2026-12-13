@@ -23,13 +23,14 @@ object FileTrees {
             Files.delete(path)
             return
         }
+        openUp(path)
         // walkFileTree does not follow symlinks unless asked to.
         Files.walkFileTree(path, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-                // Make sure we can list and empty it, whatever mode the archive gave it.
-                dir.toFile().setWritable(true, true)
-                dir.toFile().setExecutable(true, true)
-                dir.toFile().setReadable(true, true)
+                // The walker opens a folder before it visits it: its subfolders are opened up first.
+                Files.newDirectoryStream(dir).use { entries ->
+                    for (entry in entries) if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) openUp(entry)
+                }
                 return FileVisitResult.CONTINUE
             }
 
@@ -49,6 +50,13 @@ object FileTrees {
                 return FileVisitResult.CONTINUE
             }
         })
+    }
+
+    /** So that it can be listed and emptied, whatever mode the archive or the guest gave it. */
+    private fun openUp(dir: Path) {
+        dir.toFile().setWritable(true, true)
+        dir.toFile().setExecutable(true, true)
+        dir.toFile().setReadable(true, true)
     }
 
     fun sha256(input: InputStream): String {

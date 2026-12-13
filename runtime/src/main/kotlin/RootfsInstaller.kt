@@ -52,28 +52,57 @@ class RootfsInstaller(private val baseDir: File) {
         }
         baseDir.mkdirs()
         FileTrees.deleteRecursively(stagingDir)
+        // Until then, a failure puts the previous rootfs back.
+        var replaced = false
         try {
             archive.inputStream().use { RootfsArchive.extract(it, stagingDir, progress) }
             validate(stagingDir)
             beforeReplace()
+            val previousMarker = marker.takeIf { it.isFile }?.readBytes()
             // The marker goes first: with it gone, a crash between the renames
             // below reads as "nothing installed" instead of a mixed state.
             marker.delete()
-            moveHomesAside()
-            FileTrees.deleteRecursively(oldDir)
-            if (rootfsDir.exists() && !rootfsDir.renameTo(oldDir)) {
-                throw IOException("cannot move the old rootfs aside")
+            try {
+                moveHomesAside()
+                FileTrees.deleteRecursively(oldDir)
+                if (rootfsDir.exists() && !rootfsDir.renameTo(oldDir)) {
+                    throw IOException("cannot move the old rootfs aside")
+                }
+                if (!stagingDir.renameTo(rootfsDir)) throw IOException("cannot move the new rootfs into place")
+                moveHomesBack()
+            } catch (e: Exception) {
+                runCatching { rollBack(previousMarker) }.onFailure(e::addSuppressed)
+                throw e
             }
-            if (!stagingDir.renameTo(rootfsDir)) throw IOException("cannot move the new rootfs into place")
-            moveHomesBack()
+            // The old rootfs's own hard-linked files go now: it cannot come back after this.
+            replaced = true
             HardLinks.removeUnreferenced(rootfsDir, KEPT.filter { it.path != HardLinks.FOLDER }.map { File(rootfsDir, it.path) })
             writeMarker(version, actual)
             FileTrees.deleteRecursively(keepDir)
         } finally {
             FileTrees.deleteRecursively(stagingDir)
-            FileTrees.deleteRecursively(oldDir)
+            // Kept if it could not be put back, for [leftovers] to clean up.
+            if (replaced) FileTrees.deleteRecursively(oldDir)
         }
         return Installed(version, actual)
+    }
+
+    /** The previous rootfs, its homes and its marker, as they were before the install began to swap. */
+    private fun rollBack(previousMarker: ByteArray?) {
+        if (oldDir.exists()) {
+            if (rootfsDir.exists()) {
+                moveHomesAside()
+                FileTrees.deleteRecursively(rootfsDir)
+            }
+            if (!oldDir.renameTo(rootfsDir)) throw IOException("cannot move the old rootfs back")
+        }
+        moveHomesBack()
+        FileTrees.deleteRecursively(keepDir)
+        if (previousMarker != null) {
+            val tmp = File(baseDir, "rootfs.properties.tmp")
+            tmp.writeBytes(previousMarker)
+            if (!tmp.renameTo(marker)) throw IOException("cannot write ${marker.name}")
+        }
     }
 
     /** Unless an install cut short already left them there: the rootfs on disk then has the image's, not the user's. */

@@ -10,6 +10,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 
 class RootfsInstallerTest {
@@ -188,6 +189,24 @@ class RootfsInstallerTest {
             assertTrue(File(base, "rootfs.staging/usr/bin/bash").isFile)
         }
         assertEquals(1, ran)
+    }
+
+    @Test
+    fun `if the new rootfs cannot move into place, the previous one comes back with its home and version`() {
+        val (first, firstSha) = archive("first")
+        installer.install(first, firstSha, "1")
+        File(base, "rootfs/root/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
+        File(base, "rootfs/etc/installed-package").writeText("x")
+        val (second, secondSha) = archive("second")
+
+        assertThrows(IOException::class.java) {
+            installer.install(second, secondSha, "2") { FileTrees.deleteRecursively(File(base, "rootfs.staging")) }
+        }
+        assertEquals("1", installer.installed()?.version)
+        assertEquals("#!bash first", File(base, "rootfs/usr/bin/bash").readText())
+        assertEquals("mine", File(base, "rootfs/root/notes").readText())
+        assertTrue(File(base, "rootfs/etc/installed-package").exists())
+        assertEquals(listOf("rootfs", "rootfs.properties"), base.list()!!.sorted())
     }
 
     @Test

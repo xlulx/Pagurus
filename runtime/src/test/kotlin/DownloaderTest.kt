@@ -36,6 +36,11 @@ class DownloaderTest {
             ranges += range
             val from = if (supportRanges && range != null) range.removePrefix("bytes=").removeSuffix("-").toInt() else 0
             val end = truncateTo ?: data.size
+            if (from >= end) {
+                exchange.sendResponseHeaders(416, -1)
+                exchange.close()
+                return@createContext
+            }
             val body = data.copyOfRange(from, end)
             exchange.sendResponseHeaders(if (from > 0) 206 else 200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
@@ -69,6 +74,19 @@ class DownloaderTest {
         partial.writeBytes(ByteArray(1000) { 7 })
         Downloader.download(url, dest, data.size.toLong())
         assertArrayEquals(data, dest.readBytes())
+    }
+
+    @Test
+    fun `a partial file that is already complete is moved into place, or kept if it cannot be`() {
+        partial.writeBytes(data)
+        File(dest, "in the way").apply { parentFile!!.mkdirs(); writeText("x") }
+        assertThrows(IOException::class.java) { Downloader.download(url, dest, data.size.toLong()) }
+        assertEquals(data.size.toLong(), partial.length())
+
+        dest.deleteRecursively()
+        Downloader.download(url, dest, data.size.toLong())
+        assertArrayEquals(data, dest.readBytes())
+        assertFalse(partial.exists())
     }
 
     @Test
