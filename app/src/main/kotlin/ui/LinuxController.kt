@@ -1,14 +1,15 @@
 package io.github.xlulx.pagurus.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import io.github.xlulx.pagurus.DesktopEntry
@@ -22,6 +23,7 @@ import io.github.xlulx.pagurus.terminal.TerminalTabs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -85,10 +87,9 @@ class LinuxController(
     /** Set by [rememberLinuxController]. */
     internal var pickBackup: () -> Unit = {}
 
-    /** Set by [rememberLinuxController]. Main thread. */
+    /** Main thread. */
     internal var stopSessions: () -> Unit = {}
 
-    /** Set by [rememberLinuxController]. */
     internal var rootfsChanged: () -> Unit = {}
 
     private var checkedForUpdate = false
@@ -289,6 +290,31 @@ class LinuxController(
             setUpUser()
         }
     }
+
+    companion object {
+        // The application context lives as long as the process.
+        @SuppressLint("StaticFieldLeak")
+        @Volatile private var instance: Pair<Context, LinuxController>? = null
+
+        /** One per process, like Linux: its work outlives any screen, and two never run at once. */
+        fun get(context: Context): LinuxController {
+            val app = context.applicationContext
+            // Only tests have more than one application.
+            instance?.takeIf { it.first === app }?.let { return it.second }
+            return synchronized(this) {
+                instance?.takeIf { it.first === app }?.second ?: create(app).also { instance = app to it }
+            }
+        }
+
+        private fun create(context: Context) =
+            LinuxController(linuxEnvironment(context), CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)).apply {
+                stopSessions = {
+                    TerminalTabs.closeAll()
+                    ChatController.existing()?.close()
+                }
+                rootfsChanged = { HomeDocumentsProvider.rootsChanged(context) }
+            }
+    }
 }
 
 fun linuxEnvironment(context: Context): LinuxEnvironment =
@@ -302,24 +328,29 @@ fun linuxEnvironment(context: Context): LinuxEnvironment =
 @Composable
 fun rememberLinuxController(): LinuxController {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val controller = remember { LinuxController(linuxEnvironment(context.applicationContext), scope) }
+    val controller = remember { LinuxController.get(context) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) controller.installFromDocument(uri)
     }
-    controller.pickArchive = { picker.launch(arrayOf("application/x-xz", "application/octet-stream", "*/*")) }
-    controller.rootfsChanged = { HomeDocumentsProvider.rootsChanged(context.applicationContext) }
+    val pickArchive = { picker.launch(arrayOf("application/x-xz", "application/octet-stream", "*/*")) }
     val backupTarget = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(HomeBackup.MIME_TYPE)) { uri ->
         if (uri != null) controller.backUpTo(uri)
     }
     val backup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) controller.restoreFrom(uri)
     }
-    controller.pickBackupTarget = { name -> backupTarget.launch(name) }
-    controller.pickBackup = { backup.launch(arrayOf(HomeBackup.MIME_TYPE, "application/x-gzip", "application/octet-stream", "*/*")) }
-    controller.stopSessions = {
-        TerminalTabs.closeAll()
-        ChatController.existing()?.close()
+    val pickBackupTarget = { name: String -> backupTarget.launch(name) }
+    val pickBackup = { backup.launch(arrayOf(HomeBackup.MIME_TYPE, "application/x-gzip", "application/octet-stream", "*/*")) }
+    controller.pickArchive = pickArchive
+    controller.pickBackupTarget = pickBackupTarget
+    controller.pickBackup = pickBackup
+    DisposableEffect(controller) {
+        onDispose {
+            // The controller outlives this screen; a newer one may have set its own already.
+            if (controller.pickArchive === pickArchive) controller.pickArchive = {}
+            if (controller.pickBackupTarget === pickBackupTarget) controller.pickBackupTarget = {}
+            if (controller.pickBackup === pickBackup) controller.pickBackup = {}
+        }
     }
     return controller
 }

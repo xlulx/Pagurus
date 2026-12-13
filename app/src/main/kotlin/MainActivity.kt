@@ -85,7 +85,7 @@ private val SIDE_BY_SIDE_MIN_WIDTH = 840.dp
 private fun PagurusApp(settings: AppSettings) {
     val context = LocalContext.current
     val linux = rememberLinuxController()
-    val agent = rememberAgentController(linux)
+    val agent = rememberAgentController()
     val diagnostics = rememberDiagnostics(linux.environment) { agent.state.status }
     LaunchedEffect(linux.state.installedVersion) { agent.refresh() }
     var destination by rememberSaveable { mutableStateOf(Destination.TERMINAL) }

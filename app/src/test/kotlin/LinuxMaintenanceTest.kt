@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -67,13 +68,13 @@ class LinuxMaintenanceTest {
     @Test
     fun `a backup is copied before Linux closes, so wherever it is it can be read`() {
         val backup = File(context.cacheDir, "home.tar.gz").apply { writeBytes(ByteArray(1000) { it.toByte() }) }
-        val copy = File(context.cacheDir, "restore.tar")
+        fun copies() = context.cacheDir.listFiles { file -> file.name.startsWith("restore") }.orEmpty().toList()
         var copied = false
-        controller.stopSessions = { copied = copy.length() == backup.length() }
+        controller.stopSessions = { copied = copies().singleOrNull()?.length() == backup.length() }
         controller.restoreFrom(Uri.fromFile(backup))
         finish()
         assertTrue(copied)
-        assertFalse(copy.exists())
+        assertTrue(copies().isEmpty())
         assertFalse(gate.busy)
     }
 
@@ -94,6 +95,12 @@ class LinuxMaintenanceTest {
         assertTrue(ShadowToast.getTextOfLatestToast().contains("Linux is busy"))
         chat.actions.deleteConversation("c1")
         assertNull(prefs.getString("last_conversation", null))
+    }
+
+    @Test
+    fun `Linux work outlives the screen that started it`() {
+        val first = LinuxController.get(context)
+        assertSame(first, LinuxController.get(context))
     }
 
     @Test

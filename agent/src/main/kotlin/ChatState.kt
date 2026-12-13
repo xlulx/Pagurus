@@ -86,6 +86,9 @@ data class ChatState(
             tasks = if (tasks.isNotEmpty() && tasks.all { it.status == TaskStatus.COMPLETED }) emptyList() else tasks,
         )
 
+    /** The message with [key] reached no process: it goes back to the one who wrote it. */
+    fun unsent(key: String): ChatState = copy(items = items.filterNot { it is ChatItem.UserMessage && it.key == key })
+
     val queued: List<ChatItem.UserMessage> get() = items.filterIsInstance<ChatItem.UserMessage>().filter { it.queued }
 
     fun permissionModeChanged(mode: PermissionMode): ChatState = copy(permissionMode = mode)

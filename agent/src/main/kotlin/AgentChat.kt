@@ -9,6 +9,8 @@ class AgentChat(
     options: ChatOptions = ChatOptions(),
     private val harness: AgentHarness = ClaudeCode,
     private val onUsage: (List<UsageWindow>) -> Unit = {},
+    /** A message that reached no process, because none could start: given back, not lost. */
+    private val onNotSent: (String) -> Unit = {},
     private val onChange: (ChatState) -> Unit = {},
 ) {
     private val lock = Any()
@@ -37,14 +39,21 @@ class AgentChat(
         val message = text.trim()
         if (message.isEmpty()) return
         val wasWorking = state.working
-        update { it.userSent(message) }
+        var key = ""
+        val myGeneration = synchronized(lock) {
+            update { it.userSent(message).also { sent -> key = sent.items.last().key } }
+            generation
+        }
         io.execute {
             var running = synchronized(lock) { session?.takeIf { it.isRunning } }
             if (running != null && restartForEffort && !wasWorking) {
                 restart(running)
                 running = null
             }
-            val current = running ?: start() ?: return@execute
+            val current = running ?: start {
+                update(myGeneration) { it.unsent(key) }
+                onNotSent(message)
+            } ?: return@execute
             write { current.send(message) }
         }
     }
@@ -116,7 +125,7 @@ class AgentChat(
         running.awaitExit(RESTART_WAIT_MS)
     }
 
-    private fun start(): AgentConnection? {
+    private fun start(failed: () -> Unit = {}): AgentConnection? {
         val myGeneration = synchronized(lock) { generation }
         restartForEffort = false
         return try {
@@ -134,6 +143,7 @@ class AgentChat(
             started
         } catch (e: Exception) {
             update(myGeneration) { it.failed("Could not start ${harness.name}: ${e.message ?: e.javaClass.simpleName}") }
+            failed()
             null
         }
     }

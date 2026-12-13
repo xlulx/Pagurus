@@ -92,6 +92,7 @@ class ChatController private constructor(private val context: Context) {
         options = ::chatOptions,
         harness = harness,
         onUsage = { windows -> main.post { usageReported(windows) } },
+        onNotSent = { chat, text -> main.post { giveBack(chat.state.sessionId.orEmpty(), text) } },
         onChange = { main.post { publish() } },
     )
 
@@ -292,6 +293,12 @@ class ChatController private constructor(private val context: Context) {
         publish()
         // Android may stop a background app mid-turn; the service keeps it running.
         SessionService.ensureRunning(context)
+    }
+
+    /** Before anything typed since, which is kept too. */
+    private fun giveBack(key: String, text: String) {
+        val newer = drafts[key].orEmpty()
+        drafts[key] = if (newer.isBlank()) text else "$text\n\n$newer"
     }
 
     private fun open(id: String) {

@@ -15,6 +15,8 @@ class Conversations(
     private val harness: AgentHarness = ClaudeCode,
     private val maxWorking: Int = MAX_WORKING,
     private val onUsage: (List<UsageWindow>) -> Unit = {},
+    /** See [AgentChat]'s. */
+    private val onNotSent: (AgentChat, String) -> Unit = { _, _ -> },
     private val onChange: () -> Unit = {},
 ) {
     @Volatile
@@ -128,7 +130,7 @@ class Conversations(
 
     private fun newAgentChat(chatOptions: ChatOptions = options()): AgentChat {
         lateinit var chat: AgentChat
-        chat = AgentChat(shell, chatOptions, harness, onUsage) { state -> changed(chat, state) }
+        chat = AgentChat(shell, chatOptions, harness, onUsage, onNotSent = { onNotSent(chat, it) }) { state -> changed(chat, state) }
         return chat
     }
 

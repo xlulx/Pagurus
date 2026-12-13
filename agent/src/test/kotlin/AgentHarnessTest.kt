@@ -71,12 +71,15 @@ class AgentHarnessTest {
     }
 
     @Test
-    fun `an agent that cannot start is named`() {
-        val chat = AgentChat(noShell, harness = FakeAgent(failStart = true))
+    fun `an agent that cannot start is named, and the message goes back unsent`() {
+        val notSent = mutableListOf<String>()
+        val chat = AgentChat(noShell, harness = FakeAgent(failStart = true), onNotSent = { notSent += it })
         chat.send("hi")
         chat.drain()
-        val notice = chat.state.items.last() as ChatItem.Notice
+        val notice = chat.state.items.single() as ChatItem.Notice
         assertEquals("Could not start Fake Agent: no such agent", notice.text)
+        assertEquals(listOf("hi"), notSent)
+        assertFalse(chat.state.working)
     }
 
     @Test
