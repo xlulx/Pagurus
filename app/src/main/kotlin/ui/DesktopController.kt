@@ -124,8 +124,10 @@ class DesktopController(
             state = state.copy(message = messages.failed)
             return@work
         }
-        // Ours may not have started labwc yet.
-        if (state.status != DesktopStatus.RUNNING && !session.running.value) {
+        if (session.running.value) {
+            // Ours may not have started labwc yet.
+            state = state.copy(status = DesktopStatus.RUNNING)
+        } else if (state.status != DesktopStatus.RUNNING) {
             stopping = false
             withContext(io) { session.start(launch(), ::exited) }
             state = state.copy(status = DesktopStatus.RUNNING, message = null)
@@ -144,7 +146,7 @@ class DesktopController(
     fun scale(scale: Float?) = work {
         state = state.copy(scale = scale)
         val result = withContext(io) { command(listOf("scale", desktopScaleArgument(scale)), COMMAND_SECONDS) }
-        if (result.exit != 0) state = state.copy(message = result.output.trim().ifEmpty { messages.scaleFailed })
+        state = state.copy(message = if (result.exit == 0) null else result.output.trim().ifEmpty { messages.scaleFailed })
     }
 
     fun reset() = work {

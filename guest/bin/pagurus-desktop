@@ -417,9 +417,15 @@ desktop_display() {
   [[ -n $newest ]] && printf '%s\n' "${newest##*/}"
 }
 
+# So that the autostart does not set a scale older than a given one.
+lock_scale() {
+  mkdir -p "$(dirname "$kept_scale")" 2>/dev/null && exec 9>>"$kept_scale.lock" && flock 9
+} 2>/dev/null
+
 scale() {
   local factor=${1:-} starting=0
   if [[ -n $factor ]]; then
+    lock_scale
     if [[ $factor == auto ]]; then
       rm -f "$kept_scale" || die "the scale could not be saved"
       factor=
@@ -432,7 +438,6 @@ scale() {
     running || return 0
   else
     # In the desktop's autostart.
-    factor=$(cat "$kept_scale" 2>/dev/null)
     starting=1
   fi
   local display
@@ -446,6 +451,8 @@ scale() {
     while mode=$(current_mode) && [[ $mode == 1280x720 ]]; do
       sleep 0.5
     done
+    lock_scale
+    factor=$(cat "$kept_scale" 2>/dev/null)
   else
     mode=$(current_mode)
   fi

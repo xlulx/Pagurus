@@ -174,6 +174,19 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.logged(), "wlr-randr --output WL-1 --scale 1.5\n")
 
+    def test_the_autostart_sets_the_scale_kept_last(self):
+        # One given while it waited for the screen's size wins.
+        self.fake("sleep", f'echo 1.5 > "{self.home}/.config/pagurus/desktop-scale"')
+        count = self.root / "count"
+        self.fake("wlr-randr", f'if [[ $# -eq 0 ]]; then n=$(( $(cat "{count}" 2>/dev/null || echo 0) + 1 )); '
+                               f'echo $n > "{count}"; mode=1280x720; ((n > 1)) && mode=2252x1026; '
+                               'printf "WL-1\\n  Modes:\\n    $mode px (current)\\n"; '
+                               'else echo "wlr-randr $*" >> "$LOG"; fi')
+        self.run_script("scale", "2")
+        result = self.run_script("scale", display="wayland-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.logged(), "wlr-randr --output WL-1 --scale 1.5\n")
+
     def test_a_scale_that_cannot_be_saved_fails(self):
         (self.home / ".config").mkdir()
         (self.home / ".config/pagurus").write_text("not a folder")

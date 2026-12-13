@@ -102,11 +102,12 @@ class DesktopControllerTest {
         desktop.open()
         assertEquals(1, launches)
 
+        // labwc has not started yet: ours still runs.
         val other = controller()
-        status = "running auto"
         other.open()
         assertEquals(1, launches)
         assertEquals(2, shows)
+        assertEquals(DesktopStatus.RUNNING, other.state.status)
         process.exit(0)
     }
 
@@ -160,6 +161,8 @@ class DesktopControllerTest {
         val desktop = controller()
         desktop.scale(3f)
         assertEquals("no scale", desktop.state.message)
+        desktop.scale(2f)
+        assertNull(desktop.state.message)
     }
 
     private fun waitUntil(condition: () -> Boolean) {
