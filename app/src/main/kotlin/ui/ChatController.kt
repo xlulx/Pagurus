@@ -311,18 +311,22 @@ class ChatController private constructor(private val context: Context) {
 
     private fun rename(id: String, title: String) {
         if (conversations.isWorking(id)) return
+        val use = enterLinux() ?: return
         io.execute {
-            changeFiles { harness.renameConversation(rootfs(), home(), id, title) }
+            changeFiles(use) { harness.renameConversation(rootfs(), home(), id, title) }
             refreshList()
         }
     }
 
     private fun delete(id: String) {
-        if (!conversations.forget(id)) return
+        if (conversations.isWorking(id)) return
+        // Nothing is forgotten unless its files can go too.
+        val use = enterLinux() ?: return
+        if (!conversations.forget(id)) return use.close()
         drafts.remove(id)
         if (prefs.getString(KEY_LAST, null) == id) prefs.edit { remove(KEY_LAST) }
         io.execute {
-            changeFiles { deleteFiles(id) }
+            changeFiles(use) { deleteFiles(id) }
             refreshList()
         }
     }
@@ -343,13 +347,21 @@ class ChatController private constructor(private val context: Context) {
 
     private fun load(id: String): ChatState? = harness.loadConversation(rootfs(), home(), id)
 
-    /** Runs on [io]; not while Linux files are replaced. */
-    private fun changeFiles(change: () -> Unit) {
+    /** Runs on [io]; ends [use]. */
+    private fun changeFiles(use: AutoCloseable, change: () -> Unit) {
         try {
-            environment.use(change)
+            use.use { change() }
         } catch (e: IOException) {
             main.post { toast(context.getString(R.string.chat_change_failed, e.message ?: e.javaClass.simpleName)) }
         }
+    }
+
+    /** Null, with the reason shown, while Linux files are replaced. */
+    private fun enterLinux(): AutoCloseable? = try {
+        environment.enter()
+    } catch (e: IOException) {
+        toast(context.getString(R.string.chat_change_failed, e.message ?: e.javaClass.simpleName))
+        null
     }
 
     /** Links inside are removed, not followed. */

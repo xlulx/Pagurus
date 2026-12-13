@@ -170,13 +170,26 @@ class LinuxEnvironment(
         }
     }
 
-    fun restoreHome(uri: Uri, during: LinuxGate.Maintenance, progress: (Long) -> Unit): Long {
-        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
-        return input.use { HomeBackup.restore(start(HomeBackup.RESTORE_COMMAND, mergeErrors = false, during), it, progress) }
+    /**
+     * The backup is copied first, so that the closed gate never waits on the app that serves it (or refuses it,
+     * when it is Pagurus' own Linux home). [maintain] then closes the gate.
+     */
+    fun restoreHome(uri: Uri, maintain: () -> LinuxGate.Maintenance, progress: (Long) -> Unit): Long {
+        val copy = File(context.cacheDir, RESTORE_COPY)
+        try {
+            val input = context.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
+            input.use { source -> copy.outputStream().use { source.copyTo(it, 1 shl 16) } }
+            val during = maintain()
+            return copy.inputStream().use {
+                HomeBackup.restore(start(HomeBackup.RESTORE_COMMAND, mergeErrors = false, during), it, progress)
+            }
+        } finally {
+            copy.delete()
+        }
     }
 
-    /** For changes the app makes to Linux files itself; refused with [LinuxGate.BusyException] like [start]. */
-    fun <T> use(block: () -> T): T = gate.use(block)
+    /** For changes the app makes to Linux files itself; refused like [start]. */
+    fun enter(): AutoCloseable = gate.enter()
 
     /** Refused with [LinuxGate.BusyException] while maintenance runs, unless it is [during] that maintenance. */
     fun start(command: List<String>, mergeErrors: Boolean = true, during: LinuxGate.Maintenance? = null): Process {
@@ -229,7 +242,7 @@ class LinuxEnvironment(
     fun checkFastPath(): FastPathStatus = synchronized(CHECK_LOCK) {
         if (!fastPathEnabled()) return FastPathStatus.Off
         val id = fastPathCheckId() ?: return FastPathStatus.Failed("the Linux environment is not installed")
-        val result = fastPathCheck.resultFor(id) ?: gate.use { runFastPathCheck(id) }.also(fastPathCheck::write)
+        val result = fastPathCheck.resultFor(id) ?: runFastPathCheck(id).also(fastPathCheck::write)
         status(result)
     }
 
@@ -267,8 +280,22 @@ class LinuxEnvironment(
         return if (use) RuntimeBackend.PROOT_FASTPATH else RuntimeBackend.PROOT
     }
 
+    /** Holds a use of the gate until its process has exited, even after a timeout. */
     private fun runFastPathCheck(id: String): FastPathCheck.Result {
         val library = fastPathLibrary ?: return FastPathCheck.Result(id, false, "this build has no fast path library")
+        val use = gate.enter()
+        var held = false
+        try {
+            return runFastPathCheck(id, library) { process ->
+                gate.holdUntilExit(process, use)
+                held = true
+            }
+        } finally {
+            if (!held) use.close()
+        }
+    }
+
+    private fun runFastPathCheck(id: String, library: ByteArray, started: (Process) -> Unit): FastPathCheck.Result {
         GuestFiles.writeFile(installer.rootfsDir, FastPath.GUEST_LIBRARY, library)
         // As root: what it checks does not depend on the user, and it writes the result outside the home.
         val proot = command(backend = RuntimeBackend.PROOT_FASTPATH, user = GuestUser.ROOT).let { it.copy(guestEnv = it.guestEnv + FastPath.CHECK_ENV) }
@@ -281,7 +308,7 @@ class LinuxEnvironment(
             putAll(proot.hostEnv(System.getenv()))
         }
         try {
-            val process = builder.start()
+            val process = builder.start().also(started)
             val finished = process.waitFor(CHECK_SECONDS, TimeUnit.SECONDS)
             if (!finished) process.destroyForcibly()
             val text = output.readText()
@@ -298,6 +325,8 @@ class LinuxEnvironment(
 
     companion object {
         fun baseDir(context: Context): File = File(context.filesDir, "linux")
+
+        private const val RESTORE_COPY = "restore.tar"
 
         /** A rootfs whose version is not a number is never offered as an update. */
         fun updateAvailable(installed: RootfsInstaller.Installed, latest: Component): Boolean {

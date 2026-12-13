@@ -1,13 +1,17 @@
 package io.github.xlulx.pagurus
 
+import android.content.Context
+import android.net.Uri
 import android.os.Looper
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
 import io.github.xlulx.pagurus.runtime.LinuxGate
+import io.github.xlulx.pagurus.ui.ChatController
 import io.github.xlulx.pagurus.ui.LinuxController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,6 +19,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowToast
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -57,6 +62,38 @@ class LinuxMaintenanceTest {
         assertEquals(listOf(true), stops)
         assertFalse(marker.exists())
         assertFalse(gate.busy)
+    }
+
+    @Test
+    fun `a backup is copied before Linux closes, so wherever it is it can be read`() {
+        val backup = File(context.cacheDir, "home.tar.gz").apply { writeBytes(ByteArray(1000) { it.toByte() }) }
+        val copy = File(context.cacheDir, "restore.tar")
+        var copied = false
+        controller.stopSessions = { copied = copy.length() == backup.length() }
+        controller.restoreFrom(Uri.fromFile(backup))
+        finish()
+        assertTrue(copied)
+        assertFalse(copy.exists())
+        assertFalse(gate.busy)
+    }
+
+    @Test
+    fun `a conversation is not deleted, nor forgotten, while Linux is busy`() {
+        // Each test has its own application; the controller lives as long as one.
+        ChatController::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        val chat = ChatController.get(context)
+        val prefs = context.getSharedPreferences("chat", Context.MODE_PRIVATE)
+        prefs.edit().putString("last_conversation", "c1").commit()
+        val maintenance = LinuxGate.shared.maintain()
+        try {
+            chat.actions.deleteConversation("c1")
+        } finally {
+            maintenance.close()
+        }
+        assertEquals("c1", prefs.getString("last_conversation", null))
+        assertTrue(ShadowToast.getTextOfLatestToast().contains("Linux is busy"))
+        chat.actions.deleteConversation("c1")
+        assertNull(prefs.getString("last_conversation", null))
     }
 
     @Test

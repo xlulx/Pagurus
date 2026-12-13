@@ -26,14 +26,14 @@ class LinuxGateTest {
     @Test
     fun `maintenance stops the sessions, then waits for every use to end`() {
         val use = gate.enter()
-        val steps = mutableListOf<String>()
+        val stopped = CountDownLatch(1)
         val done = CountDownLatch(1)
         thread {
-            gate.maintain(timeoutMs = 5_000) { steps += "stopped" }.close()
+            gate.maintain(timeoutMs = 5_000) { stopped.countDown() }.close()
             done.countDown()
         }
-        assertFalse(done.await(200, TimeUnit.MILLISECONDS))
-        assertEquals(listOf("stopped"), steps)
+        assertTrue(stopped.await(5, TimeUnit.SECONDS))
+        assertEquals(1L, done.count)
         use.close()
         assertTrue(done.await(5, TimeUnit.SECONDS))
     }

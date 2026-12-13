@@ -195,7 +195,7 @@ class LinuxController(
     fun restore() = pickBackup()
 
     internal fun restoreFrom(uri: Uri) = work(Busy.Restoring(0), backup = true) {
-        val bytes = environment.restoreHome(uri, maintain()) { state = state.copy(busy = Busy.Restoring(it)) }
+        val bytes = environment.restoreHome(uri, ::maintain) { state = state.copy(busy = Busy.Restoring(it)) }
         "Restored: ${megabytes(bytes)} MB."
     }
 
@@ -283,6 +283,8 @@ class LinuxController(
                 diskUsage = null,
             )
             refreshDiskUsage()
+            // A new rootfs has its own check.
+            refreshFastPath()
             rootfsChanged()
             setUpUser()
         }

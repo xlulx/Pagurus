@@ -29,6 +29,9 @@ object TerminalTabs {
 
     internal var onScreenChanged: ((TerminalSession) -> Unit)? = null
 
+    /** Starts the session's process; tests stand in for it, which needs Termux' native library. */
+    internal var startProcess: (TerminalSession) -> Unit = { it.updateSize(START_COLUMNS, START_ROWS, 0, 0) }
+
     private var nextId = 1
     private var clipboard: ClipboardManager? = null
 
@@ -41,7 +44,7 @@ object TerminalTabs {
         try {
             // Started now, not when first shown: Linux use is counted from here until it ends, and a session that
             // never started has no process to end (Termux would signal process 0, the app's own group).
-            session.updateSize(START_COLUMNS, START_ROWS, 0, 0)
+            startProcess(session)
         } catch (e: Throwable) {
             launch.use.close()
             throw e
@@ -69,6 +72,11 @@ object TerminalTabs {
 
     fun closeAll() = _tabs.value.forEach { close(it) }
 
+    internal fun finished(session: TerminalSession) {
+        uses.remove(session)?.close()
+        remove(session)
+    }
+
     private fun remove(session: TerminalSession) {
         val before = _tabs.value
         val index = before.indexOfFirst { it.session === session }
@@ -94,10 +102,7 @@ object TerminalTabs {
             _revision.update { it + 1 }
         }
 
-        override fun onSessionFinished(finishedSession: TerminalSession) {
-            uses.remove(finishedSession)?.close()
-            remove(finishedSession)
-        }
+        override fun onSessionFinished(finishedSession: TerminalSession) = finished(finishedSession)
 
         override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {
             if (text.isNullOrEmpty()) return
