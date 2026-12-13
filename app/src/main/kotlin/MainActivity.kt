@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -29,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -52,6 +55,7 @@ import io.github.xlulx.pagurus.ui.pagerPageFocus
 import io.github.xlulx.pagurus.ui.rememberAgentController
 import io.github.xlulx.pagurus.ui.rememberDiagnostics
 import io.github.xlulx.pagurus.ui.rememberLinuxController
+import io.github.xlulx.pagurus.ui.theme.Backdrop
 import io.github.xlulx.pagurus.ui.theme.PagurusTheme
 import kotlinx.coroutines.launch
 
@@ -107,61 +111,66 @@ private fun PagurusApp(settings: AppSettings) {
         SettingsRoute(linux, agent, diagnostics, settings, BuildConfig.VERSION_NAME, NativeInfo.describe(), modifier)
     }
 
-    if (wide) {
-        Scaffold { padding ->
-            // Consumed, so that the chat's imePadding adds only what the keyboard covers beyond the system bars.
-            Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-                NavigationRail {
-                    NavigationRailItem(
-                        selected = destination != Destination.SETTINGS,
-                        onClick = { destination = Destination.TERMINAL },
-                        icon = { Icon(painterResource(TerminalR.drawable.ic_terminal), contentDescription = null) },
-                        label = { Text(stringResource(R.string.nav_workspace)) },
-                    )
-                    NavigationRailItem(
-                        selected = destination == Destination.SETTINGS,
-                        onClick = { destination = Destination.SETTINGS },
-                        icon = { Icon(painterResource(R.drawable.ic_settings), contentDescription = null) },
-                        label = { Text(stringResource(R.string.nav_settings)) },
-                    )
-                }
-                if (destination == Destination.SETTINGS) {
-                    settingsPane(Modifier.weight(1f))
-                } else {
-                    SplitPanes(start = chat, end = terminal, modifier = Modifier.weight(1f))
+    Box(Modifier.fillMaxSize()) {
+        Backdrop()
+        if (wide) {
+            Scaffold(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onBackground) { padding ->
+                // Consumed, so that the chat's imePadding adds only what the keyboard covers beyond the system bars.
+                Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+                    NavigationRail {
+                        NavigationRailItem(
+                            selected = destination != Destination.SETTINGS,
+                            onClick = { destination = Destination.TERMINAL },
+                            icon = { Icon(painterResource(TerminalR.drawable.ic_terminal), contentDescription = null) },
+                            label = { Text(stringResource(R.string.nav_workspace)) },
+                        )
+                        NavigationRailItem(
+                            selected = destination == Destination.SETTINGS,
+                            onClick = { destination = Destination.SETTINGS },
+                            icon = { Icon(painterResource(R.drawable.ic_settings), contentDescription = null) },
+                            label = { Text(stringResource(R.string.nav_settings)) },
+                        )
+                    }
+                    if (destination == Destination.SETTINGS) {
+                        settingsPane(Modifier.weight(1f))
+                    } else {
+                        SplitPanes(start = chat, end = terminal, modifier = Modifier.weight(1f))
+                    }
                 }
             }
-        }
-    } else {
-        val pages = Destination.entries
-        val pager = rememberPagerState(destination.ordinal) { pages.size }
-        val scope = rememberCoroutineScope()
-        LaunchedEffect(pager.settledPage) { destination = pages[pager.settledPage] }
-        ReleaseFocusOnPageChange(pager)
-        Scaffold(
-            bottomBar = {
-                BottomBar(
-                    listOf(
-                        Segment(stringResource(R.string.nav_chat), R.drawable.ic_smart_toy),
-                        Segment(stringResource(R.string.nav_terminal), TerminalR.drawable.ic_terminal),
-                        Segment(stringResource(R.string.nav_settings), R.drawable.ic_settings),
-                    ),
-                    selected = pager.targetPage,
-                    onSelect = { scope.launch { pager.animateScrollToPage(it) } },
-                )
-            },
-        ) { padding ->
-            // Consumed, so that the chat's imePadding adds only what the keyboard covers beyond the bottom bar.
-            HorizontalPager(
-                pager,
-                Modifier.padding(padding).consumeWindowInsets(padding),
-                beyondViewportPageCount = pages.size - 1,
-            ) { page ->
-                val offScreen = Modifier.pagerPageFocus(pager, page)
-                when (pages[page]) {
-                    Destination.CHAT -> chat(offScreen)
-                    Destination.TERMINAL -> terminal(offScreen)
-                    Destination.SETTINGS -> settingsPane(offScreen)
+        } else {
+            val pages = Destination.entries
+            val pager = rememberPagerState(destination.ordinal) { pages.size }
+            val scope = rememberCoroutineScope()
+            LaunchedEffect(pager.settledPage) { destination = pages[pager.settledPage] }
+            ReleaseFocusOnPageChange(pager)
+            Scaffold(
+                containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onBackground,
+                bottomBar = {
+                    BottomBar(
+                        listOf(
+                            Segment(stringResource(R.string.nav_chat), R.drawable.ic_smart_toy),
+                            Segment(stringResource(R.string.nav_terminal), TerminalR.drawable.ic_terminal),
+                            Segment(stringResource(R.string.nav_settings), R.drawable.ic_settings),
+                        ),
+                        selected = pager.targetPage,
+                        onSelect = { scope.launch { pager.animateScrollToPage(it) } },
+                    )
+                },
+            ) { padding ->
+                // Consumed, so that the chat's imePadding adds only what the keyboard covers beyond the bottom bar.
+                HorizontalPager(
+                    pager,
+                    Modifier.padding(padding).consumeWindowInsets(padding),
+                    beyondViewportPageCount = pages.size - 1,
+                ) { page ->
+                    val offScreen = Modifier.pagerPageFocus(pager, page)
+                    when (pages[page]) {
+                        Destination.CHAT -> chat(offScreen)
+                        Destination.TERMINAL -> terminal(offScreen)
+                        Destination.SETTINGS -> settingsPane(offScreen)
+                    }
                 }
             }
         }
