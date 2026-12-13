@@ -43,6 +43,13 @@ reviews:
     resolve_merge_conflict:
       enabled: false
   path_instructions:
+    - path: "**"
+      instructions: >-
+        Report a finding only when it can happen in normal use or after a
+        single failure. Leave out races and limits that need several unlikely
+        events at once, such as two failures in a row during one install or
+        thousands of colliding file names, unless they lose user data or weaken
+        security.
     - path: "**/*.kt"
       instructions: >-
         Check Android lifecycle, threading, Compose state hoisting and
