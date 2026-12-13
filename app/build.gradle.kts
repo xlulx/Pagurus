@@ -73,7 +73,8 @@ android {
         create("prod") {
             dimension = "channel"
             resValue("string", "app_name", appName)
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("dev")
+            // Without the release key, release builds stay unsigned: never the public dev key.
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
