@@ -56,8 +56,9 @@ class Conversations(
 
     fun currentFolder(): String? = current.folder()
 
-    fun send(text: String): Boolean {
-        if (atLimit) return false
+    /** False if [to] is no longer the conversation on screen, or past the limit. */
+    fun send(text: String, to: AgentChat = current): Boolean = synchronized(switching) {
+        if (to !== current || atLimit) return false
         current.send(text)
         return true
     }

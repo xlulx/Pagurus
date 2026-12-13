@@ -122,7 +122,7 @@ class ChatPaneTest {
                 Surface {
                     ChatPane(
                         state,
-                        ChatActions(send = { sent += it; state = state.userSent(it) }, stop = { sent += "stop" }, editDraft = { draft = it }),
+                        ChatActions(send = { sent += it; state = state.userSent(it); draft = "" }, stop = { sent += "stop" }, editDraft = { draft = it }),
                         draft = draft,
                     )
                 }

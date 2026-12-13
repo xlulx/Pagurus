@@ -668,10 +668,7 @@ private fun MessageBox(
     // A working conversation takes queued messages even at the limit.
     val canSend = !empty && !attaching && (working || canStart)
     val send = {
-        if (canSend) {
-            actions.send(text)
-            actions.editDraft("")
-        }
+        if (canSend) actions.send(text)
     }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,

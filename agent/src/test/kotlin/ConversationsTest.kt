@@ -108,6 +108,17 @@ class ConversationsTest {
     }
 
     @Test
+    fun `a message for a conversation that was left is not sent`() {
+        val shell = PausingClaude()
+        val conversations = Conversations(shell)
+        val left = conversations.current
+        conversations.newChat()
+        assertFalse(conversations.send("hello", to = left))
+        assertTrue(conversations.state.items.isEmpty())
+        assertTrue(shell.processes.isEmpty())
+    }
+
+    @Test
     fun `no new turn starts past the limit, but a queued message can be sent`() {
         val shell = PausingClaude(pausedBeforeResult("hello"), pausedBeforeResult("two-turns"))
         val conversations = Conversations(shell, maxWorking = 1)

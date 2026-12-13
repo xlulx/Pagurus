@@ -14,7 +14,6 @@ import android.widget.Toast
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
@@ -128,16 +127,22 @@ class ChatController private constructor(private val context: Context) {
     var usage by mutableStateOf(AccountUsage.fromJson(prefs.getString(KEY_USAGE, null)))
         private set
 
-    private val drafts = mutableStateMapOf<String, String>()
+    private val outbox = Outbox(
+        background = { io.execute(it) },
+        main = { main.post(it) },
+        copy = ::copyAttachment,
+        copyFailed = { file, e -> context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName) },
+        notSent = context.getString(R.string.chat_not_sent),
+        tell = ::toast,
+    )
 
-    val draft: String get() = drafts[state.sessionId.orEmpty()].orEmpty()
+    private val key: String get() = state.sessionId.orEmpty()
 
-    private val attachments = mutableStateMapOf<String, List<PendingAttachment>>()
+    val draft: String get() = outbox.draft(key)
 
-    val pendingAttachments: List<PendingAttachment> get() = attachments[state.sessionId.orEmpty()].orEmpty()
+    val pendingAttachments: List<PendingAttachment> get() = outbox.attachments(key)
 
-    var attaching by mutableStateOf(false)
-        private set
+    val attaching: Boolean get() = outbox.attaching
 
     private val _working = MutableStateFlow(false)
 
@@ -156,7 +161,7 @@ class ChatController private constructor(private val context: Context) {
         stop = { conversations.current.interrupt() },
         sendNow = { conversations.current.interrupt() },
         newChat = { conversations.newChat() },
-        editDraft = { drafts[state.sessionId.orEmpty()] = it },
+        editDraft = { outbox.edit(key, it) },
         openConversation = ::open,
         refreshConversations = ::refreshList,
         setOptions = ::changeOptions,
@@ -174,50 +179,27 @@ class ChatController private constructor(private val context: Context) {
     }
 
     fun addAttachments(uris: List<Uri>) {
-        if (uris.isEmpty()) return
-        val key = state.sessionId.orEmpty()
-        attachments[key] = attachments[key].orEmpty() + uris.map { PendingAttachment(it, displayName(it)) }
+        outbox.attach(key, uris.map { PendingAttachment(it, displayName(it)) })
     }
 
-    private fun removeAttachment(index: Int) {
-        val key = state.sessionId.orEmpty()
-        attachments[key] = attachments[key].orEmpty().filterIndexed { i, _ -> i != index }
-    }
+    private fun removeAttachment(index: Int) = outbox.removeAttachment(key, index)
 
     private fun send(text: String) {
-        val files = pendingAttachments
-        if (files.isEmpty()) return sendText(text)
-        if (attaching) return
-        val key = state.sessionId.orEmpty()
-        val folder = conversations.currentFolder() ?: return
-        attaching = true
-        io.execute {
-            var failed: String? = null
-            val paths = files.mapNotNull { file ->
-                try {
-                    copyAttachment(Attachments.dir(folder), file)
-                } catch (e: IOException) {
-                    failed = context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName)
-                    null
-                }
-            }
-            main.post {
-                attaching = false
-                val error = failed
-                if (error != null) {
-                    // Nothing is sent; files already copied stay in the folder.
-                    drafts[key] = text
-                    toast(error)
-                } else {
-                    attachments.remove(key)
-                    sendText(Attachments.message(text, paths))
+        val chat = conversations.current
+        outbox.send(key, text, chat.folder()) { message ->
+            conversations.send(message, to = chat).also { sent ->
+                if (sent) {
+                    publish()
+                    // Android may stop a background app mid-turn; the service keeps it running.
+                    SessionService.ensureRunning(context)
                 }
             }
         }
     }
 
     /** Runs on [io]. */
-    private fun copyAttachment(dir: String, file: PendingAttachment): String {
+    private fun copyAttachment(folder: String, file: PendingAttachment): String {
+        val dir = Attachments.dir(folder)
         val rootfs = rootfs()
         val name = Attachments.uniqueName(file.name) { File(rootfs, "$dir/$it".removePrefix("/")).exists() }
         val input = context.contentResolver.openInputStream(file.uri) ?: throw IOException("cannot be read")
@@ -286,14 +268,6 @@ class ChatController private constructor(private val context: Context) {
         return Attachments.safeName(name ?: uri.lastPathSegment)
     }
 
-    private fun sendText(text: String) {
-        if (!conversations.send(text)) return
-        drafts.remove(state.sessionId.orEmpty())
-        publish()
-        // Android may stop a background app mid-turn; the service keeps it running.
-        SessionService.ensureRunning(context)
-    }
-
     private fun open(id: String) {
         if (conversations.switchTo(id)) return
         io.execute {
@@ -319,7 +293,7 @@ class ChatController private constructor(private val context: Context) {
 
     private fun delete(id: String) {
         if (!conversations.forget(id)) return
-        drafts.remove(id)
+        outbox.forget(id)
         if (prefs.getString(KEY_LAST, null) == id) prefs.edit { remove(KEY_LAST) }
         io.execute {
             deleteFiles(id)
