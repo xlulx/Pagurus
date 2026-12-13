@@ -54,8 +54,19 @@ class DesktopSession {
         process?.destroy()
     }
 
+    /** Kills it and waits until it has ended. Not on the main thread. */
+    fun stop(timeoutSeconds: Long = STOP_SECONDS) {
+        val process = synchronized(this) { process } ?: return
+        process.destroy()
+        if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+        }
+    }
+
     companion object {
         val shared = DesktopSession()
+        private const val STOP_SECONDS = 5L
     }
 }
 

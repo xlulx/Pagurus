@@ -223,6 +223,8 @@ class DesktopScriptTest(unittest.TestCase):
         self.fake("pgrep", "exit 0")
         self.assertEqual(self.run_script("status").stdout, "running auto\n")
         self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
+        self.assertEqual(self.run_script("status").stdout, "running auto\n")
+        self.fake("pgrep", "exit 1")
         self.assertEqual(self.run_script("status").stdout, "missing auto\n")
 
     def test_stop(self):

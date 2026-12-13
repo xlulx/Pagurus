@@ -150,7 +150,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
             rootfs,
             download = { done, total -> state = state.copy(busy = Busy.Downloading(done, total)) },
             unpack = { count -> state = state.copy(busy = Busy.Unpacking(count)) },
-            beforeReplace = { runBlocking(Dispatchers.Main) { stopSessions() } },
+            beforeReplace = ::stopAll,
         )
         "Updated to rootfs ${installed.version} (${installed.sha256.take(12)}…)"
     }
@@ -162,7 +162,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
             rootfs,
             download = { done, total -> state = state.copy(busy = Busy.Downloading(done, total)) },
             unpack = { count -> state = state.copy(busy = Busy.Unpacking(count)) },
-            beforeReplace = { runBlocking(Dispatchers.Main) { stopSessions() } },
+            beforeReplace = ::stopAll,
         )
         "Reset to rootfs ${installed.version} (${installed.sha256.take(12)}…)"
     }
@@ -186,11 +186,17 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
 
     fun restore() = pickBackup()
 
-    /** Terminals and conversations close first: they could write over what is being restored. */
+    /** Terminals, conversations and the desktop close first: they could write over what is being restored. */
     internal fun restoreFrom(uri: Uri) = work(Busy.Restoring(0), backup = true) {
-        runBlocking(Dispatchers.Main) { stopSessions() }
+        stopAll()
         val bytes = environment.restoreHome(uri) { state = state.copy(busy = Busy.Restoring(it)) }
         "Restored: ${megabytes(bytes)} MB."
+    }
+
+    /** Terminals, conversations and the desktop; off the main thread. */
+    private fun stopAll() {
+        runBlocking(Dispatchers.Main) { stopSessions() }
+        DesktopSession.shared.stop()
     }
 
     private fun megabytes(bytes: Long) = String.format(Locale.ROOT, "%.1f", bytes / 1_048_576.0)

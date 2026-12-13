@@ -469,10 +469,11 @@ scale() {
 
 status() {
   local state=stopped
-  if [[ -n $(missing_packages) ]]; then
-    state=missing
-  elif running; then
+  # A running one can be stopped even if a package went missing.
+  if running; then
     state=running
+  elif [[ -n $(missing_packages) ]]; then
+    state=missing
   fi
   printf '%s %s\n' "$state" "$(cat "$kept_scale" 2>/dev/null || echo auto)"
 }

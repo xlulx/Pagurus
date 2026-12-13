@@ -165,6 +165,15 @@ class DesktopControllerTest {
         assertNull(desktop.state.message)
     }
 
+    @Test
+    fun `stopping the session waits until the desktop has ended`() {
+        process.exitOnDestroy = true
+        session.start(process) { _, _ -> }
+        session.stop()
+        assertTrue(process.destroyed)
+        waitUntil { !session.running.value }
+    }
+
     private fun waitUntil(condition: () -> Boolean) {
         val end = System.currentTimeMillis() + 5_000
         while (!condition()) {
@@ -179,6 +188,7 @@ class DesktopControllerTest {
         private val done = CountDownLatch(1)
         private var status = 0
         var destroyed = false
+        var exitOnDestroy = false
 
         fun print(text: String) = output.write(text.toByteArray())
 
@@ -199,6 +209,7 @@ class DesktopControllerTest {
         override fun exitValue(): Int = if (done.count == 0L) status else throw IllegalThreadStateException()
         override fun destroy() {
             destroyed = true
+            if (exitOnDestroy) exit(143)
         }
     }
 }
