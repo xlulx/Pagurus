@@ -1,7 +1,11 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 language: en-US
+tone_instructions: >-
+  Prioritize correctness, security, privacy and regressions. Be concise. Do not
+  ask for explanatory code comments or docstrings; keep license headers.
 reviews:
   profile: chill
+  request_changes_workflow: false
   high_level_summary: true
   # In the review comment, not the description, which can become the squashed
   # commit's message.
@@ -17,8 +21,44 @@ reviews:
     - "!third_party/*/generated/**"
   auto_review:
     enabled: true
+    auto_incremental_review: true
     drafts: false
   # Code comments are kept to a non-obvious why.
   pre_merge_checks:
     docstrings:
       mode: "off"
+  # Commits come only from the author.
+  finishing_touches:
+    docstrings:
+      enabled: false
+    unit_tests:
+      enabled: false
+    simplify:
+      enabled: false
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+  path_instructions:
+    - path: "**/*.kt"
+      instructions: >-
+        Check Android lifecycle, threading, Compose state hoisting and
+        permissions. Every feature needs unit tests.
+    - path: "{desktop,runtime}/src/main/**/*.{c,h}"
+      instructions: >-
+        Check memory and file descriptor ownership, error paths, thread safety
+        and Wayland protocol rules.
+    - path: "guest/**"
+      instructions: >-
+        Shell runs under proot in Debian: check quoting, error handling, and
+        that changed user settings are kept.
+    - path: "third_party/**/*patches/**"
+      instructions: >-
+        Patches must apply to the pinned upstream source; UPSTREAM and
+        THIRD_PARTY.md must match.
+    - path: ".github/workflows/**"
+      instructions: >-
+        Check permissions, triggers and secrets. Only the Release workflow
+        signs releases.
