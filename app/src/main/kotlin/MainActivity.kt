@@ -125,7 +125,7 @@ private fun PagurusApp(settings: AppSettings) {
         newTab(INSTALL_DESKTOP)
         destination = Destination.TERMINAL
     }
-    desktop.started = { askForNotifications() }
+    desktop.starting = { askForNotifications() }
 
     val chat = @Composable { modifier: Modifier -> AgentRoute(linux, agent, modifier) }
     val terminal = @Composable { modifier: Modifier -> TerminalPane(linux, settings, { newTab() }, modifier) }

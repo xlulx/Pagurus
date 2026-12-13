@@ -169,7 +169,11 @@ class SessionService : Service() {
         }
 
         fun ensureRunning(context: Context) {
-            ContextCompat.startForegroundService(context, Intent(context, SessionService::class.java))
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, SessionService::class.java))
+            } catch (e: IllegalStateException) {
+                // Refused in the background: the sessions run on, only without the service.
+            }
         }
     }
 }

@@ -35,7 +35,7 @@ class DesktopControllerTest {
     private var process = FakeProcess()
     private val session = DesktopSession()
 
-    private fun controller() = DesktopController(
+    private fun controller(launch: () -> Process = { process }) = DesktopController(
         scope = CoroutineScope(Dispatchers.Unconfined),
         command = { args, _ ->
             commands += args
@@ -46,13 +46,13 @@ class DesktopControllerTest {
                 else -> DesktopCommandResult(0, "")
             }
         },
-        launch = { launches++; process },
+        launch = { launches++; launch() },
         prepare = { prepared },
         show = { shows++ },
         messages = DesktopMessages(failed = "could not start", stopped = "stopped", scaleFailed = "no scale", linuxBusy = "busy"),
         session = session,
         io = Dispatchers.Unconfined,
-    ).also { it.started = { starts++ } }
+    ).also { it.starting = { starts++ } }
 
     @Test
     fun `reads the status`() {
@@ -222,6 +222,28 @@ class DesktopControllerTest {
         session.start { process }
         assertEquals(1, notified)
         process.exit(0)
+    }
+
+    @Test
+    fun `asks for notifications before the desktop starts`() {
+        var startsAtLaunch = -1
+        val desktop = controller(launch = { startsAtLaunch = starts; process })
+        desktop.open()
+        assertEquals(1, startsAtLaunch)
+        process.exit(0)
+    }
+
+    @Test
+    fun `a desktop that ends at once keeps its reason`() {
+        val desktop = controller(launch = {
+            process.print("pagurus-desktop: the desktop's screen is not open\n")
+            process.exit(1)
+            process
+        })
+        desktop.scale(3f)
+        desktop.open()
+        waitUntil { desktop.state.message != null }
+        assertEquals("pagurus-desktop: the desktop's screen is not open", desktop.state.message)
     }
 
     @Test

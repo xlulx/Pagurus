@@ -167,8 +167,8 @@ class DesktopController(
     /** Set by the screen: opens a terminal that installs the desktop. */
     var install: () -> Unit = {}
 
-    /** Set by the screen: the desktop now runs in the background. */
-    var started: () -> Unit = {}
+    /** Set by the screen: the desktop is about to run in the background. */
+    var starting: () -> Unit = {}
 
     val actions = DesktopActions(
         install = { install() },
@@ -211,16 +211,15 @@ class DesktopController(
             state = state.copy(message = messages.failed)
             return@work
         }
+        // Before it starts: it can end, with its reason, before start() returns.
+        state = state.copy(message = null)
+        starting()
         when (withContext(io) { session.start(launch) }) {
             DesktopSession.Start.BLOCKED -> {
                 state = state.copy(message = messages.linuxBusy)
                 return@work
             }
-            DesktopSession.Start.STARTED -> {
-                state = state.copy(message = null)
-                started()
-            }
-            DesktopSession.Start.ALREADY_RUNNING -> Unit
+            DesktopSession.Start.STARTED, DesktopSession.Start.ALREADY_RUNNING -> Unit
         }
         show()
     }
