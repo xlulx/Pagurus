@@ -87,12 +87,17 @@ class ChatController private constructor(private val context: Context) {
     // Before conversations, which asks for chat options as it starts.
     private val deviceTool by lazy { DeviceTool(DeviceControl.get(context)) }
 
+    private val shell = object : GuestShell {
+        override fun start(command: List<String>): Process = environment.start(command)
+
+        override fun start(command: List<String>, held: AutoCloseable): Process = environment.start(command, holds = held)
+    }
+
     private val conversations = Conversations(
-        GuestShell { environment.start(it) },
+        shell,
         options = ::chatOptions,
         harness = harness,
         onUsage = { windows -> main.post { usageReported(windows) } },
-        onNotSent = { id, text -> main.post { drafts.giveBack(id, text) } },
         onChange = { main.post { publish() } },
     )
 
@@ -129,12 +134,12 @@ class ChatController private constructor(private val context: Context) {
     var usage by mutableStateOf(AccountUsage.fromJson(prefs.getString(KEY_USAGE, null)))
         private set
 
-    private val drafts = Drafts()
+    private val drafts = mutableStateMapOf<String, String>()
 
     /** Every conversation has its own from the start, so new ones never share a draft. */
     private val key: String get() = conversations.current.id
 
-    val draft: String get() = drafts[key]
+    val draft: String get() = drafts[key].orEmpty()
 
     private val attachments = mutableStateMapOf<String, List<PendingAttachment>>()
 
@@ -189,17 +194,19 @@ class ChatController private constructor(private val context: Context) {
     }
 
     private fun send(text: String) {
-        val files = pendingAttachments
-        if (files.isEmpty()) return sendText(text)
         if (attaching) return
+        // Refused here, before anything changes, while Linux is busy: the message stays where it was written.
+        val held = enterLinux(R.string.chat_send_failed) ?: return
+        val files = pendingAttachments
+        if (files.isEmpty()) return sendText(text, held)
         val key = this.key
-        val folder = conversations.currentFolder() ?: return
+        val folder = conversations.currentFolder() ?: return held.close()
         attaching = true
         io.execute {
             var failed: String? = null
             val paths = files.mapNotNull { file ->
                 try {
-                    copyAttachment(Attachments.dir(folder), file)
+                    copyAttachment(Attachments.dir(folder), file, held)
                 } catch (e: IOException) {
                     failed = context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName)
                     null
@@ -210,22 +217,23 @@ class ChatController private constructor(private val context: Context) {
                 val error = failed
                 if (error != null) {
                     // Nothing is sent; files already copied stay in the folder.
+                    held.close()
                     drafts[key] = text
                     toast(error)
                 } else {
                     attachments.remove(key)
-                    sendText(Attachments.message(text, paths))
+                    sendText(Attachments.message(text, paths), held)
                 }
             }
         }
     }
 
     /** Runs on [io]. */
-    private fun copyAttachment(dir: String, file: PendingAttachment): String {
+    private fun copyAttachment(dir: String, file: PendingAttachment, held: AutoCloseable): String {
         val rootfs = rootfs()
         val name = Attachments.uniqueName(file.name) { File(rootfs, "$dir/$it".removePrefix("/")).exists() }
         val input = context.contentResolver.openInputStream(file.uri) ?: throw IOException("cannot be read")
-        input.use { Attachments.copy(GuestShell { environment.start(it) }, dir, name, it) }
+        input.use { Attachments.copy(GuestShell { environment.start(it, holds = held) }, dir, name, it) }
         return "$dir/$name"
     }
 
@@ -290,8 +298,8 @@ class ChatController private constructor(private val context: Context) {
         return Attachments.safeName(name ?: uri.lastPathSegment)
     }
 
-    private fun sendText(text: String) {
-        if (!conversations.send(text)) return
+    private fun sendText(text: String, held: AutoCloseable) {
+        if (!conversations.send(text, held)) return held.close()
         drafts.remove(key)
         publish()
         // Android may stop a background app mid-turn; the service keeps it running.
@@ -361,10 +369,10 @@ class ChatController private constructor(private val context: Context) {
     }
 
     /** Null, with the reason shown, while Linux files are replaced. */
-    private fun enterLinux(): AutoCloseable? = try {
+    private fun enterLinux(failed: Int = R.string.chat_change_failed): AutoCloseable? = try {
         environment.enter()
     } catch (e: IOException) {
-        toast(context.getString(R.string.chat_change_failed, e.message ?: e.javaClass.simpleName))
+        toast(context.getString(failed, e.message ?: e.javaClass.simpleName))
         null
     }
 

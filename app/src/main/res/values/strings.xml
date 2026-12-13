@@ -171,6 +171,7 @@
     <string name="chat_stop">Stop</string>
     <string name="terminal_open_failed">Could not open a terminal: %1$s</string>
     <string name="chat_change_failed">Could not change the conversation: %1$s</string>
+    <string name="chat_send_failed">Not sent: %1$s</string>
     <string name="chat_attach">Attach files</string>
     <string name="chat_attachment_remove">Remove %1$s</string>
     <string name="chat_attach_failed">Could not attach %1$s: %2$s</string>

@@ -9,8 +9,6 @@ class AgentChat(
     options: ChatOptions = ChatOptions(),
     private val harness: AgentHarness = ClaudeCode,
     private val onUsage: (List<UsageWindow>) -> Unit = {},
-    /** A message that reached no process, because none could start: given back with its conversation's [id], not lost. */
-    private val onNotSent: (id: String, text: String) -> Unit = { _, _ -> },
     private val onChange: (ChatState) -> Unit = {},
 ) {
     private val lock = Any()
@@ -19,9 +17,6 @@ class AgentChat(
 
     /** Bumped by [newChat], so events of a closed session are dropped. */
     private var generation = 0
-
-    /** Bumped only when another conversation takes this chat's place; a restart keeps it. */
-    private var conversation = 0
 
     @Volatile
     var state = ChatState(running = false)
@@ -38,26 +33,30 @@ class AgentChat(
     @Volatile
     private var restartForEffort = false
 
-    fun send(text: String) {
+    /**
+     * [held]: a use of Linux the caller took when the message was written, so that Claude Code can start for it whatever
+     * happens meanwhile. Closed here once it is no longer needed.
+     */
+    fun send(text: String, held: AutoCloseable? = null) {
         val message = text.trim()
-        if (message.isEmpty()) return
-        val wasWorking = state.working
-        var key = ""
-        val (myConversation, id) = synchronized(lock) {
-            update { it.userSent(message).also { sent -> key = sent.items.last().key } }
-            conversation to id
+        if (message.isEmpty()) {
+            held?.close()
+            return
         }
+        val wasWorking = state.working
+        update { it.userSent(message) }
         io.execute {
-            var running = synchronized(lock) { session?.takeIf { it.isRunning } }
-            if (running != null && restartForEffort && !wasWorking) {
-                restart(running)
-                running = null
+            try {
+                var running = synchronized(lock) { session?.takeIf { it.isRunning } }
+                if (running != null && restartForEffort && !wasWorking) {
+                    restart(running)
+                    running = null
+                }
+                val current = running ?: start(held) ?: return@execute
+                write { current.send(message) }
+            } finally {
+                held?.close()
             }
-            val current = running ?: start {
-                synchronized(lock) { if (conversation == myConversation) update { it.unsent(key) } }
-                onNotSent(id, message)
-            } ?: return@execute
-            write { current.send(message) }
         }
     }
 
@@ -111,7 +110,6 @@ class AgentChat(
     private fun replace(next: ChatState) {
         val old = synchronized(lock) {
             generation++
-            conversation++
             newSessionId = null
             session.also { session = null }
         }
@@ -135,11 +133,12 @@ class AgentChat(
         running.awaitExit(RESTART_WAIT_MS)
     }
 
-    private fun start(failed: () -> Unit = {}): AgentConnection? {
+    private fun start(held: AutoCloseable?): AgentConnection? {
         val myGeneration = synchronized(lock) { generation }
         restartForEffort = false
+        val starting = if (held == null) shell else GuestShell.Holding(shell, held)
         return try {
-            val started = harness.startChat(shell, startOptions()) { event ->
+            val started = harness.startChat(starting, startOptions()) { event ->
                 if (event is AgentEvent.RateLimit && event.windows.isNotEmpty()) onUsage(event.windows)
                 update(myGeneration) { it.reduce(event) }
             }
@@ -153,7 +152,6 @@ class AgentChat(
             started
         } catch (e: Exception) {
             update(myGeneration) { it.failed("Could not start ${harness.name}: ${e.message ?: e.javaClass.simpleName}") }
-            failed()
             null
         }
     }

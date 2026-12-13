@@ -112,6 +112,30 @@ class HomeBackupTest {
     }
 
     @Test
+    fun `a backup that breaks off stops the restore with its own reason, once tar has ended`() {
+        val home = tmp.newFolder("home")
+        val archive = backUp(tmp.newFolder("source").also { write(File(it, "notes"), "x".repeat(200_000)) })
+        val process = start(HomeBackup.RESTORE_COMMAND, home)
+        val breaking = object : java.io.InputStream() {
+            var given = 0
+            override fun read(): Int = error("unused")
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (given > 0) throw IOException("The backup stopped arriving for 60 s.")
+                given = minOf(len, archive.size / 2)
+                System.arraycopy(archive, 0, b, off, given)
+                return given
+            }
+        }
+        try {
+            HomeBackup.restore(process, breaking)
+            fail()
+        } catch (e: IOException) {
+            assertEquals("The backup stopped arriving for 60 s.", e.message)
+        }
+        assertFalse(process.isAlive)
+    }
+
+    @Test
     fun `backups are named by date`() {
         assertEquals("pagurus-home-2026-12-09.tar.gz", HomeBackup.fileName(LocalDate.of(2026, 12, 9)))
     }

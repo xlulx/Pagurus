@@ -91,10 +91,7 @@ class AgentChatTest {
         val commands = CopyOnWriteArrayList<List<String>>()
         val processes = CopyOnWriteArrayList<Process>()
 
-        @Volatile var refuse = false
-
         override fun start(command: List<String>): Process {
-            if (refuse) throw java.io.IOException("Linux is busy")
             commands += command
             val script = "IFS= read -r line; cat '${Fixtures.file("$fixture.out.jsonl").path}'; cat > /dev/null"
             return ProcessBuilder("sh", "-c", script).start().also { processes += it }
@@ -122,20 +119,24 @@ class AgentChatTest {
     }
 
     @Test
-    fun `a message no restarted Claude Code takes goes back once, and leaves the chat`() {
-        val shell = StayingClaude("hello")
-        val notSent = CopyOnWriteArrayList<Pair<String, String>>()
-        val chat = AgentChat(shell, ChatOptions(effort = "low"), onNotSent = { id, text -> notSent += id to text })
-        chat.send("one")
-        val sessionId = awaitState(chat) { it.sessionId != null && !it.working }.sessionId!!
+    fun `Claude Code starts under the use of Linux the message was sent with, which ends after`() {
+        val startedUnder = mutableListOf<AutoCloseable>()
+        var closed = false
+        val use = AutoCloseable { closed = true }
+        val inner = StayingClaude("hello")
+        val shell = object : GuestShell {
+            override fun start(command: List<String>): Process = error("started without the use")
 
-        chat.setOptions(ChatOptions(effort = "high"))
-        shell.refuse = true
-        chat.send("two")
+            override fun start(command: List<String>, held: AutoCloseable): Process {
+                startedUnder += held
+                return inner.start(command)
+            }
+        }
+        val chat = AgentChat(shell)
+        chat.send("one", use)
         chat.drain()
-        assertEquals(listOf(sessionId to "two"), notSent)
-        assertTrue(chat.state.items.none { it is ChatItem.UserMessage && it.text == "two" })
-        assertTrue(chat.state.items.any { it is ChatItem.UserMessage && it.text == "one" })
+        assertEquals(listOf(use), startedUnder)
+        assertTrue(closed)
         chat.close()
     }
 

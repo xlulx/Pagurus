@@ -15,8 +15,6 @@ class Conversations(
     private val harness: AgentHarness = ClaudeCode,
     private val maxWorking: Int = MAX_WORKING,
     private val onUsage: (List<UsageWindow>) -> Unit = {},
-    /** See [AgentChat]'s; the id is that of the conversation the message goes back to. */
-    private val onNotSent: (id: String, text: String) -> Unit = { _, _ -> },
     private val onChange: () -> Unit = {},
 ) {
     @Volatile
@@ -61,9 +59,10 @@ class Conversations(
 
     fun currentFolder(): String? = current.folder()
 
-    fun send(text: String): Boolean {
+    /** See [AgentChat.send]; false past the limit, with [held] left to the caller. */
+    fun send(text: String, held: AutoCloseable? = null): Boolean {
         if (atLimit) return false
-        current.send(text)
+        current.send(text, held)
         return true
     }
 
@@ -146,23 +145,8 @@ class Conversations(
 
     private fun newAgentChat(chatOptions: ChatOptions = options()): AgentChat {
         lateinit var chat: AgentChat
-        chat = AgentChat(shell, chatOptions, harness, onUsage, onNotSent = { id, text -> onNotSent(returnTo(chat, id), text) }) { state ->
-            changed(chat, state)
-        }
+        chat = AgentChat(shell, chatOptions, harness, onUsage) { state -> changed(chat, state) }
         return chat
-    }
-
-    /**
-     * A message goes back to its own conversation. One that never started and was left cannot be shown again: the
-     * message goes to the next new conversation instead, which has nothing in it yet.
-     */
-    private fun returnTo(chat: AgentChat, id: String): String = synchronized(switching) {
-        if (chat === current || chat.state.sessionId != null) return id
-        background.remove(chat)
-        unseen.remove(chat)
-        chat.close()
-        val next = current.takeIf { it.unstarted } ?: spare ?: newAgentChat().also { spare = it }
-        next.id
     }
 
     /** Called by [chat] after each change, while it holds its own lock: takes no lock here. */

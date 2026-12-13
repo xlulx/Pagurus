@@ -181,18 +181,31 @@ class LinuxEnvironment(
         progress: (Long) -> Unit,
     ): Long {
         val during = maintain()
-        val input = inLinux(uri)?.inputStream()
-            ?: context.contentResolver.openInputStream(uri)
-            ?: throw IOException("cannot open $uri")
+        // A source that stops sending must not keep Linux closed.
+        val input = StalledInput(RESTORE_IDLE_MS) {
+            inLinux(uri)?.inputStream() ?: context.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
+        }
         return input.use { HomeBackup.restore(start(HomeBackup.RESTORE_COMMAND, mergeErrors = false, during), it, progress) }
     }
 
     /** For changes the app makes to Linux files itself; refused like [start]. */
     fun enter(): AutoCloseable = gate.enter()
 
-    /** Refused with [LinuxGate.BusyException] while maintenance runs, unless it is [during] that maintenance. */
-    fun start(command: List<String>, mergeErrors: Boolean = true, during: LinuxGate.Maintenance? = null): Process {
-        val use = if (during == null) gate.enter() else AutoCloseable {}
+    /**
+     * Refused with [LinuxGate.BusyException] while maintenance runs, unless it is [during] that maintenance, or the
+     * caller entered earlier and still [holds] that use.
+     */
+    fun start(
+        command: List<String>,
+        mergeErrors: Boolean = true,
+        during: LinuxGate.Maintenance? = null,
+        holds: AutoCloseable? = null,
+    ): Process {
+        val use = when {
+            during != null -> AutoCloseable {}
+            holds != null -> gate.extend(holds)
+            else -> gate.enter()
+        }
         try {
             val (argv, env, cwd) = prepare(command, terminal = false)
             val builder = ProcessBuilder(argv).redirectErrorStream(mergeErrors).directory(File(cwd))
@@ -326,6 +339,8 @@ class LinuxEnvironment(
     }
 
     companion object {
+        private const val RESTORE_IDLE_MS = 60_000L
+
         fun baseDir(context: Context): File = File(context.filesDir, "linux")
 
         /** A rootfs whose version is not a number is never offered as an update. */

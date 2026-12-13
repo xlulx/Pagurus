@@ -109,6 +109,22 @@ class LinuxMaintenanceTest {
     }
 
     @Test
+    fun `a message is not sent while Linux is busy, and stays where it was written`() {
+        ChatController::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        val chat = ChatController.get(context)
+        chat.actions.editDraft("hello")
+        val maintenance = LinuxGate.shared.maintain()
+        try {
+            chat.actions.send("hello")
+        } finally {
+            maintenance.close()
+        }
+        assertEquals("hello", chat.draft)
+        assertTrue(chat.state.items.isEmpty())
+        assertTrue(ShadowToast.getTextOfLatestToast().startsWith("Not sent: Linux is busy"))
+    }
+
+    @Test
     fun `Linux work outlives the screen that started it`() {
         val first = LinuxController.get(context)
         assertSame(first, LinuxController.get(context))

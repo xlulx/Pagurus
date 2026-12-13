@@ -25,6 +25,16 @@ class LinuxGate(private val waitMs: Long = WAIT_MS) {
 
     fun <T> use(block: () -> T): T = enter().use { block() }
 
+    /**
+     * Another use, given even while maintenance waits: [held] keeps that maintenance waiting anyway. So what was let
+     * in before the gate closed can finish starting.
+     */
+    fun extend(held: AutoCloseable): AutoCloseable = synchronized(lock) {
+        check(held is Use && held.gate === this && held.open) { "not an open use of this gate" }
+        users++
+        Use()
+    }
+
     /** The use ends with [process]. */
     fun holdUntilExit(process: Process, use: AutoCloseable) {
         thread(isDaemon = true, name = "linux-use") {
@@ -64,6 +74,10 @@ class LinuxGate(private val waitMs: Long = WAIT_MS) {
 
     private inner class Use : AutoCloseable {
         private var closed = false
+
+        val gate: LinuxGate get() = this@LinuxGate
+
+        val open: Boolean get() = !closed
 
         override fun close() = synchronized(lock) {
             if (closed) return
