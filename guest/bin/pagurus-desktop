@@ -1,23 +1,23 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Starts a Linux desktop (labwc with the LXQt panel) in the app's desktop. The
-# app installs it as /usr/local/bin/pagurus-desktop.
+# A Linux desktop (labwc with the LXQt panel) for the app's Desktop tab. The
+# app installs it as /usr/local/bin/pagurus-desktop and alone starts and stops
+# the desktop.
 #
-#   pagurus-desktop [--yes]   install what is missing (asks first, unless
-#                             --yes), write the default settings, start
 #   pagurus-desktop install [--yes]
-#                             install what is missing and write the settings
+#                             install what is missing (asks first, unless
+#                             --yes) and write the default settings
 #   pagurus-desktop setup     only write the default settings
 #   pagurus-desktop reset     put the default settings back, keeping the old
 #                             ones as *.bak
-#   pagurus-desktop scale [FACTOR|auto]
-#                             keep and set the desktop's scale; without
-#                             FACTOR, the kept one or, with none (auto), one
-#                             that fits about 1280x720 on the screen
-#   pagurus-desktop status    print missing, stopped or running, and the
-#                             kept scale (auto without one)
-#   pagurus-desktop stop      stop the desktop
+#   pagurus-desktop scale [--now] FACTOR|auto
+#                             keep the desktop's scale (auto: one that fits
+#                             about 1280x720 on the screen); with --now, also
+#                             set it on the running desktop
+#   pagurus-desktop status    print installed or missing, and the kept scale
+#   pagurus-desktop run       for the app: start the desktop, which stops
+#                             when the standard input closes
 #
 # Settings are written only where there are none, so changes are kept. The
 # desktop's theme, icons and wallpaper are Pagurus' own and are always updated.
@@ -398,8 +398,6 @@ current_mode() { wlr-randr 2>/dev/null | awk '/current/ { print $1; exit }'; }
 
 # Not by user: under proot, EUID is not the kernel's. Android shows an app
 # only its own processes.
-running() { pgrep -x labwc >/dev/null; }
-
 # The desktop's own socket, which its apps and wlr-randr use: in the desktop,
 # WAYLAND_DISPLAY; elsewhere, its newest socket next to the compositor's.
 desktop_display() {
@@ -423,7 +421,9 @@ lock_scale() {
 } 2>/dev/null
 
 scale() {
-  local factor=${1:-} starting=0
+  local now=0 starting=0
+  [[ ${1:-} == --now ]] && { now=1; shift; }
+  local factor=${1:-}
   if [[ -n $factor ]]; then
     lock_scale
     if [[ $factor == auto ]]; then
@@ -434,10 +434,9 @@ scale() {
       { mkdir -p "$(dirname "$kept_scale")" && printf '%s\n' "$factor" >"$kept_scale"; } ||
         die "the scale could not be saved"
     fi
-    # Kept for the next start when the desktop is not running.
-    running || return 0
+    ((now)) || return 0
   else
-    # In the desktop's autostart.
+    # In the desktop's autostart: the kept one.
     starting=1
   fi
   local display
@@ -468,26 +467,9 @@ scale() {
 }
 
 status() {
-  local state=stopped
-  # A running one can be stopped even if a package went missing.
-  if running; then
-    state=running
-  elif [[ -n $(missing_packages) ]]; then
-    state=missing
-  fi
+  local state=installed
+  [[ -n $(missing_packages) ]] && state=missing
   printf '%s %s\n' "$state" "$(cat "$kept_scale" 2>/dev/null || echo auto)"
-}
-
-stop() {
-  running || { echo "The desktop is not running."; return 0; }
-  pkill -x labwc
-  local i
-  for ((i = 0; i < 50; i++)); do
-    running || { echo "The desktop stopped."; return 0; }
-    sleep 0.1
-  done
-  pkill -KILL -x labwc
-  echo "The desktop stopped."
 }
 
 install_desktop() {
@@ -498,19 +480,33 @@ install_desktop() {
   echo "The desktop is installed. Open it in the Desktop tab."
 }
 
-start() {
-  local yes=0
-  [[ ${1:-} == --yes ]] && yes=1
+# The app owns the desktop through the standard input: closing it, or the
+# app ending, stops the desktop. Signals to proot do not reach it.
+run_desktop() {
   [[ -n ${XDG_RUNTIME_DIR:-} && -S $XDG_RUNTIME_DIR/$DESKTOP_DISPLAY ]] ||
-    die "the desktop is not open: open it in the Desktop tab"
-  running && die "the desktop is already running"
-  install_packages "$yes"
+    die "the desktop's screen is not open"
+  [[ -z $(missing_packages) ]] || die "the desktop is not installed: run pagurus-desktop install"
   setup
   export WAYLAND_DISPLAY=$DESKTOP_DISPLAY WLR_BACKENDS=wayland WLR_RENDERER=pixman
   export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=LXQt:labwc:wlroots QT_QPA_PLATFORM=wayland
   export XDG_CONFIG_DIRS=${XDG_CONFIG_DIRS:-/etc/xdg}:/usr/share GSETTINGS_BACKEND=keyfile
   export XCURSOR_THEME=${XCURSOR_THEME:-breeze_cursors} XCURSOR_SIZE=${XCURSOR_SIZE:-24}
-  exec dbus-run-session -- labwc
+  exec dbus-run-session -- bash "$0" session
+}
+
+# In the desktop's D-Bus session: labwc, until it ends or the input closes.
+session() {
+  labwc </dev/null &
+  local labwc=$!
+  # A background job's standard input is /dev/null; fd 3 keeps the real one.
+  exec 3<&0
+  { while read -r -u 3 _; do :; done; kill "$labwc" 2>/dev/null; } &
+  local watcher=$!
+  exec 3<&-
+  local status=0
+  wait "$labwc" || status=$?
+  kill "$watcher" 2>/dev/null
+  exit "$status"
 }
 
 case ${1:-} in
@@ -519,7 +515,8 @@ case ${1:-} in
   scale) shift; scale "$@" ;;
   install) shift; install_desktop "$@" ;;
   status) status ;;
-  stop) stop ;;
-  "" | --yes) start "$@" ;;
-  *) die "usage: pagurus-desktop [--yes] | install [--yes] | setup | reset | scale [FACTOR|auto] | status | stop" ;;
+  run) run_desktop ;;
+  session) session ;;
+  "") die "open the desktop in the app's Desktop tab" ;;
+  *) die "usage: pagurus-desktop install [--yes] | setup | reset | scale [--now] FACTOR|auto | status" ;;
 esac

@@ -3,6 +3,7 @@ package io.github.xlulx.pagurus
 import io.github.xlulx.pagurus.ui.DesktopCommandResult
 import io.github.xlulx.pagurus.ui.DesktopController
 import io.github.xlulx.pagurus.ui.DesktopMessages
+import io.github.xlulx.pagurus.ui.DesktopRun
 import io.github.xlulx.pagurus.ui.DesktopSession
 import io.github.xlulx.pagurus.ui.DesktopStatus
 import io.github.xlulx.pagurus.ui.desktopScaleArgument
@@ -26,12 +27,12 @@ import kotlin.concurrent.thread
 
 class DesktopControllerTest {
     private val commands = mutableListOf<List<String>>()
-    private var status = "stopped auto"
+    private var status = "installed auto"
     private var prepared = true
     private var launches = 0
     private var shows = 0
     private var starts = 0
-    private val process = FakeProcess()
+    private var process = FakeProcess()
     private val session = DesktopSession()
 
     private fun controller() = DesktopController(
@@ -41,7 +42,7 @@ class DesktopControllerTest {
             when (args.first()) {
                 "status" -> DesktopCommandResult(0, "$status\n")
                 "reset" -> DesktopCommandResult(0, "Defaults again.\n")
-                "scale" -> if (args[1] == "3") DesktopCommandResult(null, "") else DesktopCommandResult(0, "")
+                "scale" -> if (args.last() == "3") DesktopCommandResult(null, "") else DesktopCommandResult(0, "")
                 else -> DesktopCommandResult(0, "")
             }
         },
@@ -55,9 +56,8 @@ class DesktopControllerTest {
 
     @Test
     fun `reads the status`() {
-        assertEquals(DesktopStatus.RUNNING to 1.5f, parseDesktopStatus("running 1.5\n"))
-        assertEquals(DesktopStatus.INSTALLED to null, parseDesktopStatus("stopped auto"))
-        assertEquals(DesktopStatus.NOT_INSTALLED to null, parseDesktopStatus("missing auto"))
+        assertEquals(true to 1.5f, parseDesktopStatus("installed 1.5\n"))
+        assertEquals(false to null, parseDesktopStatus("missing auto"))
         assertNull(parseDesktopStatus("bash: pagurus-desktop: not found"))
     }
 
@@ -69,9 +69,10 @@ class DesktopControllerTest {
     }
 
     @Test
-    fun `refresh shows what Linux has`() {
+    fun `refresh shows whether it is installed`() {
         status = "missing 2"
         val desktop = controller()
+        assertNull(desktop.state.status)
         desktop.refresh()
         assertEquals(DesktopStatus.NOT_INSTALLED, desktop.state.status)
         assertEquals(2f, desktop.state.scale)
@@ -83,11 +84,9 @@ class DesktopControllerTest {
         val desktop = controller()
         desktop.refresh()
         desktop.open()
-        assertEquals(1, launches)
-        assertEquals(1, shows)
-        assertEquals(1, starts)
+        assertEquals(listOf(1, 1, 1), listOf(launches, shows, starts))
         assertEquals(DesktopStatus.RUNNING, desktop.state.status)
-        assertTrue(session.running.value)
+        assertEquals(DesktopRun.RUNNING, session.run.value)
 
         desktop.open()
         assertEquals(1, launches)
@@ -96,20 +95,20 @@ class DesktopControllerTest {
     }
 
     @Test
-    fun `open checks again whether it runs`() {
-        status = "running auto"
-        val desktop = controller()
-        desktop.refresh()
-        status = "stopped auto"
-        desktop.open()
-        assertEquals(1, launches)
-
-        // labwc has not started yet: ours still runs.
+    fun `whether it runs comes from the session, for every screen`() {
+        controller().open()
+        // A screen made again, as after a rotation.
         val other = controller()
+        other.refresh()
+        assertEquals(DesktopStatus.RUNNING, other.state.status)
         other.open()
         assertEquals(1, launches)
-        assertEquals(2, shows)
-        assertEquals(DesktopStatus.RUNNING, other.state.status)
+
+        process.exit(0)
+        waitUntil { other.state.status == DesktopStatus.INSTALLED }
+        process = FakeProcess()
+        other.open()
+        assertEquals(2, launches)
         process.exit(0)
     }
 
@@ -124,38 +123,44 @@ class DesktopControllerTest {
     }
 
     @Test
-    fun `stop stops it and reads the status again`() {
+    fun `stop closes its input and waits for it to end`() {
         val desktop = controller()
+        desktop.refresh()
         desktop.open()
-        status = "stopped auto"
         desktop.stop()
-        assertEquals(listOf(listOf("status"), listOf("stop"), listOf("status")), commands)
-        assertTrue(process.destroyed)
-        assertEquals(DesktopStatus.INSTALLED, desktop.state.status)
-        process.exit(143)
-        waitUntil { !session.running.value }
+        assertTrue(process.inputClosed)
+        assertEquals(DesktopRun.STOPPING, session.run.value)
+        assertTrue(desktop.state.busy)
+        assertEquals(DesktopStatus.RUNNING, desktop.state.status)
+
+        process.exit(0)
+        waitUntil { desktop.state.status == DesktopStatus.INSTALLED }
+        assertFalse(desktop.state.busy)
         assertNull(desktop.state.message)
     }
 
     @Test
     fun `a desktop that ends by itself says why`() {
         val desktop = controller()
+        desktop.refresh()
         desktop.open()
-        process.print("pagurus-desktop: the packages could not be installed\n")
+        process.print("pagurus-desktop: the desktop is not installed\n")
         process.exit(1)
         waitUntil { desktop.state.status == DesktopStatus.INSTALLED }
-        assertEquals("pagurus-desktop: the packages could not be installed", desktop.state.message)
+        assertEquals("pagurus-desktop: the desktop is not installed", desktop.state.message)
     }
 
     @Test
-    fun `scale and reset run in Linux`() {
+    fun `scale and reset run in Linux, now while it runs`() {
         val desktop = controller()
         desktop.scale(1.5f)
         assertEquals(1.5f, desktop.state.scale)
+        desktop.open()
         desktop.scale(null)
         desktop.reset()
-        assertEquals(listOf(listOf("scale", "1.5"), listOf("scale", "auto"), listOf("reset")), commands)
+        assertEquals(listOf(listOf("scale", "1.5"), listOf("scale", "--now", "auto"), listOf("reset")), commands)
         assertEquals("Defaults again.", desktop.state.message)
+        process.exit(0)
     }
 
     @Test
@@ -169,19 +174,20 @@ class DesktopControllerTest {
 
     @Test
     fun `before Linux files change, the desktop is stopped and waited for`() {
-        session.start({ process }) { _, _ -> }
+        session.start { process }
         val stopped = CountDownLatch(1)
         thread { session.blockAndStop(); stopped.countDown() }
-        waitUntil { process.destroyed }
+        waitUntil { process.inputClosed }
         assertFalse(stopped.await(200, TimeUnit.MILLISECONDS))
-        process.exit(143)
+        process.exit(0)
         assertTrue(stopped.await(5, TimeUnit.SECONDS))
     }
 
     @Test
     fun `a desktop that does not stop stops the file changes`() {
-        session.start({ process }) { _, _ -> }
+        session.start { process }
         assertThrows(IllegalStateException::class.java) { session.blockAndStop(timeoutSeconds = 0) }
+        assertTrue(process.destroyed)
         process.exit(0)
     }
 
@@ -192,7 +198,7 @@ class DesktopControllerTest {
         desktop.open()
         assertEquals(0, launches)
         assertEquals("busy", desktop.state.message)
-        assertFalse(session.running.value)
+        assertEquals(DesktopRun.STOPPED, session.run.value)
 
         session.unblock()
         desktop.open()
@@ -213,17 +219,26 @@ class DesktopControllerTest {
         private val input = PipedInputStream(output)
         private val done = CountDownLatch(1)
         private var status = 0
+
         @Volatile var destroyed = false
+
+        @Volatile var inputClosed = false
 
         fun print(text: String) = output.write(text.toByteArray())
 
         fun exit(code: Int) {
+            if (done.count == 0L) return
             status = code
             output.close()
             done.countDown()
         }
 
-        override fun getOutputStream(): OutputStream = OutputStream.nullOutputStream()
+        override fun getOutputStream(): OutputStream = object : OutputStream() {
+            override fun write(b: Int) = Unit
+            override fun close() {
+                inputClosed = true
+            }
+        }
         override fun getInputStream(): InputStream = input
         override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
         override fun waitFor(): Int {

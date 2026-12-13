@@ -19,60 +19,82 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-/** The desktop started from the Desktop tab. One per app process, like the compositor it draws on. */
+enum class DesktopRun { STOPPED, RUNNING, STOPPING }
+
+/** How the desktop last ended: its exit status, the last line it printed, and whether it was asked to stop. */
+data class DesktopEnd(val status: Int, val lastLine: String?, val requested: Boolean)
+
+/**
+ * The only owner of the desktop, one per app process like the compositor it draws on. The desktop runs while the
+ * standard input of the process that started it is open (`pagurus-desktop run`): proot ignores SIGTERM, and SIGKILL
+ * would leave the Linux processes running untraced.
+ */
 class DesktopSession {
-    private val _running = MutableStateFlow(false)
-    val running: StateFlow<Boolean> = _running.asStateFlow()
+    enum class Start { STARTED, ALREADY_RUNNING, BLOCKED }
+
+    private val _run = MutableStateFlow(DesktopRun.STOPPED)
+    val run: StateFlow<DesktopRun> = _run.asStateFlow()
+
+    /** Set before [run] becomes STOPPED. */
+    @Volatile var lastEnd: DesktopEnd? = null
+        private set
+
     private var process: Process? = null
     private var blocked = false
 
-    /**
-     * Launches it, unless Linux files are being changed: then false. [onExit] gets its exit status and the last line
-     * it printed.
-     */
     @Synchronized
-    fun start(launch: () -> Process, onExit: (Int, String?) -> Unit): Boolean {
-        if (blocked) return false
+    fun start(launch: () -> Process): Start {
+        if (blocked) return Start.BLOCKED
+        if (_run.value != DesktopRun.STOPPED) return Start.ALREADY_RUNNING
         // Launched under the lock, so that blockAndStop() also stops one being launched.
         val process = launch()
         this.process = process
-        _running.value = true
-        process.outputStream.close()
-        // Read to the end, or the desktop would stop once the pipe is full.
-        thread(isDaemon = true, name = "desktop") {
-            var last: String? = null
-            process.inputStream.bufferedReader().forEachLine { if (it.isNotBlank()) last = it }
-            val status = process.waitFor()
-            synchronized(this) {
-                if (this.process === process) {
-                    this.process = null
-                    _running.value = false
-                }
-            }
-            onExit(status, last)
-        }
-        return true
+        _run.value = DesktopRun.RUNNING
+        thread(isDaemon = true, name = "desktop") { watch(process) }
+        return Start.STARTED
     }
 
+    private fun watch(process: Process) {
+        var last: String? = null
+        // Read to the end, or the desktop would stop once the pipe is full.
+        process.inputStream.bufferedReader().forEachLine { if (it.isNotBlank()) last = it }
+        val status = process.waitFor()
+        synchronized(this) {
+            lastEnd = DesktopEnd(status, last, requested = _run.value == DesktopRun.STOPPING)
+            this.process = null
+            _run.value = DesktopRun.STOPPED
+        }
+    }
+
+    /** Asks it to stop; [run] says when it has. */
     @Synchronized
-    fun kill() {
-        process?.destroy()
+    fun stop() {
+        val process = process ?: return
+        if (_run.value != DesktopRun.RUNNING) return
+        _run.value = DesktopRun.STOPPING
+        try {
+            process.outputStream.close()
+        } catch (_: IOException) {
+            // Already ended.
+        }
     }
 
     /**
-     * Before Linux files change: no desktop starts until [unblock], and the running one is killed. Waits until it has
+     * Before Linux files change: no desktop starts until [unblock], and the running one stops. Waits until it has
      * ended, and throws if it does not. Not on the main thread.
      */
     fun blockAndStop(timeoutSeconds: Long = STOP_SECONDS) {
         val process = synchronized(this) {
             blocked = true
+            stop()
             process
         } ?: return
-        process.destroy()
         if (process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) return
+        // A last resort: see the class comment.
         process.destroyForcibly()
         check(process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) { "the desktop did not stop" }
     }
@@ -84,24 +106,23 @@ class DesktopSession {
 
     companion object {
         val shared = DesktopSession()
-        private const val STOP_SECONDS = 5L
+        private const val STOP_SECONDS = 10L
     }
 }
 
 /** What `pagurus-desktop` printed and how it ended; [exit] is null if it did not end in time. */
 data class DesktopCommandResult(val exit: Int?, val output: String)
 
-/** `pagurus-desktop status`: the state and the kept scale. Null if it is not that. */
-internal fun parseDesktopStatus(output: String): Pair<DesktopStatus, Float?>? {
+/** `pagurus-desktop status`: whether it is installed, and the kept scale. Null if it is not that. */
+internal fun parseDesktopStatus(output: String): Pair<Boolean, Float?>? {
     val words = output.trim().lines().lastOrNull()?.split(' ') ?: return null
     if (words.size != 2) return null
-    val status = when (words[0]) {
-        "missing" -> DesktopStatus.NOT_INSTALLED
-        "stopped" -> DesktopStatus.INSTALLED
-        "running" -> DesktopStatus.RUNNING
+    val installed = when (words[0]) {
+        "installed" -> true
+        "missing" -> false
         else -> return null
     }
-    return status to words[1].toFloatOrNull()
+    return installed to words[1].toFloatOrNull()
 }
 
 internal fun desktopScaleArgument(scale: Float?): String =
@@ -112,8 +133,9 @@ internal fun desktopScaleArgument(scale: Float?): String =
     }
 
 /**
- * The Desktop tab. [command] runs `pagurus-desktop` with arguments in Linux, [launch] starts the desktop,
- * [prepare] starts the compositor it draws on and [show] puts it on screen.
+ * The Desktop tab. Whether the desktop runs comes from [session] alone; Linux says whether it is installed.
+ * [command] runs `pagurus-desktop` with arguments, [launch] starts `pagurus-desktop run`, [prepare] starts the
+ * compositor it draws on and [show] puts it on screen.
  */
 class DesktopController(
     private val scope: CoroutineScope,
@@ -127,8 +149,6 @@ class DesktopController(
 ) {
     var state by mutableStateOf(DesktopUiState())
         private set
-
-    @Volatile private var stopping = false
 
     /** Set by the screen: opens a terminal that installs the desktop. */
     var install: () -> Unit = {}
@@ -144,53 +164,60 @@ class DesktopController(
         reset = ::reset,
     )
 
+    private var installed: Boolean? = null
+    private var run = session.run.value
+    private var working = false
+
+    init {
+        scope.launch {
+            session.run.collect { now ->
+                val end = session.lastEnd
+                if (now == DesktopRun.STOPPED && run != DesktopRun.STOPPED && end != null && !end.requested) {
+                    state = state.copy(message = end.lastLine ?: messages.stopped)
+                }
+                run = now
+                publish()
+            }
+        }
+    }
+
     fun refresh() = work { readStatus() }
 
     fun open() = work {
-        // It may have ended since the status was read, or have been started elsewhere.
-        readStatus()
+        if (session.run.value == DesktopRun.RUNNING) {
+            show()
+            return@work
+        }
         if (!withContext(io) { prepare() }) {
             state = state.copy(message = messages.failed)
             return@work
         }
-        if (session.running.value) {
-            // Ours may not have started labwc yet.
-            state = state.copy(status = DesktopStatus.RUNNING)
-        } else if (state.status != DesktopStatus.RUNNING) {
-            stopping = false
-            if (!withContext(io) { session.start(launch, ::exited) }) {
+        when (withContext(io) { session.start(launch) }) {
+            DesktopSession.Start.BLOCKED -> {
                 state = state.copy(message = messages.linuxBusy)
                 return@work
             }
-            state = state.copy(status = DesktopStatus.RUNNING, message = null)
-            started()
+            DesktopSession.Start.STARTED -> {
+                state = state.copy(message = null)
+                started()
+            }
+            DesktopSession.Start.ALREADY_RUNNING -> Unit
         }
         show()
     }
 
-    fun stop() = work {
-        stopping = true
-        withContext(io) { command(listOf("stop"), COMMAND_SECONDS) }
-        session.kill()
-        readStatus()
-    }
+    fun stop() = session.stop()
 
     fun scale(scale: Float?) = work {
         state = state.copy(scale = scale)
-        val result = withContext(io) { command(listOf("scale", desktopScaleArgument(scale)), COMMAND_SECONDS) }
+        val now = if (session.run.value == DesktopRun.RUNNING) listOf("--now") else emptyList()
+        val result = withContext(io) { command(listOf("scale") + now + desktopScaleArgument(scale), COMMAND_SECONDS) }
         state = state.copy(message = if (result.exit == 0) null else result.output.trim().ifEmpty { messages.scaleFailed })
     }
 
     fun reset() = work {
         val result = withContext(io) { command(listOf("reset"), COMMAND_SECONDS) }
         state = state.copy(message = result.output.trim().ifEmpty { null })
-    }
-
-    private fun exited(status: Int, last: String?) {
-        scope.launch {
-            if (status != 0 && !stopping) state = state.copy(message = last ?: messages.stopped)
-            readStatus()
-        }
     }
 
     private suspend fun readStatus() {
@@ -201,29 +228,39 @@ class DesktopController(
             DesktopCommandResult(null, e.message.orEmpty())
         }
         val parsed = parseDesktopStatus(result.output)
-        state = if (parsed == null) {
-            state.copy(status = null)
-        } else {
-            state.copy(status = parsed.first, scale = parsed.second)
-        }
+        installed = parsed?.first
+        if (parsed != null) state = state.copy(scale = parsed.second)
+    }
+
+    private fun publish() {
+        state = state.copy(
+            status = when {
+                run != DesktopRun.STOPPED -> DesktopStatus.RUNNING
+                installed == true -> DesktopStatus.INSTALLED
+                installed == false -> DesktopStatus.NOT_INSTALLED
+                else -> null
+            },
+            busy = working || run == DesktopRun.STOPPING,
+        )
     }
 
     private fun work(block: suspend () -> Unit) {
-        if (state.busy) return
-        state = state.copy(busy = true)
+        if (working) return
+        working = true
+        publish()
         scope.launch {
             try {
                 block()
             } catch (e: Exception) {
                 state = state.copy(message = e.message ?: e.javaClass.simpleName)
             } finally {
-                state = state.copy(busy = false)
+                working = false
+                publish()
             }
         }
     }
 
     private companion object {
-        // Setting the scale waits until the desktop is on screen.
         const val COMMAND_SECONDS = 15L
     }
 }
@@ -262,7 +299,7 @@ fun rememberDesktopController(linux: LinuxController): DesktopController {
         DesktopController(
             scope = scope,
             command = { args, seconds -> runDesktopScript(linux, args, seconds) },
-            launch = { linux.environment.start(listOf(DESKTOP_SCRIPT), desktop = true) },
+            launch = { linux.environment.start(listOf(DESKTOP_SCRIPT, "run"), desktop = true) },
             prepare = { DesktopEntry.startCompositor(app) },
             show = { DesktopEntry.show(context) },
             messages = messages,

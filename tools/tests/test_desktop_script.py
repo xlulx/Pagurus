@@ -21,7 +21,6 @@ class DesktopScriptTest(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.log = self.root / "log"
-        self.fake("pgrep", "exit 1")
         self.fake("dpkg-query", 'printf installed')
         self.fake("dbus-run-session", 'echo "dbus-run-session $* WAYLAND_DISPLAY=$WAYLAND_DISPLAY '
                                       'WLR_BACKENDS=$WLR_BACKENDS QT_QPA_PLATFORM=$QT_QPA_PLATFORM '
@@ -160,17 +159,15 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertIn("no output", result.stderr)
 
     def test_scale_can_be_given(self):
-        self.fake("pgrep", "exit 0")
         self.fake_mode("2252x1026")
-        self.run_script("scale", "1.25", display="wayland-1")
+        self.run_script("scale", "--now", "1.25", display="wayland-1")
         self.assertEqual(self.logged(), "wlr-randr --output WL-1 --scale 1.25\n")
         self.assertNotEqual(self.run_script("scale", "big").returncode, 0)
 
     def test_a_given_scale_does_not_wait(self):
         # Only the autostart waits for the screen's size; 1280x720 can be a real one.
-        self.fake("pgrep", "exit 0")
         self.fake_mode("1280x720")
-        result = self.run_script("scale", "1.5", display="wayland-1")
+        result = self.run_script("scale", "--now", "1.5", display="wayland-1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.logged(), "wlr-randr --output WL-1 --scale 1.5\n")
 
@@ -198,7 +195,7 @@ class DesktopScriptTest(unittest.TestCase):
         result = self.run_script("scale", "2")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.logged(), "")
-        self.assertEqual(self.run_script("status").stdout, "stopped 2\n")
+        self.assertEqual(self.run_script("status").stdout, "installed 2\n")
         self.fake_mode("2252x1026")
         self.run_script("scale", display="wayland-1")
         self.assertEqual(self.logged(), "wlr-randr --output WL-1 --scale 2\n")
@@ -206,37 +203,21 @@ class DesktopScriptTest(unittest.TestCase):
     def test_auto_forgets_the_kept_scale(self):
         self.run_script("scale", "2")
         self.run_script("scale", "auto")
-        self.assertEqual(self.run_script("status").stdout, "stopped auto\n")
+        self.assertEqual(self.run_script("status").stdout, "installed auto\n")
 
     def test_scale_from_outside_finds_the_desktop(self):
         # The app runs it with the compositor's own socket; labwc's is the other one.
-        self.fake("pgrep", "exit 0")
         self.fake("wlr-randr", '[[ $# -eq 0 ]] && printf "WL-1\\n    2252x1026 px (current)\\n" '
                                '|| echo "wlr-randr $* on $WAYLAND_DISPLAY" >> "$LOG"')
         runtime = self.runtime_with_socket("wayland-0", "wayland-desktop", "wayland-1")
-        result = self.run_script("scale", "1", runtime_dir=runtime, display="wayland-0")
+        result = self.run_script("scale", "--now", "1", runtime_dir=runtime, display="wayland-0")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.logged(), "wlr-randr --output WL-1 --scale 1 on wayland-1\n")
 
     def test_status(self):
-        self.assertEqual(self.run_script("status").stdout, "stopped auto\n")
-        self.fake("pgrep", "exit 0")
-        self.assertEqual(self.run_script("status").stdout, "running auto\n")
+        self.assertEqual(self.run_script("status").stdout, "installed auto\n")
         self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
-        self.assertEqual(self.run_script("status").stdout, "running auto\n")
-        self.fake("pgrep", "exit 1")
         self.assertEqual(self.run_script("status").stdout, "missing auto\n")
-
-    def test_stop(self):
-        self.fake("pkill", 'echo "pkill $*" >> "$LOG"; rm -f "$LOG.running"')
-        self.fake("pgrep", '[[ -e "$LOG.running" ]]')
-        Path(f"{self.log}.running").touch()
-        result = self.run_script("stop")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("stopped", result.stdout)
-        # Not by user: under proot, EUID is not the kernel's.
-        self.assertEqual(self.logged(), "pkill -x labwc\n")
-        self.assertIn("not running", self.run_script("stop").stdout)
 
     def test_install_does_not_start(self):
         self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
@@ -248,45 +229,53 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertIn("Desktop tab", result.stdout)
         self.assertTrue((self.home / ".config/labwc/autostart").is_file())
 
-    def test_start_needs_the_open_desktop(self):
+    def test_only_the_app_starts_the_desktop(self):
         result = self.run_script()
         self.assertEqual(result.returncode, 1)
-        self.assertIn("the desktop is not open", result.stderr)
+        self.assertIn("Desktop tab", result.stderr)
+
+    def test_run_needs_the_screen(self):
+        result = self.run_script("run")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("screen is not open", result.stderr)
         self.assertEqual(self.logged(), "")
 
-    def test_start_runs_labwc_nested(self):
-        result = self.run_script(runtime_dir=self.runtime_with_socket())
+    def test_run_needs_the_packages(self):
+        self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
+        result = self.run_script("run", runtime_dir=self.runtime_with_socket())
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not installed", result.stderr)
+        self.assertEqual(self.logged(), "")
+
+    def test_run_starts_a_session_nested(self):
+        result = self.run_script("run", runtime_dir=self.runtime_with_socket())
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.logged(), "dbus-run-session -- labwc WAYLAND_DISPLAY=wayland-desktop "
+        self.assertEqual(self.logged(), f"dbus-run-session -- bash {SCRIPT} session WAYLAND_DISPLAY=wayland-desktop "
                                         "WLR_BACKENDS=wayland QT_QPA_PLATFORM=wayland GSETTINGS_BACKEND=keyfile\n")
         self.assertTrue((self.home / ".config/labwc/autostart").is_file())
 
-    def test_start_asks_before_installing(self):
-        self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
-        self.fake("sudo", 'echo "sudo $*" >> "$LOG"')
-        self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"')
-        result = self.run_script(runtime_dir=self.runtime_with_socket(), stdin="n\n")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("The desktop needs 1 packages", result.stdout)
-        self.assertIn("labwc", result.stdout)
-        self.assertEqual(self.logged(), "")
+    def session(self):
+        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.home), "LOG": str(self.log)}
+        return subprocess.Popen(["bash", str(SCRIPT), "session"], env=env, stdin=subprocess.PIPE,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    def test_start_with_yes_installs_without_asking(self):
-        self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
-        self.fake("sudo", '"$@"')
-        self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"')
-        result = self.run_script("--yes", runtime_dir=self.runtime_with_socket())
-        self.assertEqual(result.returncode, 0, result.stderr)
-        lines = self.logged().splitlines()
-        self.assertEqual(lines[:2], ["apt-get update", "apt-get install -y --no-install-recommends labwc"])
-        self.assertTrue(lines[2].startswith("dbus-run-session -- labwc"))
+    def test_closing_the_input_stops_the_desktop(self):
+        self.fake("labwc", 'trap \'echo "labwc got TERM" >> "$LOG"; exit 0\' TERM; while :; do sleep 0.05; done')
+        session = self.session()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            session.wait(timeout=0.5)
+        session.stdin.close()
+        self.assertEqual(session.wait(timeout=10), 0)
+        self.assertEqual(self.logged(), "labwc got TERM\n")
 
-    def test_start_refuses_a_second_desktop(self):
-        self.fake("pgrep", "exit 0")
-        result = self.run_script(runtime_dir=self.runtime_with_socket())
-        self.assertIn("already running", result.stderr)
-        self.assertEqual(self.logged(), "")
-
+    def test_the_session_ends_with_labwc(self):
+        # Its input stays open: the app learns that the desktop ended by itself.
+        self.fake("labwc", "exit 3")
+        session = self.session()
+        try:
+            self.assertEqual(session.wait(timeout=10), 3)
+        finally:
+            session.stdin.close()
 
 if __name__ == "__main__":
     unittest.main()

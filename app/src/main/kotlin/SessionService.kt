@@ -19,6 +19,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import io.github.xlulx.pagurus.terminal.TerminalTabs
 import io.github.xlulx.pagurus.ui.ChatController
+import io.github.xlulx.pagurus.ui.DesktopRun
 import io.github.xlulx.pagurus.ui.DesktopSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -50,7 +51,7 @@ class SessionService : Service() {
         createChannel()
         updateWakeLock()
         ServiceCompat.startForeground(
-            this, NOTIFICATION_ID, notification(Sessions(TerminalTabs.tabs.value.size, DesktopSession.shared.running.value, agentWorking(), agentWaiting())),
+            this, NOTIFICATION_ID, notification(Sessions(TerminalTabs.tabs.value.size, DesktopSession.shared.run.value != DesktopRun.STOPPED, agentWorking(), agentWaiting())),
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             } else {
@@ -60,8 +61,8 @@ class SessionService : Service() {
         scope.launch {
             val working = ChatController.created.flatMapLatest { it?.working ?: flowOf(false) }
             val waiting = ChatController.created.flatMapLatest { it?.waiting ?: flowOf(false) }
-            combine(TerminalTabs.tabs, DesktopSession.shared.running, working, waiting) { tabs, desktop, isWorking, isWaiting ->
-                Sessions(tabs.size, desktop, isWorking, isWaiting)
+            combine(TerminalTabs.tabs, DesktopSession.shared.run, working, waiting) { tabs, desktop, isWorking, isWaiting ->
+                Sessions(tabs.size, desktop != DesktopRun.STOPPED, isWorking, isWaiting)
             }.collect { sessions ->
                 if (sessions.idle) {
                     stopSelf()
@@ -77,7 +78,7 @@ class SessionService : Service() {
         if (intent?.action == ACTION_EXIT) {
             ChatController.existing()?.close()
             TerminalTabs.closeAll()
-            DesktopSession.shared.kill()
+            DesktopSession.shared.stop()
         }
         updateWakeLock()
         return START_NOT_STICKY
