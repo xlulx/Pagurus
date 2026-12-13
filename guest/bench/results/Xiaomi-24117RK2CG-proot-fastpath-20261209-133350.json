@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-09T13:33:50Z",
+  "backend": "proot-fastpath",
+  "device": "Xiaomi 24117RK2CG",
+  "android": "16 (API 36)",
+  "app_version": "0.4.0-dev",
+  "rootfs": "4",
+  "kernel": "6.1.138-android14-11-g0c3d559bcd85-ab14529422",
+  "results_ms": {"spawn_true_x200": 3014,"git_status": 3303,"git_log_1000": 10557,"find_usr_files": 1754,"tar_usr_lib": 259,"sha256_200mb": 238}
+}

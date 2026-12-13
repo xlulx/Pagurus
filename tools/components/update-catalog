@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Add or replace a component in the components catalog (catalog.json).
+
+The catalog lives in the public xlulx/Pagurus-Components repository. The app
+reads it to know what to download for each component, so a new rootfs (or,
+later, desktop pack) reaches users without a new app release.
+
+    update-catalog CATALOG NAME --version V --url URL --file ASSET
+                   [--min-app-version-code N]
+
+CATALOG is created if missing. ASSET is the published file itself: its size
+and SHA-256 are taken from it, so they always match what was uploaded.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+SCHEMA = 1
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def load(path: Path) -> dict:
+    if not path.exists():
+        return {"schema": SCHEMA, "components": {}}
+    catalog = json.loads(path.read_text())
+    if catalog.get("schema") != SCHEMA:
+        raise SystemExit(f"{path}: unsupported catalog schema {catalog.get('schema')!r}")
+    catalog.setdefault("components", {})
+    return catalog
+
+
+def update(catalog: dict, name: str, version: str, url: str, asset: Path, min_app: int) -> dict:
+    if not url.startswith("https://"):
+        raise SystemExit(f"url must be https: {url}")
+    catalog["components"][name] = {
+        "version": version,
+        "url": url,
+        "sha256": sha256(asset),
+        "size": asset.stat().st_size,
+        "minAppVersionCode": min_app,
+    }
+    return catalog
+
+
+def save(path: Path, catalog: dict) -> None:
+    text = json.dumps(catalog, indent=2, sort_keys=True) + "\n"
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".catalog-")
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("catalog", type=Path)
+    parser.add_argument("name", help="component name, e.g. rootfs")
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--url", required=True)
+    parser.add_argument("--file", required=True, type=Path, help="the published asset")
+    parser.add_argument("--min-app-version-code", type=int, default=1)
+    args = parser.parse_args(argv)
+    catalog = update(load(args.catalog), args.name, args.version, args.url, args.file, args.min_app_version_code)
+    save(args.catalog, catalog)
+    entry = catalog["components"][args.name]
+    print(f"{args.name} {entry['version']}: {entry['size']} bytes, sha256 {entry['sha256']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

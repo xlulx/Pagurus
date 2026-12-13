@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tests for guest/bin/pagurus-desktop, run on the host with stand-ins for the programs it runs."""
+import os
+import socket
+import struct
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+SCRIPT = ROOT / "guest" / "bin" / "pagurus-desktop"
+
+
+class DesktopScriptTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.log = self.root / "log"
+        self.fake("pgrep", "exit 1")
+        self.fake("dpkg-query", 'printf installed')
+        self.fake("dbus-run-session", 'echo "dbus-run-session $* WAYLAND_DISPLAY=$WAYLAND_DISPLAY '
+                                      'WLR_BACKENDS=$WLR_BACKENDS QT_QPA_PLATFORM=$QT_QPA_PLATFORM '
+                                      'GSETTINGS_BACKEND=$GSETTINGS_BACKEND" >> "$LOG"')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def fake(self, name, body):
+        path = self.bin / name
+        path.write_text(f"#!/bin/bash\n{body}\n")
+        path.chmod(0o755)
+
+    def run_script(self, *args, runtime_dir=None, stdin=""):
+        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.home), "LOG": str(self.log)}
+        if runtime_dir is not None:
+            env["XDG_RUNTIME_DIR"] = str(runtime_dir)
+        return subprocess.run(["bash", str(SCRIPT), *args], env=env, input=stdin, capture_output=True, text=True)
+
+    def runtime_with_socket(self):
+        runtime = self.root / "run"
+        runtime.mkdir()
+        server = socket.socket(socket.AF_UNIX)
+        server.bind(str(runtime / "wayland-desktop"))
+        self.addCleanup(server.close)
+        return runtime
+
+    def logged(self):
+        return self.log.read_text() if self.log.exists() else ""
+
+    def test_syntax(self):
+        subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
+
+    def test_setup_writes_the_settings_and_a_wallpaper(self):
+        self.assertEqual(self.run_script("setup").returncode, 0)
+        config = self.home / ".config"
+        for name in ["labwc/autostart", "labwc/rc.xml", "lxqt/lxqt.conf", "lxqt/panel.conf",
+                     "qterminal.org/qterminal.ini", "gtk-3.0/settings.ini", "gtk-4.0/settings.ini",
+                     "glib-2.0/settings/keyfile"]:
+            self.assertTrue((config / name).is_file(), name)
+        rc = (config / "labwc/rc.xml").read_text()
+        self.assertIn("<name>Pagurus</name>", rc)
+        self.assertIn("<layout>icon:iconify,max,close</layout>", rc)
+        lxqt = (config / "lxqt/lxqt.conf").read_text()
+        self.assertIn("style=Breeze", lxqt)
+        self.assertIn("icon_theme=breeze-dark", lxqt)
+        panel = (config / "lxqt/panel.conf").read_text()
+        self.assertIn("panels=panel2, panel1", panel)
+        self.assertIn("plugins=fancymenu, quicklaunch, separator, taskbar", panel)
+        self.assertIn("spaceType=lined", panel)
+        self.assertIn(f"icon={self.home}/.local/share/pagurus/menu.svg", panel)
+        self.assertIn("gtk-theme='Breeze-Dark'", (config / "glib-2.0/settings/keyfile").read_text())
+        self.assertIn("<range>32</range>", rc)
+        self.assertIn('<mousebind button="Left" action="Press"><action name="None" /></mousebind>', rc)
+        menu = (config / "labwc/menu.xml").read_text()
+        self.assertIn('command="qterminal"', menu)
+        self.assertNotIn("Exit", menu)
+        self.assertIn("pagurus-desktop scale >/dev/null 2>&1 &", (config / "labwc/autostart").read_text())
+        theme = self.home / ".local/share/themes/Pagurus/labwc"
+        for name in ["themerc", "close-active.svg", "close_hover-inactive.svg", "iconify-active.svg",
+                     "max-inactive.svg", "max_toggled-active.svg"]:
+            self.assertTrue((theme / name).is_file(), name)
+        panel_theme = self.home / ".local/share/lxqt/themes/Pagurus"
+        self.assertIn("url(show-desktop.svg)", (panel_theme / "lxqt-panel.qss").read_text())
+        self.assertTrue((panel_theme / "show-desktop.svg").is_file())
+        self.assertIn("<svg", (self.home / ".local/share/pagurus/menu.svg").read_text())
+        png = (self.home / ".local/share/pagurus/wallpaper.png").read_bytes()
+        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(struct.unpack(">II", png[16:24]), (960, 540))
+
+    def test_setup_keeps_changed_settings_and_updates_the_theme(self):
+        self.run_script("setup")
+        autostart = self.home / ".config/labwc/autostart"
+        themerc = self.home / ".local/share/themes/Pagurus/labwc/themerc"
+        autostart.write_text("mine\n")
+        themerc.write_text("old\n")
+        self.run_script("setup")
+        self.assertEqual(autostart.read_text(), "mine\n")
+        self.assertNotEqual(themerc.read_text(), "old\n")
+
+    def test_setup_replaces_an_older_wallpaper(self):
+        wallpaper = self.home / ".local/share/pagurus/wallpaper.png"
+        wallpaper.parent.mkdir(parents=True)
+        wallpaper.write_bytes(b"old")
+        self.run_script("setup")
+        self.assertEqual(wallpaper.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+        made = wallpaper.stat().st_mtime_ns
+        self.run_script("setup")
+        self.assertEqual(wallpaper.stat().st_mtime_ns, made)
+
+    def test_reset_writes_the_defaults_and_keeps_the_old_settings(self):
+        self.run_script("setup")
+        config = self.home / ".config"
+        (config / "labwc/autostart").write_text("mine\n")
+        (config / "lxqt/lxqt.conf").write_text("[General]\ntheme=kvantum\n")
+        result = self.run_script("reset")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("*.bak", result.stdout)
+        self.assertEqual((config / "labwc/autostart.bak").read_text(), "mine\n")
+        self.assertIn("pagurus-desktop scale", (config / "labwc/autostart").read_text())
+        self.assertIn("theme=Pagurus", (config / "lxqt/lxqt.conf").read_text())
+        self.assertTrue((config / "glib-2.0/settings/keyfile.bak").is_file())
+
+    def test_scale_fits_the_screen(self):
+        for mode, expected in [("2279x1052", "1.5"), ("2252x1026", "1.5"), ("2400x1080", "1.5"),
+                               ("1920x1080", "1.5"), ("2560x1600", "2"), ("1000x500", "1")]:
+            with self.subTest(mode=mode):
+                self.log.unlink(missing_ok=True)
+                self.fake_mode(mode)
+                self.run_script("scale")
+                self.assertEqual(self.logged(), f"wlr-randr --output WL-1 --scale {expected}\n")
+
+    def fake_mode(self, mode):
+        self.fake("wlr-randr", f'[[ $# -eq 0 ]] && printf "WL-1\\n  Modes:\\n    {mode} px (current)\\n" '
+                               '|| echo "wlr-randr $*" >> "$LOG"')
+
+    def test_scale_waits_for_the_screen_size(self):
+        # wlroots' first size until the desktop is on screen: setting the scale then would keep it.
+        self.fake("sleep", "true")
+        count = self.root / "count"
+        self.fake("wlr-randr", f'if [[ $# -eq 0 ]]; then n=$(( $(cat "{count}" 2>/dev/null || echo 0) + 1 )); '
+                               f'echo $n > "{count}"; mode=1280x720; ((n > 300)) && mode=2252x1026; '
+                               'printf "WL-1\\n  Modes:\\n    $mode px (current)\\n"; '
+                               'else echo "wlr-randr $*" >> "$LOG"; fi')
+        result = self.run_script("scale")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.logged(), "wlr-randr --output WL-1 --scale 1.5\n")
+
+    def test_scale_stops_without_a_desktop(self):
+        self.fake("wlr-randr", "exit 1")
+        result = self.run_script("scale")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no output", result.stderr)
+
+    def test_scale_can_be_given(self):
+        self.fake("wlr-randr", 'echo "wlr-randr $*" >> "$LOG"')
+        self.run_script("scale", "1.25")
+        self.assertEqual(self.logged(), "wlr-randr --output WL-1 --scale 1.25\n")
+        self.assertNotEqual(self.run_script("scale", "big").returncode, 0)
+
+    def test_start_needs_the_open_desktop(self):
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("the desktop is not open", result.stderr)
+        self.assertEqual(self.logged(), "")
+
+    def test_start_runs_labwc_nested(self):
+        result = self.run_script(runtime_dir=self.runtime_with_socket())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.logged(), "dbus-run-session -- labwc WAYLAND_DISPLAY=wayland-desktop "
+                                        "WLR_BACKENDS=wayland QT_QPA_PLATFORM=wayland GSETTINGS_BACKEND=keyfile\n")
+        self.assertTrue((self.home / ".config/labwc/autostart").is_file())
+
+    def test_start_asks_before_installing(self):
+        self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
+        self.fake("sudo", 'echo "sudo $*" >> "$LOG"')
+        self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"')
+        result = self.run_script(runtime_dir=self.runtime_with_socket(), stdin="n\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("The desktop needs 1 packages", result.stdout)
+        self.assertIn("labwc", result.stdout)
+        self.assertEqual(self.logged(), "")
+
+    def test_start_with_yes_installs_without_asking(self):
+        self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
+        self.fake("sudo", '"$@"')
+        self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"')
+        result = self.run_script("--yes", runtime_dir=self.runtime_with_socket())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = self.logged().splitlines()
+        self.assertEqual(lines[:2], ["apt-get update", "apt-get install -y --no-install-recommends labwc"])
+        self.assertTrue(lines[2].startswith("dbus-run-session -- labwc"))
+
+    def test_start_refuses_a_second_desktop(self):
+        self.fake("pgrep", "exit 0")
+        result = self.run_script(runtime_dir=self.runtime_with_socket())
+        self.assertIn("already running", result.stderr)
+        self.assertEqual(self.logged(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

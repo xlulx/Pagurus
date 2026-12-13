@@ -1,0 +1,432 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Starts a Linux desktop (labwc with the LXQt panel) in the app's desktop. The
+# app installs it as /usr/local/bin/pagurus-desktop.
+#
+#   pagurus-desktop [--yes]   install what is missing (asks first, unless
+#                             --yes), write the default settings, start
+#   pagurus-desktop setup     only write the default settings
+#   pagurus-desktop reset     put the default settings back, keeping the old
+#                             ones as *.bak
+#   pagurus-desktop scale [FACTOR]
+#                             set the desktop's scale; without FACTOR, one
+#                             that fits about 1280x720 on the screen
+#
+# Settings are written only where there are none, so changes are kept. The
+# desktop's theme, icons and wallpaper are Pagurus' own and are always updated.
+set -u
+
+PACKAGES=(
+  labwc swaybg wlr-randr dbus-x11
+  lxqt-panel lxqt-qtplugin lxqt-themes pcmanfm-qt qterminal
+  qt6-wayland layer-shell-qt qt6-svg-plugins
+  kde-style-breeze breeze-icon-theme breeze-cursor-theme breeze-gtk-theme fonts-noto-core
+)
+# The files setup writes, in the settings folder.
+SETTINGS=(
+  labwc/autostart labwc/rc.xml labwc/menu.xml
+  lxqt/lxqt.conf lxqt/panel.conf kdeglobals qterminal.org/qterminal.ini
+  gtk-3.0/settings.ini gtk-4.0/settings.ini glib-2.0/settings/keyfile
+)
+WALLPAPER_VERSION=3
+BREEZE_COLORS=/usr/share/color-schemes/BreezeDark.colors
+# The compositor's socket for a nested desktop, in XDG_RUNTIME_DIR.
+DESKTOP_DISPLAY=wayland-desktop
+OUTPUT=WL-1
+
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+wallpaper=$data/pagurus/wallpaper.png
+menu_icon=$data/pagurus/menu.svg
+theme=$data/themes/Pagurus/labwc
+
+die() { printf 'pagurus-desktop: %s\n' "$1" >&2; exit 1; }
+
+missing_packages() {
+  local p
+  for p in "${PACKAGES[@]}"; do
+    [[ $(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null) == installed ]] || printf '%s\n' "$p"
+  done
+}
+
+install_packages() {
+  local missing yes=$1
+  mapfile -t missing < <(missing_packages)
+  ((${#missing[@]})) || return 0
+  printf 'The desktop needs %d packages (about 160 MB to download, 650 MB on disk):\n  %s\n' "${#missing[@]}" "${missing[*]}"
+  if [[ $yes != 1 ]]; then
+    local answer
+    read -r -p 'Install them now? [Y/n] ' answer || answer=n
+    [[ -z $answer || $answer == [Yy]* ]] || die "not installed"
+  fi
+  local as_root=()
+  ((EUID == 0)) || as_root=(sudo)
+  "${as_root[@]}" apt-get update && "${as_root[@]}" apt-get install -y --no-install-recommends "${missing[@]}" ||
+    die "the packages could not be installed"
+}
+
+# write PATH: stdin to PATH, unless PATH is there.
+write() {
+  [[ -e $1 ]] && { cat >/dev/null; return; }
+  mkdir -p "$(dirname "$1")" && cat >"$1"
+}
+
+# replace PATH: stdin to PATH.
+replace() { mkdir -p "$(dirname "$1")" && cat >"$1"; }
+
+make_wallpaper() {
+  [[ -s $wallpaper && $(cat "$wallpaper.version" 2>/dev/null) == "$WALLPAPER_VERSION" ]] && return
+  mkdir -p "$(dirname "$wallpaper")"
+  python3 - "$wallpaper" <<'EOF' && echo "$WALLPAPER_VERSION" >"$wallpaper.version"
+import math, random, struct, sys, zlib
+
+# swaybg scales it to the screen; the soft edges stay smooth.
+W, H = 960, 540
+# Ribbons from the lower left to the upper right: start color, end color,
+# opacity, center height, rise, amplitude, frequency, phase, half width.
+ribbons = [((41, 98, 255), (61, 174, 233), 0.55, 0.78, 0.42, 0.06, 1.1, 0.4, 0.10),
+           ((110, 64, 200), (41, 128, 185), 0.45, 0.88, 0.38, 0.08, 0.9, 2.1, 0.13),
+           ((29, 153, 243), (120, 200, 255), 0.35, 0.70, 0.46, 0.05, 1.4, 4.0, 0.05)]
+edge = 0.007
+rng = random.Random(1)
+cols = []
+for c0, c1, a, h, rise, amp, freq, ph, hw in ribbons:
+    centers, widths, colors = [], [], []
+    for x in range(W):
+        u = x / W
+        centers.append(h - rise * u + amp * math.sin(2 * math.pi * freq * u + ph))
+        widths.append(hw * (0.55 + 0.45 * math.sin(2 * math.pi * 0.7 * u + ph * 1.7)))
+        colors.append([c0[i] + (c1[i] - c0[i]) * u for i in range(3)])
+    cols.append((a, centers, widths, colors))
+rows = bytearray()
+for y in range(H):
+    rows.append(0)
+    v = y / H
+    for x in range(W):
+        u = x / W
+        t = u * 0.5 + (1 - v) * 0.5
+        c = [11 + 12 * t, 16 + 22 * t, 32 + 46 * t]
+        for a, centers, widths, colors in cols:
+            d = abs(v - centers[x]) - widths[x]
+            if d < edge:
+                cover = min(1.0, (edge - d) / (2 * edge)) * a
+                k = cover * (0.75 + 0.25 * max(0.0, min(1.0, (centers[x] - v) / widths[x] + 0.5)))
+                col = colors[x]
+                c = [c[i] * (1 - k) + col[i] * k for i in range(3)]
+        n = rng.random() - 0.5
+        rows += bytes(max(0, min(255, int(ch + 0.5 + n))) for ch in c)
+
+def chunk(kind, body):
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+with open(sys.argv[1], "wb") as f:
+    f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b""))
+EOF
+}
+
+# button NAME DRAWING: a title bar button for both window states.
+button() {
+  local state color
+  for state in active inactive; do
+    color='#fcfcfc'
+    [[ $state == inactive ]] && color='#a1a9b1'
+    replace "$theme/$1-$state.svg" <<EOF
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 18 18" fill="none" stroke="$color" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">$2</svg>
+EOF
+  done
+}
+
+write_theme() {
+  replace "$theme/themerc" <<'EOF'
+border.width: 1
+padding.height: 5
+window.active.border.color: #4d5359
+window.inactive.border.color: #2a2e32
+window.active.title.bg.color: #24272f
+window.inactive.title.bg.color: #1f2227
+window.active.label.text.color: #fcfcfc
+window.inactive.label.text.color: #a1a9b1
+window.label.text.justify: center
+window.active.button.unpressed.image.color: #fcfcfc
+window.inactive.button.unpressed.image.color: #a1a9b1
+window.button.width: 24
+window.button.spacing: 0
+window.button.hover.bg.corner-radius: 12
+window.active.shadow.size: 40
+window.inactive.shadow.size: 20
+window.active.shadow.color: #00000090
+menu.items.bg.color: #292c30
+menu.items.text.color: #fcfcfc
+menu.items.active.bg.color: #2b5f7d
+menu.items.active.text.color: #fcfcfc
+osd.bg.color: #292c30
+osd.label.text.color: #fcfcfc
+EOF
+  local cross='d="M5.8 5.8l6.4 6.4M12.2 5.8l-6.4 6.4"'
+  button iconify '<path d="M5.5 7.5l3.5 3.5 3.5-3.5"/>'
+  button max '<path d="M9 5.5l3.5 3.5-3.5 3.5-3.5-3.5z"/>'
+  button max_toggled '<path d="M9 5.5l3.5 3.5-3.5 3.5-3.5-3.5z"/><path d="M9 8l1 1-1 1-1-1z"/>'
+  button close "<path $cross/>"
+  button close_hover "<circle cx=\"9\" cy=\"9\" r=\"8\" fill=\"#da4453\" stroke=\"none\"/><path stroke=\"#fcfcfc\" $cross/>"
+
+  replace "$data/lxqt/themes/Pagurus/lxqt-panel.qss" <<'EOF'
+LXQtPanel { background: transparent; }
+LXQtPanel #BackgroundWidget { background: rgba(33, 36, 43, 94%); margin: 6px; border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 7%); }
+QToolTip { background: #292c30; color: #fcfcfc; border: 1px solid #3a3e44; border-radius: 4px; padding: 4px; }
+Plugin > QToolButton, Plugin > QWidget > QToolButton, LXQtPanelPlugin > QToolButton,
+#QuickLaunch QToolButton, #TaskBar QToolButton, #ShowDesktop {
+  border: none; border-radius: 6px; margin: 6px 0; padding: 0; min-width: 53px; color: #fcfcfc; background: transparent; }
+Plugin > QToolButton:hover, Plugin > QWidget > QToolButton:hover, #QuickLaunch QToolButton:hover,
+#TaskBar QToolButton:hover, #ShowDesktop:hover { background: rgba(61, 174, 233, 15%); }
+#TaskBar QToolButton { border-bottom: 3px solid rgba(252, 252, 252, 45%); }
+#TaskBar QToolButton:checked { background: #2a445a; border-bottom: 3px solid #3daee9; }
+#Spacer[type="lined"] { background: rgba(252, 252, 252, 30%); margin: 16px 7px; }
+#ShowDesktop { qproperty-icon: url(show-desktop.svg); }
+#WorldClock, #WorldClock QLabel { color: #fcfcfc; qproperty-alignment: AlignCenter; padding: 0 8px; }
+QMenu { background: #292c30; color: #fcfcfc; border: 1px solid #3a3e44; padding: 4px; }
+QMenu::item { padding: 6px 24px 6px 10px; border-radius: 3px; }
+QMenu::item:selected { background: rgba(61, 174, 233, 35%); border: 1px solid #3daee9; }
+EOF
+  # Breeze's own is a picture at the panel's size. LXQt reads url() in the
+  # theme's folder.
+  replace "$data/lxqt/themes/Pagurus/show-desktop.svg" <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fcfcfc" stroke-width="1.5"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M6.5 17h11"/></svg>
+EOF
+  # The app's icon.
+  replace "$menu_icon" <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72"><circle cx="54" cy="54" r="36" fill="#316483"/><path fill="#f5f9ff" fill-rule="evenodd" d="M25.38,64.51 L28.74,65.54 L30.38,65.87 L31.98,66.07 L33.55,66.14 L35.09,66.08 L37.33,65.75 L38.79,65.37 L40.22,64.87 L41.61,64.24 L42.97,63.48 L44.96,62.10 L46.24,61.02 L47.49,59.81 L47.68,61.51 L48.10,63.20 L48.74,64.86 L49.60,66.45 L50.67,67.96 L51.77,69.18 L53.22,70.44 L54.63,71.41 L56.17,72.22 L57.81,72.88 L59.55,73.36 L61.36,73.65 L63.23,73.74 L65.12,73.63 L67.02,73.30 L68.65,72.85 L70.50,72.11 L72.30,71.17 L74.01,70.01 L75.39,68.86 L76.88,67.33 L78.03,65.87 L79.06,64.29 L79.94,62.59 L80.68,60.79 L81.25,58.90 L81.64,56.94 L81.85,54.92 L81.88,52.85 L81.70,50.77 L81.32,48.68 L80.74,46.60 L79.80,44.22 L78.59,41.91 L77.11,39.72 L75.63,37.95 L73.67,36.04 L71.80,34.57 L69.77,33.25 L67.60,32.11 L65.29,31.17 L62.87,30.44 L60.35,29.94 L57.76,29.66 L55.11,29.64 L52.44,29.86 L49.76,30.35 L47.09,31.09 L44.47,32.10 L42.34,33.14 L39.87,34.62 L37.89,36.05 L35.65,37.99 L33.90,39.78 L31.97,42.14 L30.52,44.27 L28.99,46.99 L27.69,49.90 L26.67,52.96 L26.03,55.60 L25.47,59.44 L25.34,63.37ZM48.54,57.06 L48.30,58.62 L48.08,58.90 L47.78,59.07 L47.43,59.11 L47.09,59.01 L46.82,58.80 L46.65,58.49 L46.60,58.14 L46.82,56.47 L47.31,54.62 L47.93,53.11 L48.84,51.51 L50.32,49.69 L51.24,48.83 L52.23,48.08 L54.17,47.00 L55.29,46.57 L56.44,46.26 L58.50,46.00 L59.62,46.02 L60.73,46.14 L62.65,46.65 L64.56,47.56 L66.20,48.81 L67.53,50.32 L68.50,52.01 L69.10,53.83 L69.31,55.48 L69.20,57.25 L68.79,58.79 L68.07,60.31 L67.07,61.63 L65.87,62.69 L64.51,63.47 L63.05,63.95 L61.60,64.13 L60.15,64.01 L58.81,63.61 L57.50,62.90 L56.42,61.96 L55.58,60.82 L55.04,59.57 L54.78,58.15 L54.83,56.98 L55.14,55.77 L55.69,54.71 L56.44,53.81 L57.35,53.11 L58.37,52.64 L59.50,52.40 L60.64,52.45 L61.31,52.63 L61.67,53.01 L61.76,53.52 L61.52,54.04 L61.00,54.30 L59.66,54.19 L59.05,54.30 L58.51,54.51 L58.00,54.83 L57.54,55.25 L57.15,55.76 L56.85,56.35 L56.60,57.32 L56.61,58.38 L56.90,59.45 L57.44,60.39 L58.30,61.26 L59.31,61.87 L60.49,62.24 L61.78,62.32 L63.01,62.12 L64.20,61.63 L65.30,60.85 L66.16,59.92 L66.66,59.15 L67.01,58.43 L67.45,56.83 L67.49,55.09 L67.35,54.21 L67.09,53.33 L66.34,51.77 L65.23,50.36 L63.77,49.19 L62.20,48.40 L60.99,48.02 L59.89,47.84 L58.75,47.79 L57.59,47.88 L56.42,48.11 L55.27,48.48 L54.15,49.01 L53.08,49.68 L52.07,50.49 L51.15,51.43 L50.34,52.50 L49.75,53.48 L49.17,54.75 L48.80,55.88Z"/><path fill="#bfe0fa" fill-rule="evenodd" d="M34.27,52.80 L35.50,49.79 L36.71,47.53 L37.82,45.85 L39.37,43.90 L40.72,42.47 L42.53,40.87 L44.06,39.74 L46.06,38.52 L47.72,37.69 L49.42,37.01 L51.14,36.48 L53.31,36.00 L55.92,35.72 L58.49,35.75 L60.99,36.07 L64.07,36.85 L64.47,36.75 L64.81,36.44 L64.96,36.00 L64.86,35.54 L64.64,35.27 L64.34,35.10 L62.63,34.60 L60.87,34.23 L58.15,33.93 L55.36,33.96 L52.56,34.31 L50.20,34.88 L47.45,35.86 L45.21,36.94 L42.63,38.55 L40.23,40.47 L38.02,42.71 L36.36,44.81 L34.89,47.08 L33.65,49.51 L32.61,52.15 L32.58,52.50 L32.69,52.84 L32.92,53.10 L33.23,53.26 L33.58,53.29 L33.91,53.18Z"/></svg>
+EOF
+}
+
+setup() {
+  make_wallpaper || die "the wallpaper could not be made"
+  write_theme
+
+  write "$config/labwc/autostart" <<EOF
+swaybg -m fill -i "$wallpaper" >/dev/null 2>&1 &
+lxqt-panel >/dev/null 2>&1 &
+pagurus-desktop scale >/dev/null 2>&1 &
+EOF
+  write "$config/labwc/rc.xml" <<'EOF'
+<?xml version="1.0"?>
+<labwc_config>
+  <theme>
+    <name>Pagurus</name>
+    <cornerRadius>6</cornerRadius>
+    <dropShadows>yes</dropShadows>
+    <titlebar><layout>icon:iconify,max,close</layout></titlebar>
+    <font place="ActiveWindow"><name>Noto Sans</name><size>9</size></font>
+    <font place="InactiveWindow"><name>Noto Sans</name><size>9</size></font>
+    <font place="MenuItem"><name>Noto Sans</name><size>10</size></font>
+  </theme>
+  <!-- A window dropped near the top is maximized: a finger cannot hit labwc's
+       1 pixel, and a title bar left above the screen cannot be grabbed. -->
+  <snapping>
+    <range>32</range>
+  </snapping>
+  <!-- A tap on the wallpaper opens nothing; a right click opens menu.xml. -->
+  <mouse>
+    <default />
+    <context name="Root">
+      <mousebind button="Left" action="Press"><action name="None" /></mousebind>
+    </context>
+  </mouse>
+</labwc_config>
+EOF
+  write "$config/labwc/menu.xml" <<'EOF'
+<?xml version="1.0"?>
+<openbox_menu>
+  <menu id="root-menu" label="">
+    <item label="Terminal"><action name="Execute" command="qterminal" /></item>
+    <item label="Files"><action name="Execute" command="pcmanfm-qt" /></item>
+  </menu>
+</openbox_menu>
+EOF
+  write "$config/lxqt/lxqt.conf" <<'EOF'
+[General]
+theme=Pagurus
+icon_theme=breeze-dark
+
+[Palette]
+window_color=#202326
+window_text_color=#fcfcfc
+base_color=#141618
+text_color=#fcfcfc
+highlight_color=#3daee9
+highlighted_text_color=#fcfcfc
+link_color=#1d99f3
+link_visited_color=#9b59b6
+tooltip_base_color=#292c30
+tooltip_text_color=#fcfcfc
+
+[Qt]
+font="Noto Sans,10,-1,5,50,0,0,0,0,0"
+style=Breeze
+EOF
+  # The Breeze style takes the colors of buttons and menus from here.
+  if [[ -r $BREEZE_COLORS ]]; then
+    write "$config/kdeglobals" <"$BREEZE_COLORS"
+  fi
+  write "$config/lxqt/panel.conf" <<EOF
+[General]
+__userfile__=true
+panels=panel2, panel1
+
+[panel1]
+plugins=fancymenu, quicklaunch, separator, taskbar
+position=Bottom
+alignment=0
+width=100
+width-percent=true
+panelSize=60
+iconSize=32
+lineCount=1
+opacity=100
+hidable=false
+lockPanel=true
+
+[panel2]
+plugins=spacer, worldclock, spacer2, statusnotifier, showdesktop
+position=Top
+alignment=0
+width=100
+width-percent=true
+panelSize=40
+iconSize=22
+lineCount=1
+opacity=100
+hidable=false
+lockPanel=true
+
+[fancymenu]
+type=fancymenu
+ownIcon=true
+icon=$menu_icon
+
+[quicklaunch]
+type=quicklaunch
+apps\size=2
+apps\1\desktop=/usr/share/applications/pcmanfm-qt.desktop
+apps\2\desktop=/usr/share/applications/qterminal.desktop
+
+[separator]
+type=spacer
+spaceType=lined
+size=16
+
+[taskbar]
+type=taskbar
+buttonStyle=Icon
+buttonWidth=53
+
+[spacer]
+type=spacer
+spaceType=invisible
+expandable=true
+
+[spacer2]
+type=spacer
+spaceType=invisible
+expandable=true
+
+[worldclock]
+type=worldclock
+formatType=custom
+customFormat="yyyy-MM-dd HH:mm"
+
+[statusnotifier]
+type=statusnotifier
+
+[showdesktop]
+type=showdesktop
+EOF
+  write "$config/qterminal.org/qterminal.ini" <<'EOF'
+[General]
+colorScheme=BreezeModified
+fontFamily=DejaVu Sans Mono
+fontSize=10
+MenuVisible=false
+HideTabBarWithOneTab=true
+EOF
+  local gtk
+  for gtk in gtk-3.0 gtk-4.0; do
+    write "$config/$gtk/settings.ini" <<'EOF'
+[Settings]
+gtk-theme-name=Breeze-Dark
+gtk-icon-theme-name=breeze-dark
+gtk-cursor-theme-name=breeze_cursors
+gtk-cursor-theme-size=24
+gtk-font-name=Noto Sans 10
+gtk-application-prefer-dark-theme=true
+EOF
+  done
+  # GTK takes its settings from GSettings once its schemas are installed; the
+  # desktop keeps them in this file (GSETTINGS_BACKEND=keyfile).
+  write "$config/glib-2.0/settings/keyfile" <<'EOF'
+[org/gnome/desktop/interface]
+gtk-theme='Breeze-Dark'
+icon-theme='breeze-dark'
+cursor-theme='breeze_cursors'
+cursor-size=24
+font-name='Noto Sans 10'
+color-scheme='prefer-dark'
+EOF
+}
+
+reset() {
+  local file
+  for file in "${SETTINGS[@]}"; do
+    [[ -e $config/$file ]] && mv -f "$config/$file" "$config/$file.bak"
+  done
+  setup
+  echo "The desktop's settings are Pagurus' defaults again; the old ones are in *.bak files. They apply the next time the desktop starts."
+}
+
+# The output's mode, WIDTHxHEIGHT.
+current_mode() { wlr-randr 2>/dev/null | awk '/current/ { print $1; exit }'; }
+
+scale() {
+  local factor=${1:-}
+  if [[ -z $factor ]]; then
+    # wlroots starts a nested output at 1280x720 and takes the screen's size
+    # once the desktop is on screen, which can be much later. wlr-randr sets
+    # the mode it sees with the scale, so it must not run before.
+    local mode
+    while mode=$(current_mode) && [[ $mode == 1280x720 ]]; do
+      sleep 0.5
+    done
+    [[ $mode =~ ^([0-9]+)x([0-9]+)$ ]] || die "no output"
+    factor=$(awk -v w="${BASH_REMATCH[1]}" -v h="${BASH_REMATCH[2]}" 'BEGIN {
+      s = w / 1280; if (h / 720 < s) s = h / 720
+      s = int(s * 4 + 0.5) / 4; if (s < 1) s = 1
+      print s }')
+  fi
+  [[ $factor =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "not a scale: $factor"
+  wlr-randr --output "$OUTPUT" --scale "$factor"
+}
+
+start() {
+  local yes=0
+  [[ ${1:-} == --yes ]] && yes=1
+  [[ -n ${XDG_RUNTIME_DIR:-} && -S $XDG_RUNTIME_DIR/$DESKTOP_DISPLAY ]] ||
+    die "the desktop is not open: open it in Settings > General > Desktop, then run pagurus-desktop in a new terminal"
+  pgrep -u "$EUID" -x labwc >/dev/null && die "the desktop is already running"
+  install_packages "$yes"
+  setup
+  export WAYLAND_DISPLAY=$DESKTOP_DISPLAY WLR_BACKENDS=wayland WLR_RENDERER=pixman
+  export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=LXQt:labwc:wlroots QT_QPA_PLATFORM=wayland
+  export XDG_CONFIG_DIRS=${XDG_CONFIG_DIRS:-/etc/xdg}:/usr/share GSETTINGS_BACKEND=keyfile
+  export XCURSOR_THEME=${XCURSOR_THEME:-breeze_cursors} XCURSOR_SIZE=${XCURSOR_SIZE:-24}
+  exec dbus-run-session -- labwc
+}
+
+case ${1:-} in
+  setup) setup ;;
+  reset) reset ;;
+  scale) shift; scale "$@" ;;
+  "" | --yes) start "$@" ;;
+  *) die "usage: pagurus-desktop [--yes] | setup | reset | scale [FACTOR]" ;;
+esac

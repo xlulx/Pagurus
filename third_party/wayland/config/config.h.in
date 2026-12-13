@@ -1,0 +1,16 @@
+/* What meson.build's checks find, for our CMakeLists.txt. */
+#define PACKAGE "wayland"
+#define PACKAGE_VERSION "@WAYLAND_VERSION@"
+#cmakedefine HAVE_SYS_PRCTL_H 1
+#cmakedefine HAVE_SYS_PROCCTL_H 1
+#cmakedefine HAVE_SYS_UCRED_H 1
+#cmakedefine HAVE_ACCEPT4 1
+#cmakedefine HAVE_MKOSTEMP 1
+#cmakedefine HAVE_POSIX_FALLOCATE 1
+#cmakedefine HAVE_PRCTL 1
+#cmakedefine HAVE_MEMFD_CREATE 1
+#cmakedefine HAVE_MREMAP 1
+#cmakedefine HAVE_STRNDUP 1
+#cmakedefine HAVE_GETTID 1
+#define HAVE_XUCRED_CR_PID 0
+#define HAVE_BROKEN_MSG_CMSG_CLOEXEC 0

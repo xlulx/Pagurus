@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Adds Material Symbols (Rounded) icons to the app as vector drawables.
+
+Downloads each icon's Android drawable from google/material-design-icons at
+a fixed commit and writes it to app/src/main/res/drawable/ic_<name>.xml.
+The drawables are Apache-2.0 (see THIRD_PARTY.md). Only the theme tint is
+removed: Compose tints icons itself.
+
+    tools/icons/material-symbols NAME[:fill] ...
+
+":fill" takes the filled variant, e.g. stop:fill.
+"""
+import argparse
+import os
+import re
+import sys
+import urllib.request
+
+COMMIT = "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7"
+BASE = f"https://raw.githubusercontent.com/google/material-design-icons/{COMMIT}/symbols/android"
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+OUT = os.path.join(ROOT, "app", "src", "main", "res", "drawable")
+NAME = re.compile(r"^[a-z0-9_]+$")
+
+
+def source_url(name, fill):
+    suffix = "_fill1_24px" if fill else "_24px"
+    return f"{BASE}/{name}/materialsymbolsrounded/{name}{suffix}.xml"
+
+
+def convert(xml, name, fill):
+    """The drawable as the app keeps it: a source comment, no theme tint."""
+    if "<vector" not in xml:
+        raise ValueError(f"{name}: not a vector drawable")
+    xml = re.sub(r'\s+android:tint="[^"]*"', "", xml)
+    variant = "filled" if fill else "unfilled"
+    comment = (f"<!-- Material Symbols Rounded \"{name}\" ({variant}), Apache-2.0,\n"
+               f"     google/material-design-icons {COMMIT[:12]}. Added by tools/icons/material-symbols. -->\n")
+    return comment + xml.lstrip()
+
+
+def parse(spec):
+    name, _, variant = spec.partition(":")
+    if not NAME.match(name) or variant not in ("", "fill"):
+        raise ValueError(f"bad icon {spec!r}: use NAME or NAME:fill")
+    return name, variant == "fill"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("icons", nargs="+")
+    args = parser.parse_args()
+    for spec in args.icons:
+        try:
+            name, fill = parse(spec)
+        except ValueError as e:
+            sys.exit(str(e))
+        with urllib.request.urlopen(source_url(name, fill)) as response:
+            xml = response.read().decode("utf-8")
+        path = os.path.join(OUT, f"ic_{name}.xml")
+        with open(path, "w") as f:
+            f.write(convert(xml, name, fill))
+        print(os.path.relpath(path, ROOT))
+
+
+if __name__ == "__main__":
+    main()

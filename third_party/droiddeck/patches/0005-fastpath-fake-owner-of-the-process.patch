@@ -1,0 +1,72 @@
+Fast path: files show the process's fake owner
+
+proot shows files of the app's ids as owned by the process's fake saved
+ids: root's under -0, a user's after runuser or su. The fast path showed
+them as root's in every process, so a user's process saw its own files
+as root's (git then refuses a repository as of "dubious ownership").
+
+The library now reads the fake ids from proot (getresuid, getresgid) once
+per process and again after the process changes its ids through libc.
+
+diff --git a/tools/proot/fastpath/fastpath.c b/tools/proot/fastpath/fastpath.c
+--- a/tools/proot/fastpath/fastpath.c
++++ b/tools/proot/fastpath/fastpath.c
+@@ -868,16 +868,54 @@
+ #define MAY_BE_UNSEEN 2
+ #define GLUE 3
+ 
++// proot shows files of the app's ids as owned by the process's fake saved ids: root's under -0, a user's after
++// runuser or su. They are read from proot once per process, and again after the process changes its ids.
++static volatile int owner_known;
++static uid_t owner_uid;
++static gid_t owner_gid;
++
++static void learn_owner(void) {
++  uid_t ru, eu, su;
++  gid_t rg, eg, sg;
++  if (getresuid(&ru, &eu, &su) == 0 && getresgid(&rg, &eg, &sg) == 0) {
++    owner_uid = su;
++    owner_gid = sg;
++  } else {
++    owner_uid = 0;
++    owner_gid = 0;
++  }
++  owner_known = 1;
++}
++
++#define FORGET_OWNER(name, params, args) \
++  int name params { \
++    static int (*real_fn) params; \
++    if (!real_fn) real_fn = (int (*) params)dlsym(RTLD_NEXT, #name); \
++    int result = real_fn args; \
++    owner_known = 0; \
++    return result; \
++  }
++FORGET_OWNER(setuid, (uid_t u), (u))
++FORGET_OWNER(seteuid, (uid_t u), (u))
++FORGET_OWNER(setreuid, (uid_t r, uid_t e), (r, e))
++FORGET_OWNER(setresuid, (uid_t r, uid_t e, uid_t s), (r, e, s))
++FORGET_OWNER(setgid, (gid_t g), (g))
++FORGET_OWNER(setegid, (gid_t g), (g))
++FORGET_OWNER(setregid, (gid_t r, gid_t e), (r, e))
++FORGET_OWNER(setresgid, (gid_t r, gid_t e, gid_t s), (r, e, s))
++
+ static void fake_owner(struct stat *st) {
+   if (!fake_id) return;
+-  if (st->st_uid == real_uid) st->st_uid = 0;
+-  if (st->st_gid == real_gid) st->st_gid = 0;
++  if (!owner_known) learn_owner();
++  if (st->st_uid == real_uid) st->st_uid = owner_uid;
++  if (st->st_gid == real_gid) st->st_gid = owner_gid;
+ }
+ 
+ static void fake_owner_x(struct statx *st) {
+   if (!fake_id) return;
+-  if ((st->stx_mask & STATX_UID) && st->stx_uid == real_uid) st->stx_uid = 0;
+-  if ((st->stx_mask & STATX_GID) && st->stx_gid == real_gid) st->stx_gid = 0;
++  if (!owner_known) learn_owner();
++  if ((st->stx_mask & STATX_UID) && st->stx_uid == real_uid) st->stx_uid = owner_uid;
++  if ((st->stx_mask & STATX_GID) && st->stx_gid == real_gid) st->stx_gid = owner_gid;
+ }
+ 
+ static int l2s_name(const char *path) {

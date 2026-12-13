@@ -1,0 +1,15 @@
+# xkeyboard-config: code taken from https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config.git
+# Written by tools/upstream-sync. Edit only the Local modifications section by hand.
+
+url: https://gitlab.freedesktop.org/xkeyboard-config/xkeyboard-config.git
+commit: 2426c5997e9f76a45df2016d1092bff360712e70
+date: 2024-02-05
+license: MIT AND HPND AND HPND-sell-variant
+files:
+  - COPYING
+watch:
+
+## Local modifications
+
+None. Only the license is taken: desktop/src/main/assets/keymap.xkb is compiled from this release's data by
+tools/xkb-keymap.
