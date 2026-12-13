@@ -195,6 +195,7 @@ fun SettingsRoute(
             )
         },
         onSaveDiagnostics = diagnostics::save,
+        onShowCpu = diagnostics::showCpu,
         onMaterialYou = settings::updateMaterialYou,
         sharedStorage = settings.sharedStorage,
         sharedStorageGranted = storageGranted,
@@ -253,6 +254,7 @@ fun SettingsScreen(
     deviceActions: DeviceControlActions = DeviceControlActions(),
     diagnostics: DiagnosticsUiState = DiagnosticsUiState(),
     onSaveDiagnostics: () -> Unit = {},
+    onShowCpu: () -> Unit = {},
     batteryUnrestricted: Boolean = true,
     onBatterySettings: () -> Unit = {},
     backgroundNotifications: Boolean = true,
@@ -295,7 +297,7 @@ fun SettingsScreen(
                     Section(stringResource(R.string.settings_about), width) {
                         Text("${stringResource(R.string.app_name)} $version", style = MaterialTheme.typography.bodyMedium)
                         Text(nativeInfo, style = MaterialTheme.typography.bodySmall)
-                        DiagnosticsRow(diagnostics, onSaveDiagnostics)
+                        DiagnosticsRow(diagnostics, onSaveDiagnostics, onShowCpu)
                     }
                 }
                 SettingsTab.LINUX -> {
@@ -465,12 +467,19 @@ fun BatteryRow(onOpen: () -> Unit) {
 }
 
 @Composable
-private fun DiagnosticsRow(state: DiagnosticsUiState, onSave: () -> Unit) {
+private fun DiagnosticsRow(state: DiagnosticsUiState, onSave: () -> Unit, onShowCpu: () -> Unit) {
     Text(stringResource(R.string.diagnostics_hint), style = MaterialTheme.typography.bodySmall)
-    OutlinedButton(onClick = onSave, enabled = !state.busy) { Text(stringResource(R.string.diagnostics_save)) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = onSave, enabled = !state.busy) { Text(stringResource(R.string.diagnostics_save)) }
+        TextButton(onClick = onShowCpu, enabled = !state.cpuBusy) { Text(stringResource(R.string.diagnostics_cpu)) }
+    }
     if (state.busy) Text(stringResource(R.string.diagnostics_collecting), style = MaterialTheme.typography.bodyMedium)
     if (state.output.isNotEmpty()) {
         Text(state.output, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+    }
+    if (state.cpuBusy) Text(stringResource(R.string.diagnostics_cpu_measuring), style = MaterialTheme.typography.bodyMedium)
+    if (state.cpu.isNotEmpty()) {
+        Text(state.cpu, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
     }
 }
 

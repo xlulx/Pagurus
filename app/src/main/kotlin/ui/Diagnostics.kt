@@ -16,6 +16,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import io.github.xlulx.pagurus.BuildConfig
+import io.github.xlulx.pagurus.SessionService
 import io.github.xlulx.pagurus.adb.PhantomProcesses
 import io.github.xlulx.pagurus.agent.AgentStatus
 import io.github.xlulx.pagurus.runtime.FastPath
@@ -68,6 +69,7 @@ object Diagnostics {
             Section("Linux", linux(context, environment)),
             Section("Self-test", selftest(environment)),
             Section("Agent", agentLines(agent)),
+            Section("CPU", cpu()),
             Section("App log (last $LOG_LINES lines)", log()),
         ),
     )
@@ -123,6 +125,12 @@ object Diagnostics {
         }
     }
 
+    private fun cpu(): List<String> = try {
+        CpuUsage.lines(CpuUsage.measure { SessionService.awake.ms() }, CPU_ROWS)
+    } catch (e: Exception) {
+        listOf("cannot read: ${e.message ?: e.javaClass.simpleName}")
+    }
+
     /** Android shows an app only its own log lines. */
     private fun log(): List<String> = try {
         val process = ProcessBuilder("logcat", "-d", "-t", LOG_LINES.toString(), "-v", "threadtime")
@@ -146,9 +154,15 @@ object Diagnostics {
 
     private const val MB = 1024L * 1024L
     private const val LOG_SECONDS = 20L
+    private const val CPU_ROWS = 15
 }
 
-data class DiagnosticsUiState(val busy: Boolean = false, val output: String = "")
+data class DiagnosticsUiState(
+    val busy: Boolean = false,
+    val output: String = "",
+    val cpuBusy: Boolean = false,
+    val cpu: String = "",
+)
 
 class DiagnosticsController(
     private val context: Context,
@@ -170,7 +184,7 @@ class DiagnosticsController(
 
     internal fun saveTo(uri: Uri) {
         if (state.busy) return
-        state = DiagnosticsUiState(busy = true)
+        state = state.copy(busy = true, output = "")
         val agent = agentStatus()
         scope.launch {
             val output = try {
@@ -183,8 +197,27 @@ class DiagnosticsController(
             } catch (e: Exception) {
                 "Failed: ${e.message ?: e.javaClass.simpleName}"
             }
-            state = DiagnosticsUiState(output = output)
+            state = state.copy(busy = false, output = output)
         }
+    }
+
+    fun showCpu() {
+        if (state.cpuBusy) return
+        state = state.copy(cpuBusy = true)
+        scope.launch {
+            val text = try {
+                withContext(Dispatchers.IO) {
+                    CpuUsage.lines(CpuUsage.measure { SessionService.awake.ms() }, CPU_ROWS).joinToString("\n")
+                }
+            } catch (e: Exception) {
+                "Failed: ${e.message ?: e.javaClass.simpleName}"
+            }
+            state = state.copy(cpuBusy = false, cpu = text)
+        }
+    }
+
+    private companion object {
+        const val CPU_ROWS = 10
     }
 }
 
