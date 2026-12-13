@@ -69,7 +69,9 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertIn("style=Breeze", lxqt)
         self.assertIn("icon_theme=breeze-dark", lxqt)
         panel = (config / "lxqt/panel.conf").read_text()
-        self.assertIn("panelSize=47", panel)
+        self.assertIn("panels=panel2, panel1", panel)
+        self.assertIn("plugins=fancymenu, quicklaunch, separator, taskbar", panel)
+        self.assertIn("spaceType=lined", panel)
         self.assertIn(f"icon={self.home}/.local/share/pagurus/menu.svg", panel)
         self.assertIn("gtk-theme='Breeze-Dark'", (config / "glib-2.0/settings/keyfile").read_text())
         self.assertIn("<range>32</range>", rc)
@@ -88,7 +90,7 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertIn("<svg", (self.home / ".local/share/pagurus/menu.svg").read_text())
         png = (self.home / ".local/share/pagurus/wallpaper.png").read_bytes()
         self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
-        self.assertEqual(struct.unpack(">II", png[16:24]), (640, 360))
+        self.assertEqual(struct.unpack(">II", png[16:24]), (960, 540))
 
     def test_setup_keeps_changed_settings_and_updates_the_theme(self):
         self.run_script("setup")
