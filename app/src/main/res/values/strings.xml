@@ -103,6 +103,7 @@
     <string name="desktop_start_failed">The desktop could not start.</string>
     <string name="desktop_ended">The desktop stopped.</string>
     <string name="desktop_scale_failed">The scale could not be set.</string>
+    <string name="desktop_linux_busy">Linux is being changed. Try again once it is done.</string>
     <string name="settings_about">About</string>
     <string name="settings_agent">Agent</string>
     <string name="settings_general">General</string>

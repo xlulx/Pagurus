@@ -27,10 +27,17 @@ class DesktopSession {
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running.asStateFlow()
     private var process: Process? = null
+    private var blocked = false
 
-    /** [onExit] gets its exit status and the last line it printed. */
+    /**
+     * Launches it, unless Linux files are being changed: then false. [onExit] gets its exit status and the last line
+     * it printed.
+     */
     @Synchronized
-    fun start(process: Process, onExit: (Int, String?) -> Unit) {
+    fun start(launch: () -> Process, onExit: (Int, String?) -> Unit): Boolean {
+        if (blocked) return false
+        // Launched under the lock, so that blockAndStop() also stops one being launched.
+        val process = launch()
         this.process = process
         _running.value = true
         process.outputStream.close()
@@ -47,6 +54,7 @@ class DesktopSession {
             }
             onExit(status, last)
         }
+        return true
     }
 
     @Synchronized
@@ -54,14 +62,24 @@ class DesktopSession {
         process?.destroy()
     }
 
-    /** Kills it and waits until it has ended. Not on the main thread. */
-    fun stop(timeoutSeconds: Long = STOP_SECONDS) {
-        val process = synchronized(this) { process } ?: return
+    /**
+     * Before Linux files change: no desktop starts until [unblock], and the running one is killed. Waits until it has
+     * ended, and throws if it does not. Not on the main thread.
+     */
+    fun blockAndStop(timeoutSeconds: Long = STOP_SECONDS) {
+        val process = synchronized(this) {
+            blocked = true
+            process
+        } ?: return
         process.destroy()
-        if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
-        }
+        if (process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) return
+        process.destroyForcibly()
+        check(process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) { "the desktop did not stop" }
+    }
+
+    @Synchronized
+    fun unblock() {
+        blocked = false
     }
 
     companion object {
@@ -140,7 +158,10 @@ class DesktopController(
             state = state.copy(status = DesktopStatus.RUNNING)
         } else if (state.status != DesktopStatus.RUNNING) {
             stopping = false
-            withContext(io) { session.start(launch(), ::exited) }
+            if (!withContext(io) { session.start(launch, ::exited) }) {
+                state = state.copy(message = messages.linuxBusy)
+                return@work
+            }
             state = state.copy(status = DesktopStatus.RUNNING, message = null)
             started()
         }
@@ -207,7 +228,7 @@ class DesktopController(
     }
 }
 
-data class DesktopMessages(val failed: String, val stopped: String, val scaleFailed: String)
+data class DesktopMessages(val failed: String, val stopped: String, val scaleFailed: String, val linuxBusy: String)
 
 private const val DESKTOP_SCRIPT = "/usr/local/bin/pagurus-desktop"
 
@@ -234,6 +255,7 @@ fun rememberDesktopController(linux: LinuxController): DesktopController {
         failed = stringResource(R.string.desktop_start_failed),
         stopped = stringResource(R.string.desktop_ended),
         scaleFailed = stringResource(R.string.desktop_scale_failed),
+        linuxBusy = stringResource(R.string.desktop_linux_busy),
     )
     return remember {
         val app: Context = context.applicationContext

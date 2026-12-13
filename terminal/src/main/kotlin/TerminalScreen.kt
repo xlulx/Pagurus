@@ -130,7 +130,7 @@ fun TerminalScreen(
     TerminalTheme.apply(palette, tabs)
     LaunchedEffect(palette) { view?.onScreenUpdated() }
 
-    Column(modifier.fillMaxSize().background(palette.background).imePadding()) {
+    Column(modifier.fillMaxSize().imePadding()) {
         TabRow(tabs, selected, palette, onNewTab)
 
         Box(Modifier.weight(1f).fillMaxWidth()) {

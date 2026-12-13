@@ -144,7 +144,7 @@ fun ChatPane(
     }
     BackHandler(enabled = listing) { listing = false }
     val items = state.topLevel
-    Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).imePadding()) {
+    Column(modifier.fillMaxSize().imePadding()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,

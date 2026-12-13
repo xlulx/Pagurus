@@ -58,7 +58,9 @@ fun DesktopRoute(linux: LinuxController, desktop: DesktopController, modifier: M
     if (linux.state.installedVersion == null) {
         InstallLinux(linux, modifier)
     } else {
-        DesktopPane(desktop.state, desktop.actions, modifier)
+        // Not while Linux files change.
+        val busy = desktop.state.busy || linux.state.busy != null
+        DesktopPane(desktop.state.copy(busy = busy), desktop.actions, modifier)
     }
 }
 

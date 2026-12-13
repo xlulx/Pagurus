@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -21,6 +22,7 @@ import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 class DesktopControllerTest {
     private val commands = mutableListOf<List<String>>()
@@ -46,7 +48,7 @@ class DesktopControllerTest {
         launch = { launches++; process },
         prepare = { prepared },
         show = { shows++ },
-        messages = DesktopMessages(failed = "could not start", stopped = "stopped", scaleFailed = "no scale"),
+        messages = DesktopMessages(failed = "could not start", stopped = "stopped", scaleFailed = "no scale", linuxBusy = "busy"),
         session = session,
         io = Dispatchers.Unconfined,
     ).also { it.started = { starts++ } }
@@ -166,12 +168,36 @@ class DesktopControllerTest {
     }
 
     @Test
-    fun `stopping the session waits until the desktop has ended`() {
-        process.exitOnDestroy = true
-        session.start(process) { _, _ -> }
-        session.stop()
-        assertTrue(process.destroyed)
-        waitUntil { !session.running.value }
+    fun `before Linux files change, the desktop is stopped and waited for`() {
+        session.start({ process }) { _, _ -> }
+        val stopped = CountDownLatch(1)
+        thread { session.blockAndStop(); stopped.countDown() }
+        waitUntil { process.destroyed }
+        assertFalse(stopped.await(200, TimeUnit.MILLISECONDS))
+        process.exit(143)
+        assertTrue(stopped.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `a desktop that does not stop stops the file changes`() {
+        session.start({ process }) { _, _ -> }
+        assertThrows(IllegalStateException::class.java) { session.blockAndStop(timeoutSeconds = 0) }
+        process.exit(0)
+    }
+
+    @Test
+    fun `no desktop starts while Linux files change`() {
+        session.blockAndStop()
+        val desktop = controller()
+        desktop.open()
+        assertEquals(0, launches)
+        assertEquals("busy", desktop.state.message)
+        assertFalse(session.running.value)
+
+        session.unblock()
+        desktop.open()
+        assertEquals(1, launches)
+        process.exit(0)
     }
 
     private fun waitUntil(condition: () -> Boolean) {
@@ -187,8 +213,7 @@ class DesktopControllerTest {
         private val input = PipedInputStream(output)
         private val done = CountDownLatch(1)
         private var status = 0
-        var destroyed = false
-        var exitOnDestroy = false
+        @Volatile var destroyed = false
 
         fun print(text: String) = output.write(text.toByteArray())
 
@@ -209,7 +234,6 @@ class DesktopControllerTest {
         override fun exitValue(): Int = if (done.count == 0L) status else throw IllegalThreadStateException()
         override fun destroy() {
             destroyed = true
-            if (exitOnDestroy) exit(143)
         }
     }
 }

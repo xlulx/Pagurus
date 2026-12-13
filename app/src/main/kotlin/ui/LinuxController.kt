@@ -196,7 +196,8 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
     /** Terminals, conversations and the desktop; off the main thread. */
     private fun stopAll() {
         runBlocking(Dispatchers.Main) { stopSessions() }
-        DesktopSession.shared.stop()
+        // Until work() ends.
+        DesktopSession.shared.blockAndStop()
     }
 
     private fun megabytes(bytes: Long) = String.format(Locale.ROOT, "%.1f", bytes / 1_048_576.0)
@@ -237,6 +238,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
     }
 
     fun remove() = work(Busy.Removing) {
+        stopAll()
         environment.installer.uninstall()
         "Removed."
     }
@@ -248,7 +250,13 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
         state = state.copy(busy = step)
         scope.launch {
             val output = try {
-                withContext(Dispatchers.IO) { block() }
+                withContext(Dispatchers.IO) {
+                    try {
+                        block()
+                    } finally {
+                        DesktopSession.shared.unblock()
+                    }
+                }
             } catch (e: Exception) {
                 "Failed: ${e.message ?: e.javaClass.simpleName}"
             }
