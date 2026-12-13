@@ -22,7 +22,7 @@ fun PagurusTheme(materialYou: Boolean = false, content: @Composable () -> Unit) 
         dark -> DarkColors
         else -> LightColors
     }
-    MaterialTheme(colorScheme = colors, content = content)
+    MaterialTheme(colorScheme = tinted(colors, dark), content = content)
 }
 
 val materialYouAvailable: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
