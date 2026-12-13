@@ -46,6 +46,7 @@ import io.github.xlulx.pagurus.ui.AgentRoute
 import io.github.xlulx.pagurus.ui.AppSettings
 import io.github.xlulx.pagurus.ui.BottomBar
 import io.github.xlulx.pagurus.ui.DesktopRoute
+import io.github.xlulx.pagurus.ui.DesktopSession
 import io.github.xlulx.pagurus.ui.LinuxController
 import io.github.xlulx.pagurus.ui.ReleaseFocusOnPageChange
 import io.github.xlulx.pagurus.ui.Segment
@@ -65,6 +66,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val app = applicationContext
+        DesktopSession.shared.onStart = { SessionService.ensureRunning(app) }
         setContent {
             val context = LocalContext.current
             val settings = remember { AppSettings(context) }
@@ -122,10 +125,7 @@ private fun PagurusApp(settings: AppSettings) {
         newTab(INSTALL_DESKTOP)
         destination = Destination.TERMINAL
     }
-    desktop.started = {
-        askForNotifications()
-        SessionService.ensureRunning(context)
-    }
+    desktop.started = { askForNotifications() }
 
     val chat = @Composable { modifier: Modifier -> AgentRoute(linux, agent, modifier) }
     val terminal = @Composable { modifier: Modifier -> TerminalPane(linux, settings, { newTab() }, modifier) }

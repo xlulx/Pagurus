@@ -184,26 +184,63 @@ class DesktopControllerTest {
     }
 
     @Test
-    fun `a desktop that does not stop stops the file changes`() {
+    fun `a desktop that does not stop stops the file changes, and is not killed`() {
         session.start { process }
         assertThrows(IllegalStateException::class.java) { session.blockAndStop(timeoutSeconds = 0) }
-        assertTrue(process.destroyed)
+        // Killing proot would leave the Linux processes running untraced.
+        assertFalse(process.destroyed)
         process.exit(0)
+        waitUntil { session.run.value == DesktopRun.STOPPED }
+        // The failed change does not keep the desktop blocked.
+        assertEquals(DesktopSession.Start.STARTED, session.start { FakeProcess() })
     }
 
     @Test
-    fun `no desktop starts while Linux files change`() {
-        session.blockAndStop()
+    fun `no desktop starts until every change that blocked it is done`() {
+        val first = session.blockAndStop()
+        val second = session.blockAndStop()
         val desktop = controller()
         desktop.open()
         assertEquals(0, launches)
         assertEquals("busy", desktop.state.message)
-        assertEquals(DesktopRun.STOPPED, session.run.value)
 
-        session.unblock()
+        first.close()
+        first.close()
+        desktop.open()
+        assertEquals(0, launches)
+
+        second.close()
         desktop.open()
         assertEquals(1, launches)
         process.exit(0)
+    }
+
+    @Test
+    fun `the session notification starts with the desktop, whatever the screen does`() {
+        var notified = 0
+        session.onStart = { notified++ }
+        session.start { process }
+        assertEquals(1, notified)
+        process.exit(0)
+    }
+
+    @Test
+    fun `an end is reported even if the screen did not see it run`() {
+        val desktop = controller()
+        // Started and ended elsewhere, as quick as a missing package.
+        session.start { process }
+        process.print("pagurus-desktop: the desktop is not installed\n")
+        process.exit(1)
+        waitUntil { desktop.state.message != null }
+        assertEquals("pagurus-desktop: the desktop is not installed", desktop.state.message)
+    }
+
+    @Test
+    fun `a new screen does not repeat an old end`() {
+        session.start { process }
+        process.exit(1)
+        waitUntil { session.run.value == DesktopRun.STOPPED }
+        assertNull(controller().state.message)
     }
 
     private fun waitUntil(condition: () -> Boolean) {

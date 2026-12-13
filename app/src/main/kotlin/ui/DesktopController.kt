@@ -25,13 +25,13 @@ import kotlin.concurrent.thread
 
 enum class DesktopRun { STOPPED, RUNNING, STOPPING }
 
-/** How the desktop last ended: its exit status, the last line it printed, and whether it was asked to stop. */
-data class DesktopEnd(val status: Int, val lastLine: String?, val requested: Boolean)
+/** How a desktop ended: its exit status, the last line it printed, and whether it was asked to stop. */
+data class DesktopEnd(val id: Long, val status: Int, val lastLine: String?, val requested: Boolean)
 
 /**
  * The only owner of the desktop, one per app process like the compositor it draws on. The desktop runs while the
  * standard input of the process that started it is open (`pagurus-desktop run`): proot ignores SIGTERM, and SIGKILL
- * would leave the Linux processes running untraced.
+ * leaves the Linux processes running untraced, so it is never killed.
  */
 class DesktopSession {
     enum class Start { STARTED, ALREADY_RUNNING, BLOCKED }
@@ -39,22 +39,28 @@ class DesktopSession {
     private val _run = MutableStateFlow(DesktopRun.STOPPED)
     val run: StateFlow<DesktopRun> = _run.asStateFlow()
 
-    /** Set before [run] becomes STOPPED. */
-    @Volatile var lastEnd: DesktopEnd? = null
-        private set
+    private val _ended = MutableStateFlow<DesktopEnd?>(null)
+
+    /** The last end, set before [run] becomes STOPPED. */
+    val ended: StateFlow<DesktopEnd?> = _ended.asStateFlow()
+
+    /** Called once it runs, for the session notification; app-wide, so that no screen can miss it. */
+    @Volatile var onStart: () -> Unit = {}
 
     private var process: Process? = null
-    private var blocked = false
+    private var blocks = 0
+    private var ends = 0L
 
     @Synchronized
     fun start(launch: () -> Process): Start {
-        if (blocked) return Start.BLOCKED
+        if (blocks > 0) return Start.BLOCKED
         if (_run.value != DesktopRun.STOPPED) return Start.ALREADY_RUNNING
         // Launched under the lock, so that blockAndStop() also stops one being launched.
         val process = launch()
         this.process = process
         _run.value = DesktopRun.RUNNING
         thread(isDaemon = true, name = "desktop") { watch(process) }
+        onStart()
         return Start.STARTED
     }
 
@@ -64,7 +70,7 @@ class DesktopSession {
         process.inputStream.bufferedReader().forEachLine { if (it.isNotBlank()) last = it }
         val status = process.waitFor()
         synchronized(this) {
-            lastEnd = DesktopEnd(status, last, requested = _run.value == DesktopRun.STOPPING)
+            _ended.value = DesktopEnd(++ends, status, last, requested = _run.value == DesktopRun.STOPPING)
             this.process = null
             _run.value = DesktopRun.STOPPED
         }
@@ -84,24 +90,32 @@ class DesktopSession {
     }
 
     /**
-     * Before Linux files change: no desktop starts until [unblock], and the running one stops. Waits until it has
-     * ended, and throws if it does not. Not on the main thread.
+     * Before Linux files change: the running desktop stops, and none starts until the returned block is closed.
+     * Waits until it has ended, and throws if it does not. Not on the main thread.
      */
-    fun blockAndStop(timeoutSeconds: Long = STOP_SECONDS) {
+    fun blockAndStop(timeoutSeconds: Long = STOP_SECONDS): AutoCloseable {
         val process = synchronized(this) {
-            blocked = true
+            blocks++
             stop()
             process
-        } ?: return
-        if (process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) return
-        // A last resort: see the class comment.
-        process.destroyForcibly()
-        check(process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) { "the desktop did not stop" }
+        }
+        val block = Block()
+        if (process != null && !process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+            block.close()
+            throw IllegalStateException("the desktop did not stop")
+        }
+        return block
     }
 
-    @Synchronized
-    fun unblock() {
-        blocked = false
+    private inner class Block : AutoCloseable {
+        private var closed = false
+
+        override fun close() = synchronized(this@DesktopSession) {
+            if (!closed) {
+                closed = true
+                blocks--
+            }
+        }
     }
 
     companion object {
@@ -171,12 +185,17 @@ class DesktopController(
     init {
         scope.launch {
             session.run.collect { now ->
-                val end = session.lastEnd
-                if (now == DesktopRun.STOPPED && run != DesktopRun.STOPPED && end != null && !end.requested) {
-                    state = state.copy(message = end.lastLine ?: messages.stopped)
-                }
                 run = now
                 publish()
+            }
+        }
+        scope.launch {
+            // Ends before this screen are not its news.
+            val before = session.ended.value?.id
+            session.ended.collect { end ->
+                if (end != null && end.id != before && !end.requested) {
+                    state = state.copy(message = end.lastLine ?: messages.stopped)
+                }
             }
         }
     }

@@ -88,6 +88,8 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
 
     private var checkedForUpdate = false
 
+    @Volatile private var desktopBlock: AutoCloseable? = null
+
     init {
         setUpUser()
     }
@@ -193,11 +195,10 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
         "Restored: ${megabytes(bytes)} MB."
     }
 
-    /** Terminals, conversations and the desktop; off the main thread. */
+    /** Terminals, conversations and the desktop; off the main thread. No desktop starts until work() ends. */
     private fun stopAll() {
         runBlocking(Dispatchers.Main) { stopSessions() }
-        // Until work() ends.
-        DesktopSession.shared.blockAndStop()
+        desktopBlock = DesktopSession.shared.blockAndStop()
     }
 
     private fun megabytes(bytes: Long) = String.format(Locale.ROOT, "%.1f", bytes / 1_048_576.0)
@@ -254,7 +255,8 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
                     try {
                         block()
                     } finally {
-                        DesktopSession.shared.unblock()
+                        desktopBlock?.close()
+                        desktopBlock = null
                     }
                 }
             } catch (e: Exception) {
