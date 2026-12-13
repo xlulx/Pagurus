@@ -18,6 +18,8 @@ class Outbox(
     private val main: (() -> Unit) -> Unit,
     /** Copies into a conversation folder, returns the path there. */
     private val copy: (folder: String, PendingAttachment) -> String,
+    /** Removes copies; off the main thread. */
+    private val removeCopies: (List<String>) -> Unit,
     private val copyFailed: (PendingAttachment, IOException) -> String,
     private val notSent: String,
     private val tell: (String) -> Unit,
@@ -74,16 +76,18 @@ class Outbox(
                 try {
                     paths += copy(folder, file)
                 } catch (e: IOException) {
-                    // Files already copied stay in the folder.
                     failed = copyFailed(file, e)
                     break
                 }
             }
+            // A message that is not sent leaves nothing in the guest.
+            if (failed != null) removeCopies(paths)
             main {
                 attaching = false
                 if (failed == null && deliver(Attachments.message(text, paths))) {
                     attachments[key] = attachments(key).toMutableList().apply { files.forEach { remove(it) } }
                 } else {
+                    if (failed == null) background { removeCopies(paths) }
                     giveBack(key, text)
                     tell(failed ?: notSent)
                 }

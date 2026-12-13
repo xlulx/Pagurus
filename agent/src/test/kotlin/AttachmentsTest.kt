@@ -20,6 +20,15 @@ class AttachmentsTest {
     }
 
     @Test
+    fun `copies of an unsent message are removed, and only they`() {
+        val kept = File(dir, "kept.txt").apply { writeText("kept") }
+        val copies = listOf(File(dir, "a b.txt"), File(dir, "-n")).onEach { it.writeText("copy") }
+        Attachments.remove(shell, copies.map { it.path } + File(dir, "missing").path)
+        assertTrue(copies.none { it.exists() })
+        assertTrue(kept.exists())
+    }
+
+    @Test
     fun `names keep no path, are not hidden and never empty`() {
         assertEquals("passwd", Attachments.safeName("../../etc/passwd"))
         assertEquals("bashrc", Attachments.safeName(".bashrc"))

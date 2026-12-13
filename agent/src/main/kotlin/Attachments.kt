@@ -22,6 +22,15 @@ object Attachments {
         return (2..Int.MAX_VALUE).asSequence().map { "$stem ($it)$ext" }.first { !taken(it) }
     }
 
+    /** Copies of a message that was not sent. Through a guest shell, like [copy]. */
+    fun remove(shell: GuestShell, paths: List<String>) {
+        if (paths.isEmpty()) return
+        val process = shell.start(listOf("/bin/sh", "-c", "rm -f -- \"\$@\"", "sh") + paths)
+        process.outputStream.close()
+        process.inputStream.readBytes()
+        process.waitFor()
+    }
+
     /** Through a guest shell, so the file belongs to the user the agent runs as. */
     fun copy(shell: GuestShell, dir: String, name: String, input: InputStream) {
         val process = shell.start(listOf("/bin/sh", "-c", "mkdir -p -- \"\$1\" && cat > \"\$1/\$2\"", "sh", dir, name))

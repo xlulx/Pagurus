@@ -73,10 +73,16 @@ class AgentChat(
         }
     }
 
-    /** Null without a home. A new conversation gets its id here. */
-    fun folder(): String? = synchronized(lock) {
+    /** The conversation's id from the start: a new one gets the id Claude Code will be given. */
+    val id: String get() = synchronized(lock) { state.sessionId ?: newId() }
+
+    /** Nothing sent yet, so nothing to keep but what is being written. */
+    val unstarted: Boolean get() = state.let { it.sessionId == null && it.items.isEmpty() && !it.working }
+
+    /** Its own folder, deleted with it, whatever folder it works in. Null without a home. */
+    fun attachmentFolder(): String? {
         val home = options.home ?: return null
-        if (state.sessionId != null) state.cwd ?: home else harness.conversationFolder(home, newId())
+        return harness.conversationFolder(home, id)
     }
 
     fun interrupt() {

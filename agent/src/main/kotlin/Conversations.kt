@@ -25,6 +25,9 @@ class Conversations(
     private val switching = Any()
 
     private val background = CopyOnWriteArrayList<AgentChat>()
+
+    /** A new chat that was left before its first message: the next new chat, so that its draft is not lost. */
+    private var spare: AgentChat? = null
     private val unseen = CopyOnWriteArrayList<AgentChat>()
 
     val state: ChatState get() = current.state
@@ -54,8 +57,6 @@ class Conversations(
         }
     }
 
-    fun currentFolder(): String? = current.folder()
-
     /** False if [to] is no longer the conversation on screen, or past the limit. */
     fun send(text: String, to: AgentChat = current): Boolean = synchronized(switching) {
         if (to !== current || atLimit) return false
@@ -64,7 +65,13 @@ class Conversations(
     }
 
     fun newChat() = synchronized(switching) {
-        leave(newAgentChat())
+        if (current.unstarted) return
+        leave(takeSpare() ?: newAgentChat())
+    }
+
+    private fun takeSpare(): AgentChat? = spare?.also {
+        spare = null
+        it.setOptions(options())
     }
 
     fun switchTo(sessionId: String): Boolean = synchronized(switching) {
@@ -99,7 +106,7 @@ class Conversations(
         val chat = all().firstOrNull { it.state.sessionId == sessionId } ?: return true
         if (chat.state.working) return false
         if (chat === current) {
-            current = newAgentChat()
+            current = takeSpare() ?: newAgentChat()
         } else {
             background.remove(chat)
             unseen.remove(chat)
@@ -110,7 +117,7 @@ class Conversations(
     }
 
     fun closeAll() {
-        for (chat in all()) {
+        for (chat in all() + listOfNotNull(spare)) {
             chat.interrupt()
             chat.close()
         }
@@ -122,7 +129,14 @@ class Conversations(
         val previous = current
         current = next
         if (previous !== next) {
-            if (previous.state.working) background.add(previous) else previous.close()
+            when {
+                previous.state.working -> background.add(previous)
+                previous.unstarted -> {
+                    spare?.close()
+                    spare = previous
+                }
+                else -> previous.close()
+            }
         }
         onChange()
     }

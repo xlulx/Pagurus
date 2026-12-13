@@ -18,6 +18,7 @@ class OutboxTest {
     private val delivered = mutableListOf<String>()
     private var takes = true
     private var unreadable: String? = null
+    private val removed = mutableListOf<String>()
 
     private val outbox = Outbox(
         background = { copying += it },
@@ -26,6 +27,7 @@ class OutboxTest {
             if (file.name == unreadable) throw IOException("gone")
             "$folder/${file.name}"
         },
+        removeCopies = { removed += it },
         copyFailed = { file, e -> "${file.name}: ${e.message}" },
         notSent = "not sent",
         tell = { told += it },
@@ -82,6 +84,18 @@ class OutboxTest {
         assertEquals("look", outbox.draft("a"))
         assertEquals(listOf(file("notes.txt")), outbox.attachments("a"))
         assertEquals(listOf("not sent"), told)
+        copied()
+        assertEquals(listOf("/home/a/notes.txt"), removed)
+    }
+
+    @Test
+    fun `a copy that fails removes the files copied before it`() {
+        outbox.attach("a", listOf(file("notes.txt"), file("photo.png"), file("song.ogg")))
+        unreadable = "photo.png"
+        send()
+        copied()
+        assertEquals(listOf("/home/a/notes.txt"), removed)
+        assertEquals(3, outbox.attachments("a").size)
     }
 
     @Test
@@ -120,6 +134,7 @@ class OutboxTest {
         assertTrue(copying.isEmpty())
         assertEquals(1, delivered.size)
         assertTrue(outbox.attachments("a").isEmpty())
+        assertTrue(removed.isEmpty())
     }
 
     @Test

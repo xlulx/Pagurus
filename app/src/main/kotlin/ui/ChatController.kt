@@ -131,12 +131,19 @@ class ChatController private constructor(private val context: Context) {
         background = { io.execute(it) },
         main = { main.post(it) },
         copy = ::copyAttachment,
+        removeCopies = { paths ->
+            try {
+                Attachments.remove(GuestShell { environment.start(it) }, paths)
+            } catch (e: IOException) {
+                // Left in the conversation's folder, which goes with it.
+            }
+        },
         copyFailed = { file, e -> context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName) },
         notSent = context.getString(R.string.chat_not_sent),
         tell = ::toast,
     )
 
-    private val key: String get() = state.sessionId.orEmpty()
+    private val key: String get() = conversations.current.id
 
     val draft: String get() = outbox.draft(key)
 
@@ -186,7 +193,7 @@ class ChatController private constructor(private val context: Context) {
 
     private fun send(text: String) {
         val chat = conversations.current
-        outbox.send(key, text, chat.folder()) { message ->
+        outbox.send(chat.id, text, chat.attachmentFolder()) { message ->
             conversations.send(message, to = chat).also { sent ->
                 if (sent) {
                     publish()
