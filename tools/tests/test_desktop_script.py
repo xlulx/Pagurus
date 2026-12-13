@@ -24,7 +24,8 @@ class DesktopScriptTest(unittest.TestCase):
         self.fake("pgrep", "exit 1")
         self.fake("dpkg-query", 'printf installed')
         self.fake("dbus-run-session", 'echo "dbus-run-session $* WAYLAND_DISPLAY=$WAYLAND_DISPLAY '
-                                      'WLR_BACKENDS=$WLR_BACKENDS QT_QPA_PLATFORM=$QT_QPA_PLATFORM" >> "$LOG"')
+                                      'WLR_BACKENDS=$WLR_BACKENDS QT_QPA_PLATFORM=$QT_QPA_PLATFORM '
+                                      'GSETTINGS_BACKEND=$GSETTINGS_BACKEND" >> "$LOG"')
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -58,17 +59,33 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertEqual(self.run_script("setup").returncode, 0)
         config = self.home / ".config"
         for name in ["labwc/autostart", "labwc/rc.xml", "lxqt/lxqt.conf", "lxqt/panel.conf",
-                     "Kvantum/kvantum.kvconfig", "qterminal.org/qterminal.ini"]:
+                     "qterminal.org/qterminal.ini", "gtk-3.0/settings.ini", "gtk-4.0/settings.ini",
+                     "glib-2.0/settings/keyfile"]:
             self.assertTrue((config / name).is_file(), name)
         rc = (config / "labwc/rc.xml").read_text()
         self.assertIn("<name>Pagurus</name>", rc)
+        self.assertIn("<layout>icon:iconify,max,close</layout>", rc)
+        lxqt = (config / "lxqt/lxqt.conf").read_text()
+        self.assertIn("style=Breeze", lxqt)
+        self.assertIn("icon_theme=breeze-dark", lxqt)
+        panel = (config / "lxqt/panel.conf").read_text()
+        self.assertIn("panelSize=47", panel)
+        self.assertIn(f"icon={self.home}/.local/share/pagurus/menu.svg", panel)
+        self.assertIn("gtk-theme='Breeze-Dark'", (config / "glib-2.0/settings/keyfile").read_text())
         self.assertIn("<range>32</range>", rc)
         self.assertIn('<mousebind button="Left" action="Press"><action name="None" /></mousebind>', rc)
         menu = (config / "labwc/menu.xml").read_text()
         self.assertIn('command="qterminal"', menu)
         self.assertNotIn("Exit", menu)
-        self.assertIn("pagurus-desktop scale", (config / "labwc/autostart").read_text())
-        self.assertTrue((self.home / ".local/share/themes/Pagurus/labwc/themerc").is_file())
+        self.assertIn("pagurus-desktop scale >/dev/null 2>&1 &", (config / "labwc/autostart").read_text())
+        theme = self.home / ".local/share/themes/Pagurus/labwc"
+        for name in ["themerc", "close-active.svg", "close_hover-inactive.svg", "iconify-active.svg",
+                     "max-inactive.svg", "max_toggled-active.svg"]:
+            self.assertTrue((theme / name).is_file(), name)
+        panel_theme = self.home / ".local/share/lxqt/themes/Pagurus"
+        self.assertIn("url(show-desktop.svg)", (panel_theme / "lxqt-panel.qss").read_text())
+        self.assertTrue((panel_theme / "show-desktop.svg").is_file())
+        self.assertIn("<svg", (self.home / ".local/share/pagurus/menu.svg").read_text())
         png = (self.home / ".local/share/pagurus/wallpaper.png").read_bytes()
         self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual(struct.unpack(">II", png[16:24]), (640, 360))
@@ -83,9 +100,32 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertEqual(autostart.read_text(), "mine\n")
         self.assertNotEqual(themerc.read_text(), "old\n")
 
+    def test_setup_replaces_an_older_wallpaper(self):
+        wallpaper = self.home / ".local/share/pagurus/wallpaper.png"
+        wallpaper.parent.mkdir(parents=True)
+        wallpaper.write_bytes(b"old")
+        self.run_script("setup")
+        self.assertEqual(wallpaper.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+        made = wallpaper.stat().st_mtime_ns
+        self.run_script("setup")
+        self.assertEqual(wallpaper.stat().st_mtime_ns, made)
+
+    def test_reset_writes_the_defaults_and_keeps_the_old_settings(self):
+        self.run_script("setup")
+        config = self.home / ".config"
+        (config / "labwc/autostart").write_text("mine\n")
+        (config / "lxqt/lxqt.conf").write_text("[General]\ntheme=kvantum\n")
+        result = self.run_script("reset")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("*.bak", result.stdout)
+        self.assertEqual((config / "labwc/autostart.bak").read_text(), "mine\n")
+        self.assertIn("pagurus-desktop scale", (config / "labwc/autostart").read_text())
+        self.assertIn("theme=Pagurus", (config / "lxqt/lxqt.conf").read_text())
+        self.assertTrue((config / "glib-2.0/settings/keyfile.bak").is_file())
+
     def test_scale_fits_the_screen(self):
-        for mode, expected in [("2279x1052", "2"), ("2252x1026", "2"), ("2560x1600", "2.25"),
-                               ("1000x500", "1")]:
+        for mode, expected in [("2279x1052", "1.5"), ("2252x1026", "1.5"), ("2400x1080", "1.5"),
+                               ("1920x1080", "1.5"), ("2560x1600", "2"), ("1000x500", "1")]:
             with self.subTest(mode=mode):
                 self.log.unlink(missing_ok=True)
                 self.fake_mode(mode)
@@ -97,12 +137,22 @@ class DesktopScriptTest(unittest.TestCase):
                                '|| echo "wlr-randr $*" >> "$LOG"')
 
     def test_scale_waits_for_the_screen_size(self):
-        # wlroots' first size: setting the scale now would keep it.
+        # wlroots' first size until the desktop is on screen: setting the scale then would keep it.
         self.fake("sleep", "true")
-        self.fake_mode("1280x720")
+        count = self.root / "count"
+        self.fake("wlr-randr", f'if [[ $# -eq 0 ]]; then n=$(( $(cat "{count}" 2>/dev/null || echo 0) + 1 )); '
+                               f'echo $n > "{count}"; mode=1280x720; ((n > 300)) && mode=2252x1026; '
+                               'printf "WL-1\\n  Modes:\\n    $mode px (current)\\n"; '
+                               'else echo "wlr-randr $*" >> "$LOG"; fi')
         result = self.run_script("scale")
-        self.assertEqual(result.returncode, 0)
-        self.assertEqual(self.logged(), "")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.logged(), "wlr-randr --output WL-1 --scale 1.5\n")
+
+    def test_scale_stops_without_a_desktop(self):
+        self.fake("wlr-randr", "exit 1")
+        result = self.run_script("scale")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no output", result.stderr)
 
     def test_scale_can_be_given(self):
         self.fake("wlr-randr", 'echo "wlr-randr $*" >> "$LOG"')
@@ -120,7 +170,7 @@ class DesktopScriptTest(unittest.TestCase):
         result = self.run_script(runtime_dir=self.runtime_with_socket())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.logged(), "dbus-run-session -- labwc WAYLAND_DISPLAY=wayland-desktop "
-                                        "WLR_BACKENDS=wayland QT_QPA_PLATFORM=wayland\n")
+                                        "WLR_BACKENDS=wayland QT_QPA_PLATFORM=wayland GSETTINGS_BACKEND=keyfile\n")
         self.assertTrue((self.home / ".config/labwc/autostart").is_file())
 
     def test_start_asks_before_installing(self):
