@@ -87,6 +87,12 @@ object GuestDns {
         return tracker?.cached(network, android) ?: choose(android, null)
     }
 
+    /** [write] runs in turn with the watcher's: a choice read before one it publishes is never written after it. */
+    fun install(context: Context, write: (Choice) -> Unit) {
+        val watching = tracker ?: return write(servers(context))
+        watching.inTurn { write(servers(context)) }
+    }
+
     @Synchronized
     fun watch(context: Context, changed: (Choice) -> Unit) {
         if (tracker != null) return
@@ -132,11 +138,17 @@ internal class DnsTracker<N>(
     fun cached(network: N?, servers: List<String>): GuestDns.Choice? =
         current?.takeIf { it.network == network && it.servers == servers }?.choice
 
+    fun <T> inTurn(block: () -> T): T = synchronized(lock, block)
+
     fun reported(network: N, servers: List<String>) {
         val mine = synchronized(lock) {
             // Also outdates a probe still running for another network: what was published last holds again.
             latest++
-            if (cached(network, servers) != null) return
+            // Published again: a launch on another network may have written its own choice since.
+            cached(network, servers)?.let {
+                changed(it)
+                return
+            }
             latest
         }
         run(

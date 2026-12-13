@@ -187,7 +187,7 @@ class LinuxEnvironment(
         installer.migrate()
         val user = setUpUser()
         HardLinks.prepare(installer.rootfsDir)
-        GuestFiles.writeResolvConf(installer.rootfsDir, dns().servers)
+        GuestDns.install(context) { GuestFiles.writeResolvConf(installer.rootfsDir, it.servers) }
         for (tool in GUEST_TOOLS) {
             context.assets.open(tool).use { GuestFiles.installTool(installer.rootfsDir, tool, it.readBytes()) }
         }

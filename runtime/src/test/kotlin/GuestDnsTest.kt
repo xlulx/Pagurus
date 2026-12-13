@@ -123,6 +123,32 @@ class GuestDnsTest {
         tracker.reported("b", listOf("10.0.0.2"))
         tracker.reported("a", listOf("10.0.0.1"))
         probes.pending.removeFirst().run()
+        assertEquals(listOf("a", "a"), probes.published.map { it.note })
+    }
+
+    @Test
+    fun `going back to a checked network publishes its choice again, with no probe`() {
+        val probes = Probes()
+        val tracker = probes.tracker()
+        tracker.reported("a", listOf("10.0.0.1"))
+        probes.pending.removeFirst().run()
+        tracker.reported("a", listOf("10.0.0.1"))
+        assertTrue(probes.pending.isEmpty())
+        assertEquals(listOf("a", "a"), probes.published.map { it.note })
+    }
+
+    @Test
+    fun `a choice is not published while a launch writes its own`() {
+        val probes = Probes()
+        val tracker = probes.tracker()
+        tracker.reported("a", listOf("10.0.0.1"))
+        val probe = Thread(probes.pending.removeFirst())
+        tracker.inTurn {
+            probe.start()
+            probe.join(200)
+            assertTrue(probes.published.isEmpty())
+        }
+        probe.join()
         assertEquals(listOf("a"), probes.published.map { it.note })
     }
 }
