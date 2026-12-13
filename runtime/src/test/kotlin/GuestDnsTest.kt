@@ -1,0 +1,75 @@
+package io.github.xlulx.pagurus.runtime
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import kotlin.concurrent.thread
+
+class GuestDnsTest {
+    @Test
+    fun `servers that answer are kept, in Android's order and at most three`() {
+        val choice = GuestDns.choose(listOf("10.0.0.1", "10.0.0.2", "fe80::1%wlan0", "10.0.0.3", "10.0.0.4"),
+            setOf("10.0.0.4", "fe80::1", "10.0.0.2", "10.0.0.3"))
+        assertEquals(listOf("10.0.0.2", "fe80::1", "10.0.0.3"), choice.servers)
+        assertEquals("4 of 5 of Android's servers answered", choice.note)
+    }
+
+    @Test
+    fun `public servers when none of Android's answer or there are none`() {
+        assertEquals(listOf("1.1.1.1", "8.8.8.8"), GuestDns.choose(listOf("213.74.0.4", "213.74.1.4"), emptySet()).servers)
+        assertEquals("Android's servers did not answer: 213.74.0.4, 213.74.1.4",
+            GuestDns.choose(listOf("213.74.0.4", "213.74.1.4"), emptySet()).note)
+        assertEquals(listOf("1.1.1.1", "8.8.8.8"), GuestDns.choose(emptyList(), null).servers)
+    }
+
+    @Test
+    fun `unchecked servers are followed by a public one`() {
+        assertEquals(listOf("10.0.0.1", "10.0.0.2", "1.1.1.1"), GuestDns.choose(listOf("10.0.0.1", "10.0.0.2", "10.0.0.3"), null).servers)
+        assertEquals(listOf("1.1.1.1"), GuestDns.choose(listOf("1.1.1.1"), null).servers)
+    }
+
+    @Test
+    fun `the query asks for the root's name servers`() {
+        val query = GuestDns.query(0x1234)
+        assertEquals(17, query.size)
+        assertEquals(listOf(0x12, 0x34, 1, 0, 0, 1), query.take(6).map { it.toInt() and 0xff })
+        assertEquals(listOf(0, 0, 2, 0, 1), query.takeLast(5).map { it.toInt() })
+    }
+
+    @Test
+    fun `an answer needs the id, the reply bit and no error`() {
+        val reply = GuestDns.query(7).copyOf().also { it[2] = 0x81.toByte(); it[3] = 0x80.toByte() }
+        assertTrue(GuestDns.isAnswer(7, reply))
+        assertFalse(GuestDns.isAnswer(8, reply))
+        assertFalse(GuestDns.isAnswer(7, GuestDns.query(7)))
+        assertFalse(GuestDns.isAnswer(7, reply.copyOf().also { it[3] = 0x85.toByte() }))
+        assertFalse(GuestDns.isAnswer(7, reply, 11))
+    }
+
+    @Test
+    fun `answers asks a server and waits for its reply`() {
+        DatagramSocket(0, InetAddress.getLoopbackAddress()).use { server ->
+            thread {
+                val buffer = ByteArray(512)
+                val packet = DatagramPacket(buffer, buffer.size)
+                server.receive(packet)
+                buffer[2] = 0x81.toByte(); buffer[3] = 0x80.toByte()
+                server.send(DatagramPacket(buffer, packet.length, packet.socketAddress))
+            }
+            assertTrue(GuestDns.answers(InetAddress.getLoopbackAddress(), null, 2000, server.localPort))
+        }
+    }
+
+    @Test
+    fun `a server that stays silent does not answer`() {
+        DatagramSocket(0, InetAddress.getLoopbackAddress()).use { server ->
+            val start = System.nanoTime()
+            assertFalse(GuestDns.answers(InetAddress.getLoopbackAddress(), null, 200, server.localPort))
+            assertTrue(System.nanoTime() - start < 2_000_000_000)
+        }
+    }
+}
