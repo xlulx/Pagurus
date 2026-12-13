@@ -9,7 +9,12 @@ import java.util.Properties
  * keeps its home folders and the files behind their hard links ([HardLinks]): they wait in `rootfs.keep/` while the
  * rootfs is swapped, so an install cut short there finds them again.
  */
-class RootfsInstaller(private val baseDir: File) {
+class RootfsInstaller internal constructor(
+    private val baseDir: File,
+    private val move: (File, File) -> Boolean,
+) {
+    constructor(baseDir: File) : this(baseDir, { from, to -> from.renameTo(to) })
+
     /** [format]: the layout version the app last brought this rootfs to (see [migrate]). */
     data class Installed(val version: String, val sha256: String, val format: Int = FORMAT)
 
@@ -62,16 +67,19 @@ class RootfsInstaller(private val baseDir: File) {
             // The marker goes first: with it gone, a crash between the renames
             // below reads as "nothing installed" instead of a mixed state.
             marker.delete()
+            val swap = Swap()
             try {
                 moveHomesAside()
                 FileTrees.deleteRecursively(oldDir)
-                if (rootfsDir.exists() && !rootfsDir.renameTo(oldDir)) {
-                    throw IOException("cannot move the old rootfs aside")
+                if (rootfsDir.exists()) {
+                    if (!move(rootfsDir, oldDir)) throw IOException("cannot move the old rootfs aside")
+                    swap.movedAside = true
                 }
-                if (!stagingDir.renameTo(rootfsDir)) throw IOException("cannot move the new rootfs into place")
-                moveHomesBack()
+                if (!move(stagingDir, rootfsDir)) throw IOException("cannot move the new rootfs into place")
+                swap.movedIn = true
+                moveHomesBack(swap.added)
             } catch (e: Exception) {
-                runCatching { rollBack(previousMarker) }.onFailure(e::addSuppressed)
+                runCatching { rollBack(previousMarker, swap) }.onFailure(e::addSuppressed)
                 throw e
             }
             // The old rootfs's own hard-linked files go now: it cannot come back after this.
@@ -87,15 +95,24 @@ class RootfsInstaller(private val baseDir: File) {
         return Installed(version, actual)
     }
 
+    /** What one install has changed so far: a leftover `rootfs.old` from an earlier one is not its to put back. */
+    private class Swap {
+        var movedAside = false
+        var movedIn = false
+        val added = mutableListOf<File>()
+    }
+
     /** The previous rootfs, its homes and its marker, as they were before the install began to swap. */
-    private fun rollBack(previousMarker: ByteArray?) {
-        if (oldDir.exists()) {
-            if (rootfsDir.exists()) {
-                moveHomesAside()
-                FileTrees.deleteRecursively(rootfsDir)
-            }
-            if (!oldDir.renameTo(rootfsDir)) throw IOException("cannot move the old rootfs back")
+    private fun rollBack(previousMarker: ByteArray?, swap: Swap) {
+        if (swap.movedIn) {
+            moveHomesAside()
+            // Entries the new image gave /home: the old rootfs never had them.
+            for (entry in swap.added) FileTrees.deleteRecursively(File(File(keepDir, "home"), entry.name))
+            FileTrees.deleteRecursively(rootfsDir)
         }
+        if (swap.movedAside && !move(oldDir, rootfsDir)) throw IOException("cannot move the old rootfs back")
+        // With no rootfs to go back to, the homes wait in rootfs.keep/ for the next install.
+        if (!rootfsDir.exists()) return
         moveHomesBack()
         FileTrees.deleteRecursively(keepDir)
         if (previousMarker != null) {
@@ -109,31 +126,32 @@ class RootfsInstaller(private val baseDir: File) {
     private fun moveHomesAside() {
         keepDir.mkdirs()
         val keptRoot = File(keepDir, "root")
-        if (legacyKeptHome.exists() && !keptRoot.exists() && !legacyKeptHome.renameTo(keptRoot)) {
+        if (legacyKeptHome.exists() && !keptRoot.exists() && !move(legacyKeptHome, keptRoot)) {
             throw IOException("cannot move ${legacyKeptHome.name}")
         }
         for (folder in KEPT) {
             val kept = File(keepDir, folder.path)
             val current = File(rootfsDir, folder.path)
-            if (!kept.exists() && current.isDirectory && !current.renameTo(kept)) {
+            if (!kept.exists() && current.isDirectory && !move(current, kept)) {
                 throw IOException("cannot move /${folder.path} aside")
             }
         }
     }
 
     /** Each step leaves the user's files in `rootfs.keep/` until a single rename moves them in. */
-    private fun moveHomesBack() {
+    private fun moveHomesBack(added: MutableList<File> = mutableListOf()) {
         for (folder in KEPT) {
             val kept = File(keepDir, folder.path)
             if (!kept.isDirectory) continue
             val image = File(rootfsDir, folder.path)
             if (folder.addImageEntries) {
                 image.listFiles()?.filter { !File(kept, it.name).exists() }?.forEach {
-                    if (!it.renameTo(File(kept, it.name))) throw IOException("cannot keep /${folder.path}/${it.name}")
+                    if (!move(it, File(kept, it.name))) throw IOException("cannot keep /${folder.path}/${it.name}")
+                    added += it
                 }
             }
             FileTrees.deleteRecursively(image)
-            if (!kept.renameTo(image)) throw IOException("cannot move /${folder.path} into the new rootfs")
+            if (!move(kept, image)) throw IOException("cannot move /${folder.path} into the new rootfs")
         }
     }
 
