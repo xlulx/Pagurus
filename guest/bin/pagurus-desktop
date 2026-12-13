@@ -196,9 +196,9 @@ setup() {
   write_theme
 
   write "$config/labwc/autostart" <<EOF
-pagurus-desktop scale
 swaybg -m fill -i "$wallpaper" >/dev/null 2>&1 &
 lxqt-panel >/dev/null 2>&1 &
+pagurus-desktop scale >/dev/null 2>&1 &
 EOF
   write "$config/labwc/rc.xml" <<'EOF'
 <?xml version="1.0"?>
@@ -365,15 +365,12 @@ scale() {
   local factor=${1:-}
   if [[ -z $factor ]]; then
     # wlroots starts a nested output at 1280x720 and takes the screen's size
-    # once the desktop is on screen. wlr-randr sets the mode it sees with the
-    # scale, so it must not run before.
-    local mode i
-    for ((i = 0; i < 120; i++)); do
-      mode=$(current_mode)
-      [[ -n $mode && $mode != 1280x720 ]] && break
+    # once the desktop is on screen, which can be much later. wlr-randr sets
+    # the mode it sees with the scale, so it must not run before.
+    local mode
+    while mode=$(current_mode) && [[ $mode == 1280x720 ]]; do
       sleep 0.5
     done
-    [[ $mode == 1280x720 ]] && return 0
     [[ $mode =~ ^([0-9]+)x([0-9]+)$ ]] || die "no output"
     factor=$(awk -v w="${BASH_REMATCH[1]}" -v h="${BASH_REMATCH[2]}" 'BEGIN {
       s = w / 1280; if (h / 720 < s) s = h / 720

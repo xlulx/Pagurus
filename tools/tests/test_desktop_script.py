@@ -77,7 +77,7 @@ class DesktopScriptTest(unittest.TestCase):
         menu = (config / "labwc/menu.xml").read_text()
         self.assertIn('command="qterminal"', menu)
         self.assertNotIn("Exit", menu)
-        self.assertIn("pagurus-desktop scale", (config / "labwc/autostart").read_text())
+        self.assertIn("pagurus-desktop scale >/dev/null 2>&1 &", (config / "labwc/autostart").read_text())
         theme = self.home / ".local/share/themes/Pagurus/labwc"
         for name in ["themerc", "close-active.svg", "close_hover-inactive.svg", "iconify-active.svg",
                      "max-inactive.svg", "max_toggled-active.svg"]:
@@ -137,12 +137,22 @@ class DesktopScriptTest(unittest.TestCase):
                                '|| echo "wlr-randr $*" >> "$LOG"')
 
     def test_scale_waits_for_the_screen_size(self):
-        # wlroots' first size: setting the scale now would keep it.
+        # wlroots' first size until the desktop is on screen: setting the scale then would keep it.
         self.fake("sleep", "true")
-        self.fake_mode("1280x720")
+        count = self.root / "count"
+        self.fake("wlr-randr", f'if [[ $# -eq 0 ]]; then n=$(( $(cat "{count}" 2>/dev/null || echo 0) + 1 )); '
+                               f'echo $n > "{count}"; mode=1280x720; ((n > 300)) && mode=2252x1026; '
+                               'printf "WL-1\\n  Modes:\\n    $mode px (current)\\n"; '
+                               'else echo "wlr-randr $*" >> "$LOG"; fi')
         result = self.run_script("scale")
-        self.assertEqual(result.returncode, 0)
-        self.assertEqual(self.logged(), "")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.logged(), "wlr-randr --output WL-1 --scale 1.5\n")
+
+    def test_scale_stops_without_a_desktop(self):
+        self.fake("wlr-randr", "exit 1")
+        result = self.run_script("scale")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no output", result.stderr)
 
     def test_scale_can_be_given(self):
         self.fake("wlr-randr", 'echo "wlr-randr $*" >> "$LOG"')
