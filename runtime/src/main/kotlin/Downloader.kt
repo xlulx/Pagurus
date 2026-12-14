@@ -30,7 +30,11 @@ object Downloader {
                 HttpURLConnection.HTTP_OK -> false // no range support: start over
                 416 -> {
                     // Range not satisfiable: what we have may be complete or stale.
-                    if (have == size) { partial.renameTo(dest); return dest }
+                    if (have == size) {
+                        dest.delete()
+                        if (!partial.renameTo(dest)) throw IOException("download: cannot move ${partial.name} into place")
+                        return dest
+                    }
                     partial.delete()
                     throw IOException("download: server refused to resume; try again")
                 }

@@ -49,6 +49,7 @@ class HomeMoveTest {
         write(File(root, ".claude/projects/-root/a.jsonl"), "a")
         write(File(root, ".claude/projects/-root/a/subagents/x.jsonl"), "x")
         write(File(root, ".claude/projects/-root-other/b.jsonl"), "b")
+        write(File(root, ".claude/projects/-root-agents-c1/c1.jsonl"), "c")
         home.mkdirs()
 
         HomeMove.run(rootfs)
@@ -57,7 +58,9 @@ class HomeMoveTest {
         assertEquals("a", File(projects, "-home-pagurus/a.jsonl").readText())
         assertEquals("x", File(projects, "-home-pagurus/a/subagents/x.jsonl").readText())
         assertEquals("b", File(projects, "-root-other/b.jsonl").readText())
+        assertEquals("c", File(projects, "-home-pagurus-agents-c1/c1.jsonl").readText())
         assertFalse(File(projects, "-root").exists())
+        assertFalse(File(projects, "-root-agents-c1").exists())
     }
 
     @Test
@@ -80,6 +83,25 @@ class HomeMoveTest {
         assertEquals("/root/.bashrc", target(File(home, "project/kept")))
         assertEquals("/usr/bin/env", target(File(home, "project/elsewhere")))
         assertEquals("/root", target(File(home, "project/rootdir")))
+    }
+
+    @Test
+    fun `a link is replaced beside files of any name, and with a name at the length limit`() {
+        write(File(root, "project/a"), "a")
+        val long = "l".repeat(250)
+        link(File(root, "project/$long"), "/root/project/a")
+        link(File(root, "project/b"), "/root/project/a")
+        write(File(root, "project/.pagurus-link-0"), "mine")
+        write(File(root, "project/.b.pagurus-move"), "mine too")
+        home.mkdirs()
+
+        HomeMove.run(rootfs)
+
+        assertEquals("/home/pagurus/project/a", target(File(home, "project/$long")))
+        assertEquals("/home/pagurus/project/a", target(File(home, "project/b")))
+        assertEquals("mine", File(home, "project/.pagurus-link-0").readText())
+        assertEquals("mine too", File(home, "project/.b.pagurus-move").readText())
+        assertEquals(5, File(home, "project").list()!!.size)
     }
 
     @Test
