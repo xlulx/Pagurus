@@ -2,6 +2,7 @@ package io.github.xlulx.pagurus.runtime
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.DatagramPacket
@@ -71,5 +72,83 @@ class GuestDnsTest {
             assertFalse(GuestDns.answers(InetAddress.getLoopbackAddress(), null, 200, server.localPort))
             assertTrue(System.nanoTime() - start < 2_000_000_000)
         }
+    }
+
+    private class Probes {
+        val pending = mutableListOf<Runnable>()
+        val probed = mutableListOf<Pair<String, List<String>>>()
+        val published = mutableListOf<GuestDns.Choice>()
+
+        fun tracker() = DnsTracker<String>(
+            probe = { network, servers -> probed += network to servers; GuestDns.Choice(servers, network) },
+            run = { pending += it },
+            changed = { published += it },
+        )
+    }
+
+    @Test
+    fun `another network with the same servers is probed again, and keeps its own choice`() {
+        val probes = Probes()
+        val tracker = probes.tracker()
+        tracker.reported("a", listOf("10.0.0.1"))
+        probes.pending.removeFirst().run()
+        tracker.reported("b", listOf("10.0.0.1"))
+        probes.pending.removeFirst().run()
+        assertEquals(listOf("a", "b"), probes.probed.map { it.first })
+        assertEquals("b", tracker.cached("b", listOf("10.0.0.1"))?.note)
+        assertNull(tracker.cached("a", listOf("10.0.0.1")))
+        tracker.reported("b", listOf("10.0.0.1"))
+        assertTrue(probes.pending.isEmpty())
+    }
+
+    @Test
+    fun `a probe that ends after a newer network's is not published`() {
+        val probes = Probes()
+        val tracker = probes.tracker()
+        tracker.reported("a", listOf("10.0.0.1"))
+        tracker.reported("b", listOf("10.0.0.2"))
+        val (a, b) = probes.pending
+        b.run()
+        a.run()
+        assertEquals(listOf("b"), probes.published.map { it.note })
+        assertEquals("b", tracker.cached("b", listOf("10.0.0.2"))?.note)
+    }
+
+    @Test
+    fun `going back to the published network outdates a probe still running for another`() {
+        val probes = Probes()
+        val tracker = probes.tracker()
+        tracker.reported("a", listOf("10.0.0.1"))
+        probes.pending.removeFirst().run()
+        tracker.reported("b", listOf("10.0.0.2"))
+        tracker.reported("a", listOf("10.0.0.1"))
+        probes.pending.removeFirst().run()
+        assertEquals(listOf("a", "a"), probes.published.map { it.note })
+    }
+
+    @Test
+    fun `going back to a checked network publishes its choice again, with no probe`() {
+        val probes = Probes()
+        val tracker = probes.tracker()
+        tracker.reported("a", listOf("10.0.0.1"))
+        probes.pending.removeFirst().run()
+        tracker.reported("a", listOf("10.0.0.1"))
+        assertTrue(probes.pending.isEmpty())
+        assertEquals(listOf("a", "a"), probes.published.map { it.note })
+    }
+
+    @Test
+    fun `a choice is not published while a launch writes its own`() {
+        val probes = Probes()
+        val tracker = probes.tracker()
+        tracker.reported("a", listOf("10.0.0.1"))
+        val probe = Thread(probes.pending.removeFirst())
+        tracker.inTurn {
+            probe.start()
+            probe.join(200)
+            assertTrue(probes.published.isEmpty())
+        }
+        probe.join()
+        assertEquals(listOf("a"), probes.published.map { it.note })
     }
 }
