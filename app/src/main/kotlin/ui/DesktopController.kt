@@ -189,6 +189,7 @@ class DesktopController(
 
     private var installed: Boolean? = null
     private var unreadable = false
+    private var refreshAfter = false
 
     /** Counts forgotten statuses: one read before is not offered. */
     private var statusRead = 0
@@ -213,7 +214,10 @@ class DesktopController(
         }
     }
 
-    fun refresh() = work { readStatus() }
+    fun refresh() {
+        // Asked for while other work runs, as on coming back to the tab: it follows that work.
+        if (working) refreshAfter = true else work { readStatus() }
+    }
 
     /** While Linux files change: what was read may be gone, so nothing is offered until it is read again. */
     fun forgetStatus() {
@@ -307,6 +311,10 @@ class DesktopController(
             } finally {
                 working = false
                 publish()
+                if (refreshAfter) {
+                    refreshAfter = false
+                    refresh()
+                }
             }
         }
     }

@@ -113,6 +113,20 @@ class DesktopControllerTest {
     }
 
     @Test
+    fun `a refresh asked for while the status is read follows that read`() {
+        val desktop = controller()
+        reading = {
+            reading = {}
+            // Linux changed while it was read, then the tab came back.
+            desktop.forgetStatus()
+            desktop.refresh()
+        }
+        desktop.refresh()
+        assertEquals(DesktopStatus.INSTALLED, desktop.state.status)
+        assertEquals(2, commands.count { it.first() == "status" })
+    }
+
+    @Test
     fun `a stop asked for while it is prepared cancels that open, not later ones`() {
         val desktop = controller()
         desktop.refresh()
