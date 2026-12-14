@@ -69,7 +69,8 @@ data class ChatActions(
     val saveFile: (String) -> Unit = {},
 )
 
-data class PendingAttachment(val uri: Uri, val name: String)
+/** [staged]: its bytes, if it was read for a message that then came back: a retry sends those. */
+data class PendingAttachment(val uri: Uri, val name: String, val staged: File? = null)
 
 data class ConversationList(
     val items: List<SessionSummary> = emptyList(),
@@ -270,11 +271,17 @@ class ChatController private constructor(private val context: Context) {
             }
         }
 
+        @Volatile
+        private var givenBack = false
+
         override fun notSent(reason: String) {
-            main.post { outbox.returned(key, text, files.map { it.source }, reason) }
+            givenBack = true
+            main.post { outbox.returned(key, text, files.map { it.source.copy(staged = it.file) }, reason) }
         }
 
-        override fun close() = files.forEach { it.close() }
+        override fun close() {
+            if (!givenBack) files.forEach { it.close() }
+        }
     }
 
     /** Copied out of the rootfs, so other apps get that file and nothing else of the Linux environment. */

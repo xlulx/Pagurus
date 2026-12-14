@@ -25,6 +25,8 @@ class Outbox(
     private val drafts = mutableStateMapOf<String, String>()
     private val attachments = mutableStateMapOf<String, List<PendingAttachment>>()
     private val forgotten = mutableSetOf<String>()
+    /** The attachments of the message being read, which [forget] leaves to it. */
+    private var reading = emptyList<PendingAttachment>()
 
     var attaching by mutableStateOf(false)
         private set
@@ -46,19 +48,28 @@ class Outbox(
 
     fun removeAttachment(key: String, index: Int) {
         if (attaching) return
-        attachments[key] = attachments(key).filterIndexed { i, _ -> i != index }
+        val files = attachments(key)
+        attachments[key] = files.filterIndexed { i, _ -> i != index }
+        files.getOrNull(index)?.let { drop(listOf(it)) }
     }
 
     /** The conversation was deleted: an unsent message does not come back to it, until it is written in again. */
     fun forget(key: String) {
         drafts.remove(key)
-        attachments.remove(key)
+        attachments.remove(key)?.let { files -> drop(files.filterNot { it in reading }) }
         forgotten += key
     }
 
+    /** Their bytes, kept while they waited here, are no longer needed. */
+    private fun drop(files: List<PendingAttachment>) {
+        val kept = files.mapNotNull { it.staged }
+        if (kept.isNotEmpty()) background { kept.forEach { it.delete() } }
+    }
+
     /**
-     * Sends the draft text [text] of [key], with its attachments read first. [deliver] gets the text and the files on
-     * the main thread and returns false if the conversation does not take them; if it takes them, the files are its.
+     * Sends the draft text [text] of [key], with its attachments read first, unless they were read already. [deliver]
+     * gets the text and the files on the main thread and returns false if the conversation does not take them; if it
+     * takes them, the files are its.
      */
     fun send(key: String, text: String, deliver: (String, List<Staged>) -> Boolean) {
         if (attaching) return
@@ -70,25 +81,29 @@ class Outbox(
             return
         }
         attaching = true
+        reading = files
         drafts.remove(key)
         background {
             val staged = mutableListOf<Staged>()
             var failed: String? = null
             for (file in files) {
                 try {
-                    staged += stage(file)
+                    staged += file.staged?.let { Staged(file, it) } ?: stage(file)
                 } catch (e: Exception) {
                     failed = readFailed(file, e)
                     break
                 }
             }
-            if (failed != null) staged.forEach { it.close() }
+            // Read now, so not the composer's.
+            if (failed != null) staged.filter { it.source.staged == null }.forEach { it.close() }
             main {
                 attaching = false
+                reading = emptyList()
                 if (failed == null && deliver(text, staged)) {
                     attachments[key] = attachments(key).toMutableList().apply { files.forEach { remove(it) } }
                 } else {
-                    if (failed == null) background { staged.forEach { it.close() } }
+                    if (failed == null) background { staged.filter { it.source.staged == null }.forEach { it.close() } }
+                    if (key in forgotten) drop(files)
                     giveBack(key, text)
                     tell(failed ?: notSent)
                 }
@@ -96,9 +111,14 @@ class Outbox(
         }
     }
 
-    /** A message [key]'s conversation took, but could not send after all: its text and files come back, with [reason]. */
+    /**
+     * A message [key]'s conversation took, but could not send after all: its text and files come back, with [reason].
+     * Files already read keep their bytes for the next try.
+     */
     fun returned(key: String, text: String, files: List<PendingAttachment>, reason: String) {
-        if (key !in forgotten) {
+        if (key in forgotten) {
+            drop(files)
+        } else {
             giveBack(key, text)
             if (files.isNotEmpty()) attachments[key] = files + attachments(key)
         }
