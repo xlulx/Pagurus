@@ -2,6 +2,7 @@ package io.github.xlulx.pagurus.runtime
 
 import android.content.Context
 import android.net.Uri
+import android.os.CancellationSignal
 import android.provider.DocumentsContract
 import android.system.Os
 import java.io.File
@@ -184,8 +185,11 @@ class LinuxEnvironment(
     ): Long {
         val during = maintain()
         // A source that stops sending must not keep Linux closed.
-        val input = StalledInput(RESTORE_IDLE_MS) {
-            inLinux(uri)?.inputStream() ?: context.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
+        val opening = CancellationSignal()
+        val input = StalledInput(RESTORE_IDLE_MS, cancelOpen = opening::cancel) {
+            inLinux(uri)?.inputStream()
+                ?: context.contentResolver.openAssetFileDescriptor(uri, "r", opening)?.createInputStream()
+                ?: throw IOException("cannot open $uri")
         }
         return input.use {
             it.awaitStart()

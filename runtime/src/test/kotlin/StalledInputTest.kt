@@ -3,11 +3,13 @@ package io.github.xlulx.pagurus.runtime
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class StalledInputTest {
     @Test
@@ -35,6 +37,35 @@ class StalledInputTest {
             assertThrows(StalledInput.StalledException::class.java) { input.read() }
         }
         never.countDown()
+    }
+
+    @Test
+    fun `closing it closes a source that stopped giving, and cancels one still opening`() {
+        val never = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val stalled = object : InputStream() {
+            override fun read(): Int = error("unused")
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                never.await()
+                return -1
+            }
+            override fun close() = closed.countDown()
+        }
+        val started = CountDownLatch(1)
+        StalledInput(100) { stalled.also { started.countDown() } }.use { input ->
+            started.await()
+            assertThrows(StalledInput.StalledException::class.java) { input.read() }
+        }
+        assertTrue(closed.await(5, TimeUnit.SECONDS))
+        never.countDown()
+
+        val opening = CountDownLatch(1)
+        var cancelled = false
+        StalledInput(100, cancelOpen = { cancelled = true; opening.countDown() }) {
+            opening.await()
+            throw IOException("cancelled")
+        }.close()
+        assertTrue(cancelled)
     }
 
     @Test

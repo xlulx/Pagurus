@@ -6,10 +6,15 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /**
- * Opens and reads [open]'s stream on a thread of its own, and fails a read that waits more than [idleMs] for it. A
- * blocked read cannot be interrupted: that thread is left to end whenever the source does.
+ * Opens and reads [open]'s stream on a thread of its own, and fails a read that waits more than [idleMs] for it.
+ * Closing it closes the source, which on Android ends a read blocked on it, and calls [cancelOpen] for an open still
+ * waiting; a provider that ignores that keeps the thread until it answers.
  */
-class StalledInput(private val idleMs: Long, open: () -> InputStream) : InputStream() {
+class StalledInput(
+    private val idleMs: Long,
+    private val cancelOpen: () -> Unit = {},
+    open: () -> InputStream,
+) : InputStream() {
     class StalledException(seconds: Long) : IOException("The backup stopped arriving for $seconds s.")
 
     private sealed interface Chunk {
@@ -23,6 +28,7 @@ class StalledInput(private val idleMs: Long, open: () -> InputStream) : InputStr
     private val chunks = ArrayBlockingQueue<Chunk>(4)
 
     @Volatile private var closed = false
+    @Volatile private var source: InputStream? = null
     private var current: Chunk.Data? = null
     private var offset = 0
     private var ended = false
@@ -31,6 +37,7 @@ class StalledInput(private val idleMs: Long, open: () -> InputStream) : InputStr
         Thread({
             try {
                 open().use { source ->
+                    this.source = source
                     while (!closed) {
                         val buffer = ByteArray(1 shl 16)
                         val n = source.read(buffer)
@@ -81,5 +88,10 @@ class StalledInput(private val idleMs: Long, open: () -> InputStream) : InputStr
 
     override fun close() {
         closed = true
+        cancelOpen()
+        try {
+            source?.close()
+        } catch (e: IOException) {
+        }
     }
 }
