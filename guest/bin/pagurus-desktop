@@ -40,6 +40,8 @@ BREEZE_COLORS=/usr/share/color-schemes/BreezeDark.colors
 # The compositor's sockets in XDG_RUNTIME_DIR: for a nested desktop, for apps.
 DESKTOP_DISPLAY=wayland-desktop
 APP_DISPLAY=wayland-0
+# Names the running desktop's socket once its scale is set, until it ends.
+READY=pagurus-desktop.display
 OUTPUT=WL-1
 
 config=${XDG_CONFIG_HOME:-$HOME/.config}
@@ -399,20 +401,16 @@ current_mode() { wlr-randr 2>/dev/null | awk '/current/ { print $1; exit }'; }
 # Not by user: under proot, EUID is not the kernel's. Android shows an app
 # only its own processes.
 # The desktop's own socket, which its apps and wlr-randr use: in the desktop,
-# WAYLAND_DISPLAY; elsewhere, its newest socket next to the compositor's.
+# WAYLAND_DISPLAY; elsewhere, the one the app's desktop named once ready.
 desktop_display() {
   if [[ -n ${WAYLAND_DISPLAY:-} && $WAYLAND_DISPLAY != "$APP_DISPLAY" && $WAYLAND_DISPLAY != "$DESKTOP_DISPLAY" ]]; then
     printf '%s\n' "$WAYLAND_DISPLAY"
     return
   fi
   [[ -n ${XDG_RUNTIME_DIR:-} ]] || return 1
-  local socket newest=
-  for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
-    [[ -S $socket ]] || continue
-    case ${socket##*/} in "$APP_DISPLAY" | "$DESKTOP_DISPLAY") continue ;; esac
-    [[ -z $newest || $socket -nt $newest ]] && newest=$socket
-  done
-  [[ -n $newest ]] && printf '%s\n' "${newest##*/}"
+  local name
+  name=$(cat "$XDG_RUNTIME_DIR/$READY" 2>/dev/null) && [[ -n $name && -S $XDG_RUNTIME_DIR/$name ]] || return 1
+  printf '%s\n' "$name"
 }
 
 # So that the autostart does not set a scale older than a given one.
@@ -440,8 +438,9 @@ scale() {
     starting=1
   fi
   local display
-  display=$(desktop_display) || display=
-  [[ -n $display ]] && export WAYLAND_DISPLAY=$display
+  # A desktop that is not ready yet sets the kept scale itself.
+  display=$(desktop_display) || { ((starting)) && die "not in a desktop"; return 0; }
+  export WAYLAND_DISPLAY=$display
   local mode
   if ((starting)); then
     # wlroots starts a nested output at 1280x720 and takes the screen's size
@@ -463,7 +462,10 @@ scale() {
       print s }')
   fi
   [[ $factor =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "not a scale: $factor"
-  wlr-randr --output "$OUTPUT" --scale "$factor"
+  wlr-randr --output "$OUTPUT" --scale "$factor" || return
+  if ((starting)) && [[ -n ${XDG_RUNTIME_DIR:-} ]]; then
+    printf '%s\n' "$display" >"$XDG_RUNTIME_DIR/$READY"
+  fi
 }
 
 status() {
@@ -494,8 +496,11 @@ run_desktop() {
   exec dbus-run-session -- bash "$0" session
 }
 
+forget_ready() { [[ -z ${XDG_RUNTIME_DIR:-} ]] || rm -f "$XDG_RUNTIME_DIR/$READY"; }
+
 # In the desktop's D-Bus session: labwc, until it ends or the input closes.
 session() {
+  forget_ready
   labwc </dev/null &
   local labwc=$!
   # A background job's standard input is /dev/null; fd 3 keeps the real one.
@@ -505,6 +510,7 @@ session() {
   exec 3<&-
   local status=0
   wait "$labwc" || status=$?
+  forget_ready
   kill "$watcher" 2>/dev/null
   exit "$status"
 }
