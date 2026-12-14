@@ -3,6 +3,12 @@ package io.github.xlulx.pagurus.agent
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
+/** What a message needs in Linux before Claude Code reads it, such as its attachments. Closed whether it ran or not. */
+interface Preparation : AutoCloseable {
+    /** Throws, with a message for the conversation, if the message cannot go. */
+    fun run()
+}
+
 /** Thread-safe; [onChange] runs under a lock and must not block. */
 class AgentChat(
     private val shell: GuestShell,
@@ -35,11 +41,13 @@ class AgentChat(
 
     /**
      * [held]: a use of Linux the caller took when the message was written, so that no maintenance begins before Claude
-     * Code has started for it. Closed here once it is no longer needed.
+     * Code has started for it. [preparation] runs once Claude Code runs for it, just before it is written. Both are
+     * closed here once they are no longer needed.
      */
-    fun send(text: String, held: AutoCloseable? = null) {
+    fun send(text: String, held: AutoCloseable? = null, preparation: Preparation? = null) {
         val message = text.trim()
         if (message.isEmpty()) {
+            preparation?.close()
             held?.close()
             return
         }
@@ -53,8 +61,17 @@ class AgentChat(
                     running = null
                 }
                 val current = running ?: start(held) ?: return@execute
+                try {
+                    preparation?.run()
+                } catch (e: Exception) {
+                    val reason = e.message ?: e.javaClass.simpleName
+                    // Sent during a turn, it ends nothing of that turn.
+                    update { if (wasWorking) it.error(reason) else it.failed(reason) }
+                    return@execute
+                }
                 write { current.send(message) }
             } finally {
+                preparation?.close()
                 held?.close()
             }
         }

@@ -204,6 +204,63 @@ class AgentChatTest {
         assertFalse(chat.state.working)
     }
 
+    private class Recorded(private val run: () -> Unit = {}) : Preparation {
+        var ran = 0
+        var closed = 0
+
+        override fun run() {
+            ran++
+            run.invoke()
+        }
+
+        override fun close() {
+            closed++
+        }
+    }
+
+    @Test
+    fun `a message's preparation runs once Claude Code runs, before the message is written`() {
+        val received = File.createTempFile("agent-in", ".jsonl")
+        try {
+            val shell = FakeClaude("hello", 1, received)
+            var seen: Pair<Int, String>? = null
+            val preparation = Recorded { seen = shell.commands.size to received.readText() }
+            val chat = AgentChat(shell)
+            chat.send("hello", preparation = preparation)
+            awaitState(chat) { !it.running && it.sessionId != null }
+            assertEquals(1 to "", seen)
+            assertEquals(listOf(1, 1), listOf(preparation.ran, preparation.closed))
+            assertTrue(received.readText().contains("hello"))
+        } finally {
+            received.delete()
+        }
+    }
+
+    @Test
+    fun `a message whose preparation fails is not written, and says why`() {
+        val shell = StayingClaude("hello")
+        val preparation = Recorded { throw java.io.IOException("Could not attach notes.txt") }
+        val chat = AgentChat(shell)
+        chat.send("hello", preparation = preparation)
+        chat.drain()
+        val notice = chat.state.items.last() as ChatItem.Notice
+        assertTrue(notice.isError)
+        assertEquals("Could not attach notes.txt", notice.text)
+        assertEquals(1, preparation.closed)
+        // Nothing was written: Claude Code still waits for its first line.
+        assertFalse(shell.processes.single().waitFor(200, TimeUnit.MILLISECONDS))
+        chat.close()
+    }
+
+    @Test
+    fun `a message whose Claude Code cannot start is not prepared`() {
+        val preparation = Recorded()
+        val chat = AgentChat({ throw java.io.IOException("Linux is busy") })
+        chat.send("hello", preparation = preparation)
+        chat.drain()
+        assertEquals(listOf(0, 1), listOf(preparation.ran, preparation.closed))
+    }
+
     @Test
     fun `a Claude Code that cannot start says so`() {
         val chat = AgentChat({ throw java.io.IOException("the Linux environment is not installed") })

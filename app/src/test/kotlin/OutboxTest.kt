@@ -3,13 +3,17 @@ package io.github.xlulx.pagurus
 import android.net.Uri
 import io.github.xlulx.pagurus.ui.Outbox
 import io.github.xlulx.pagurus.ui.PendingAttachment
+import io.github.xlulx.pagurus.ui.Staged
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 
 @RunWith(RobolectricTestRunner::class)
 class OutboxTest {
@@ -18,17 +22,17 @@ class OutboxTest {
     private val delivered = mutableListOf<String>()
     private var takes = true
     private var unreadable: String? = null
-    private val removed = mutableListOf<String>()
+    private val deliveredFiles = mutableListOf<String>()
+    private val dir: File = Files.createTempDirectory("staged").toFile()
 
     private val outbox = Outbox(
         background = { copying += it },
         main = { it() },
-        copy = { folder, file ->
+        stage = { file ->
             if (file.name == unreadable) throw IOException("gone")
-            "$folder/${file.name}"
+            Staged(file.name, File(dir, file.name).apply { writeText(file.name) })
         },
-        removeCopies = { removed += it },
-        copyFailed = { file, e -> "${file.name}: ${e.message}" },
+        readFailed = { file, e -> "${file.name}: ${e.message}" },
         notSent = "not sent",
         tell = { told += it },
     )
@@ -36,7 +40,21 @@ class OutboxTest {
     private fun file(name: String) = PendingAttachment(Uri.parse("content://files/$name"), name)
 
     private fun send(key: String = "a") =
-        outbox.send(key, outbox.draft(key), "/home/a") { message -> takes.also { if (it) delivered += message } }
+        outbox.send(key, outbox.draft(key)) { message, files ->
+            takes.also {
+                if (it) {
+                    delivered += message
+                    deliveredFiles += files.map { file -> file.name }
+                }
+            }
+        }
+
+    private fun staged() = dir.list()!!.sorted()
+
+    @After
+    fun cleanUp() {
+        dir.deleteRecursively()
+    }
 
     private fun copied() = copying.removeFirst()()
 
@@ -58,7 +76,7 @@ class OutboxTest {
     }
 
     @Test
-    fun `attachments are copied first and leave with the message`() {
+    fun `attachments are read first and leave with the message, theirs to keep`() {
         outbox.edit("a", "look")
         outbox.attach("a", listOf(file("notes.txt")))
         send()
@@ -68,9 +86,9 @@ class OutboxTest {
 
         copied()
         assertFalse(outbox.attaching)
-        assertEquals(1, delivered.size)
-        assertTrue(delivered[0].startsWith("look"))
-        assertTrue("/home/a/notes.txt" in delivered[0])
+        assertEquals(listOf("look"), delivered)
+        assertEquals(listOf("notes.txt"), deliveredFiles)
+        assertEquals(listOf("notes.txt"), staged())
         assertTrue(outbox.attachments("a").isEmpty())
     }
 
@@ -85,16 +103,16 @@ class OutboxTest {
         assertEquals(listOf(file("notes.txt")), outbox.attachments("a"))
         assertEquals(listOf("not sent"), told)
         copied()
-        assertEquals(listOf("/home/a/notes.txt"), removed)
+        assertTrue(staged().isEmpty())
     }
 
     @Test
-    fun `a copy that fails removes the files copied before it`() {
+    fun `a file that cannot be read drops the ones read before it`() {
         outbox.attach("a", listOf(file("notes.txt"), file("photo.png"), file("song.ogg")))
         unreadable = "photo.png"
         send()
         copied()
-        assertEquals(listOf("/home/a/notes.txt"), removed)
+        assertTrue(staged().isEmpty())
         assertEquals(3, outbox.attachments("a").size)
     }
 
@@ -133,8 +151,8 @@ class OutboxTest {
         copied()
         assertTrue(copying.isEmpty())
         assertEquals(1, delivered.size)
+        assertEquals(listOf("notes.txt", "photo.png"), deliveredFiles)
         assertTrue(outbox.attachments("a").isEmpty())
-        assertTrue(removed.isEmpty())
     }
 
     @Test

@@ -31,6 +31,7 @@ import io.github.xlulx.pagurus.agent.Conversations
 import io.github.xlulx.pagurus.agent.EnvironmentPrompt
 import io.github.xlulx.pagurus.agent.GuestShell
 import io.github.xlulx.pagurus.agent.PermissionMode
+import io.github.xlulx.pagurus.agent.Preparation
 import io.github.xlulx.pagurus.agent.SessionSummary
 import io.github.xlulx.pagurus.agent.UsageWindow
 import io.github.xlulx.pagurus.runtime.FileTrees
@@ -41,7 +42,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.IOException
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /** No-ops by default, for previews. */
@@ -141,15 +141,11 @@ class ChatController private constructor(private val context: Context) {
     var usage by mutableStateOf(AccountUsage.fromJson(prefs.getString(KEY_USAGE, null)))
         private set
 
-    /** Each copy as it was made, so that removing copies of an unsent message spares what a restore put there since. */
-    private val copies = ConcurrentHashMap<String, Pair<File, Any>>()
-
     private val outbox = Outbox(
         background = { reading.execute(it) },
         main = { main.post(it) },
-        copy = ::copyAttachment,
-        removeCopies = ::removeCopies,
-        copyFailed = { file, e -> context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName) },
+        stage = ::stage,
+        readFailed = ::attachFailed,
         notSent = context.getString(R.string.chat_not_sent),
         tell = ::toast,
     )
@@ -205,14 +201,18 @@ class ChatController private constructor(private val context: Context) {
 
     private fun send(text: String) {
         val chat = conversations.current
-        outbox.send(chat.id, text, chat.attachmentFolder()) deliver@{ message ->
+        outbox.send(chat.id, text) deliver@{ message, files ->
+            val folder = chat.attachmentFolder()
+            if (files.isNotEmpty() && folder == null) return@deliver false
             // Taken before the message leaves the composer, so no maintenance begins before Claude Code has started.
             val held = try {
                 environment.enter()
             } catch (e: IOException) {
                 return@deliver false
             }
-            conversations.send(message, to = chat, held = held).also { sent ->
+            val copies = if (folder == null || files.isEmpty()) null else Copies(folder, files, held)
+            val full = Attachments.message(message, copies?.paths.orEmpty())
+            conversations.send(full, to = chat, held = held, preparation = copies).also { sent ->
                 if (sent) {
                     publish()
                     // Android may stop a background app mid-turn; the service keeps it running.
@@ -225,37 +225,44 @@ class ChatController private constructor(private val context: Context) {
     }
 
     /** Runs on [reading]. Read before Linux is entered: a file another app is slow to give holds no use of it. */
-    private fun copyAttachment(folder: String, file: PendingAttachment): String {
+    private fun stage(file: PendingAttachment): Staged {
         val staged = File(context.cacheDir, "$STAGING_DIR/${UUID.randomUUID()}")
         try {
             staged.parentFile?.mkdirs()
             val input = context.contentResolver.openInputStream(file.uri) ?: throw IOException("cannot be read")
             input.use { source -> staged.outputStream().use { source.copyTo(it) } }
-            // One use from naming the copy to knowing it, so that no restore puts another file there meanwhile.
-            return environment.enter().use { use ->
-                val dir = Attachments.dir(folder)
-                val rootfs = rootfs()
-                val name = Attachments.uniqueName(file.name) { File(rootfs, "$dir/$it".removePrefix("/")).exists() }
-                staged.inputStream().use { Attachments.copy(GuestShell { environment.start(it, holds = use) }, dir, name, it) }
-                val path = "$dir/$name"
-                FileLinks.hostFile(rootfs, path)?.let { copy -> Attachments.identity(copy)?.let { copies[path] = copy to it } }
-                path
-            }
-        } finally {
+            return Staged(file.name, staged)
+        } catch (e: Exception) {
             staged.delete()
+            throw e
         }
     }
 
-    /** Runs on [reading]. Under a use, so that what is checked is what is deleted; left while Linux is busy. */
-    private fun removeCopies(paths: List<String>) {
-        val made = paths.mapNotNull { copies.remove(it) }.toMap()
-        val use = try {
-            environment.enter()
-        } catch (e: IOException) {
-            // The conversation's folder keeps them, and goes with it.
-            return
+    private fun attachFailed(file: PendingAttachment, e: Exception): String =
+        context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName)
+
+    /**
+     * A message's files, copied into Linux only once its conversation runs for it: a message that does not go leaves
+     * nothing there, so nothing is ever removed. Their own folder keeps their names free.
+     */
+    private inner class Copies(folder: String, private val files: List<Staged>, private val held: AutoCloseable) : Preparation {
+        private val dir = Attachments.messageDir(folder)
+        private val names = mutableSetOf<String>().let { taken ->
+            files.map { file -> Attachments.uniqueName(file.name) { it in taken }.also { taken += it } }
         }
-        use.use { Attachments.remove(made) }
+        val paths = names.map { "$dir/$it" }
+
+        override fun run() {
+            for ((file, name) in files.zip(names)) {
+                try {
+                    file.file.inputStream().use { Attachments.copy(GuestShell { environment.start(it, holds = held) }, dir, name, it) }
+                } catch (e: Exception) {
+                    throw IOException(context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName), e)
+                }
+            }
+        }
+
+        override fun close() = files.forEach { it.close() }
     }
 
     /** Copied out of the rootfs, so other apps get that file and nothing else of the Linux environment. */

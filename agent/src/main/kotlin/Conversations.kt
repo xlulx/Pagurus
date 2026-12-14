@@ -61,12 +61,17 @@ class Conversations(
     }
 
     /**
-     * False if [to] is no longer the conversation on screen, or past the limit, with [held] left to the caller. See
-     * [AgentChat.send].
+     * False if [to] is no longer the conversation on screen, or past the limit, with [held] and [preparation] left to
+     * the caller. See [AgentChat.send].
      */
-    fun send(text: String, to: AgentChat = current, held: AutoCloseable? = null): Boolean = synchronized(switching) {
+    fun send(
+        text: String,
+        to: AgentChat = current,
+        held: AutoCloseable? = null,
+        preparation: Preparation? = null,
+    ): Boolean = synchronized(switching) {
         if (to !== current || atLimit) return false
-        current.send(text, held)
+        current.send(text, held, preparation)
         return true
     }
 

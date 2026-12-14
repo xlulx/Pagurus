@@ -90,6 +90,9 @@ data class ChatState(
 
     fun permissionModeChanged(mode: PermissionMode): ChatState = copy(permissionMode = mode)
 
+    /** An error that ends nothing: a turn that runs goes on. */
+    fun error(message: String): ChatState = add(ChatItem.Notice(key(), message, isError = true))
+
     fun failed(message: String): ChatState =
         finishStreaming().copy(working = false, permissions = emptyList()).let { it.add(ChatItem.Notice(it.key(), message, isError = true)) }
 
