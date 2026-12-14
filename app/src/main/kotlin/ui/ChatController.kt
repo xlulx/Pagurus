@@ -432,9 +432,18 @@ class ChatController private constructor(private val context: Context) {
         // Holds the application context only, which lives as long as the process.
         @SuppressLint("StaticFieldLeak")
         @Volatile private var instance: ChatController? = null
+        private val _created = MutableStateFlow<ChatController?>(null)
+
+        /** The controller once there is one, for those that start before it. */
+        val created: StateFlow<ChatController?> = _created.asStateFlow()
 
         fun get(context: Context): ChatController =
-            instance ?: synchronized(this) { instance ?: ChatController(context.applicationContext).also { instance = it } }
+            instance ?: synchronized(this) {
+                instance ?: ChatController(context.applicationContext).also {
+                    instance = it
+                    _created.value = it
+                }
+            }
 
         fun existing(): ChatController? = instance
     }

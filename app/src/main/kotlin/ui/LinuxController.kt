@@ -101,6 +101,8 @@ class LinuxController(
     /** Held from [maintain] until [work] ends. */
     @Volatile private var maintenance: LinuxGate.Maintenance? = null
 
+    @Volatile private var desktopBlock: AutoCloseable? = null
+
     init {
         setUpUser()
     }
@@ -204,6 +206,7 @@ class LinuxController(
         "Restored: ${megabytes(bytes)} MB."
     }
 
+    /** Terminals, conversations and the desktop; off the main thread. No desktop starts until work() ends. */
     private fun megabytes(bytes: Long) = String.format(Locale.ROOT, "%.1f", bytes / 1_048_576.0)
 
     fun install() = work(Busy.Checking) {
@@ -255,8 +258,12 @@ class LinuxController(
      * Before Linux files are replaced or removed: terminals, conversations and every other use end first, and none
      * starts until [work] ends. Off the main thread.
      */
+    /** Terminals, conversations and the desktop stop first: they could write over what changes. */
     private fun maintain(): LinuxGate.Maintenance =
-        gate.maintain { runBlocking(Dispatchers.Main) { stopSessions() } }.also { maintenance = it }
+        gate.maintain {
+            runBlocking(Dispatchers.Main) { stopSessions() }
+            desktopBlock = DesktopSession.shared.blockAndStop()
+        }.also { maintenance = it }
 
     private fun home(): String? = if (environment.installer.installed() == null) null else environment.guestUser().home
 
@@ -271,6 +278,8 @@ class LinuxController(
                     } finally {
                         maintenance?.close()
                         maintenance = null
+                        desktopBlock?.close()
+                        desktopBlock = null
                     }
                 }
             } catch (e: Exception) {

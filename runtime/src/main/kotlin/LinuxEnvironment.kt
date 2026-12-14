@@ -46,12 +46,14 @@ class LinuxEnvironment(
     /** Read when proot starts, not when this is created (it can be unset in tests). */
     private val nativeLibDir: File get() = File(context.applicationInfo.nativeLibraryDir)
 
+    /** [desktop]: the running desktop's folder too, as terminals get it. */
     fun command(
         terminal: Boolean = false,
         backend: RuntimeBackend = RuntimeBackend.PROOT,
         user: GuestUser = guestUser(),
+        desktop: Boolean = terminal,
     ): ProotCommand {
-        val desktop = if (terminal) desktopRuntimeDir() else null
+        val runtimeDir = if (desktop) desktopRuntimeDir() else null
         return ProotCommand(
             proot = File(nativeLibDir, "libproot.so"),
             loader = File(nativeLibDir, "libproot-loader.so"),
@@ -62,8 +64,8 @@ class LinuxEnvironment(
                 ProcFakes.binds(File(baseDir, "proc")) +
                 SharedMemory.binds(File(baseDir, "shm")) +
                 listOfNotNull(SharedStorage.bind(sharedStorageEnabled(), SharedStorage.granted(context), SharedStorage.directory())) +
-                DesktopBridge.binds(desktop),
-            guestEnv = ProotCommand.guestEnv(user) + deviceEnv(backend) + DesktopBridge.guestEnv(desktop),
+                DesktopBridge.binds(runtimeDir),
+            guestEnv = ProotCommand.guestEnv(user) + deviceEnv(backend) + DesktopBridge.guestEnv(runtimeDir),
             fastPath = if (backend == RuntimeBackend.PROOT_FASTPATH) FastPath.Ids(Os.getuid(), Os.getgid()) else null,
         )
     }
@@ -196,13 +198,15 @@ class LinuxEnvironment(
 
     /**
      * Refused with [LinuxGate.BusyException] while maintenance runs, unless it is [during] that maintenance. [holds]: a
-     * use the caller took earlier, which keeps maintenance waiting until this has started.
+     * use the caller took earlier, which keeps maintenance waiting until this has started. [desktop]: for programs that
+     * use the running desktop, as terminals can.
      */
     fun start(
         command: List<String>,
         mergeErrors: Boolean = true,
         during: LinuxGate.Maintenance? = null,
         holds: AutoCloseable? = null,
+        desktop: Boolean = false,
     ): Process {
         val use = when {
             during != null -> AutoCloseable {}
@@ -210,7 +214,7 @@ class LinuxEnvironment(
             else -> gate.enter()
         }
         try {
-            val (argv, env, cwd) = prepare(command, terminal = false)
+            val (argv, env, cwd) = prepare(command, terminal = false, desktop = desktop)
             val builder = ProcessBuilder(argv).redirectErrorStream(mergeErrors).directory(File(cwd))
             builder.environment().apply {
                 clear()
@@ -227,7 +231,7 @@ class LinuxEnvironment(
     fun terminalLaunch(shell: List<String> = listOf("/bin/bash", "--login")): Launch {
         val use = gate.enter()
         try {
-            val (argv, env, cwd) = prepare(shell, terminal = true)
+            val (argv, env, cwd) = prepare(shell, terminal = true, desktop = true)
             return Launch(argv, env, cwd, use)
         } catch (e: Throwable) {
             use.close()
@@ -235,7 +239,11 @@ class LinuxEnvironment(
         }
     }
 
-    private fun prepare(command: List<String>, terminal: Boolean): Triple<List<String>, Map<String, String>, String> {
+    private fun prepare(
+        command: List<String>,
+        terminal: Boolean,
+        desktop: Boolean,
+    ): Triple<List<String>, Map<String, String>, String> {
         check(installer.installed() != null) { "the Linux environment is not installed" }
         installer.migrate()
         val user = setUpUserIn()
@@ -244,7 +252,7 @@ class LinuxEnvironment(
         for (tool in GUEST_TOOLS) {
             context.assets.open(tool).use { GuestFiles.installTool(installer.rootfsDir, tool, it.readBytes()) }
         }
-        val proot = command(terminal, fastPathBackend(), user)
+        val proot = command(terminal, fastPathBackend(), user, desktop)
         return Triple(proot.argv(command), proot.hostEnv(System.getenv()), proot.hostCwd.path)
     }
 

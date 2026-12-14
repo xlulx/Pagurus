@@ -1,17 +1,23 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Starts a Linux desktop (labwc with the LXQt panel) in the app's desktop. The
-# app installs it as /usr/local/bin/pagurus-desktop.
+# A Linux desktop (labwc with the LXQt panel) for the app's Desktop tab. The
+# app installs it as /usr/local/bin/pagurus-desktop and alone starts and stops
+# the desktop.
 #
-#   pagurus-desktop [--yes]   install what is missing (asks first, unless
-#                             --yes), write the default settings, start
+#   pagurus-desktop install [--yes]
+#                             install what is missing (asks first, unless
+#                             --yes) and write the default settings
 #   pagurus-desktop setup     only write the default settings
 #   pagurus-desktop reset     put the default settings back, keeping the old
 #                             ones as *.bak
-#   pagurus-desktop scale [FACTOR]
-#                             set the desktop's scale; without FACTOR, one
-#                             that fits about 1280x720 on the screen
+#   pagurus-desktop scale [--now] FACTOR|auto
+#                             keep the desktop's scale (auto: one that fits
+#                             about 1280x720 on the screen); with --now, also
+#                             set it on the running desktop
+#   pagurus-desktop status    print installed or missing, and the kept scale
+#   pagurus-desktop run       for the app: start the desktop, which stops
+#                             when the standard input closes
 #
 # Settings are written only where there are none, so changes are kept. The
 # desktop's theme, icons and wallpaper are Pagurus' own and are always updated.
@@ -31,8 +37,9 @@ SETTINGS=(
 )
 WALLPAPER_VERSION=3
 BREEZE_COLORS=/usr/share/color-schemes/BreezeDark.colors
-# The compositor's socket for a nested desktop, in XDG_RUNTIME_DIR.
+# The compositor's sockets in XDG_RUNTIME_DIR: for a nested desktop, for apps.
 DESKTOP_DISPLAY=wayland-desktop
+APP_DISPLAY=wayland-0
 OUTPUT=WL-1
 
 config=${XDG_CONFIG_HOME:-$HOME/.config}
@@ -40,6 +47,7 @@ data=${XDG_DATA_HOME:-$HOME/.local/share}
 wallpaper=$data/pagurus/wallpaper.png
 menu_icon=$data/pagurus/menu.svg
 theme=$data/themes/Pagurus/labwc
+kept_scale=$config/pagurus/desktop-scale
 
 die() { printf 'pagurus-desktop: %s\n' "$1" >&2; exit 1; }
 
@@ -388,16 +396,66 @@ reset() {
 # The output's mode, WIDTHxHEIGHT.
 current_mode() { wlr-randr 2>/dev/null | awk '/current/ { print $1; exit }'; }
 
+# Not by user: under proot, EUID is not the kernel's. Android shows an app
+# only its own processes.
+# The desktop's own socket, which its apps and wlr-randr use: in the desktop,
+# WAYLAND_DISPLAY; elsewhere, its newest socket next to the compositor's.
+desktop_display() {
+  if [[ -n ${WAYLAND_DISPLAY:-} && $WAYLAND_DISPLAY != "$APP_DISPLAY" && $WAYLAND_DISPLAY != "$DESKTOP_DISPLAY" ]]; then
+    printf '%s\n' "$WAYLAND_DISPLAY"
+    return
+  fi
+  [[ -n ${XDG_RUNTIME_DIR:-} ]] || return 1
+  local socket newest=
+  for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
+    [[ -S $socket ]] || continue
+    case ${socket##*/} in "$APP_DISPLAY" | "$DESKTOP_DISPLAY") continue ;; esac
+    [[ -z $newest || $socket -nt $newest ]] && newest=$socket
+  done
+  [[ -n $newest ]] && printf '%s\n' "${newest##*/}"
+}
+
+# So that the autostart does not set a scale older than a given one.
+lock_scale() {
+  mkdir -p "$(dirname "$kept_scale")" 2>/dev/null && exec 9>>"$kept_scale.lock" && flock 9
+} 2>/dev/null
+
 scale() {
+  local now=0 starting=0
+  [[ ${1:-} == --now ]] && { now=1; shift; }
   local factor=${1:-}
-  if [[ -z $factor ]]; then
+  if [[ -n $factor ]]; then
+    lock_scale
+    if [[ $factor == auto ]]; then
+      rm -f "$kept_scale" || die "the scale could not be saved"
+      factor=
+    else
+      [[ $factor =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "not a scale: $factor"
+      { mkdir -p "$(dirname "$kept_scale")" && printf '%s\n' "$factor" >"$kept_scale"; } ||
+        die "the scale could not be saved"
+    fi
+    ((now)) || return 0
+  else
+    # In the desktop's autostart: the kept one.
+    starting=1
+  fi
+  local display
+  display=$(desktop_display) || display=
+  [[ -n $display ]] && export WAYLAND_DISPLAY=$display
+  local mode
+  if ((starting)); then
     # wlroots starts a nested output at 1280x720 and takes the screen's size
     # once the desktop is on screen, which can be much later. wlr-randr sets
     # the mode it sees with the scale, so it must not run before.
-    local mode
     while mode=$(current_mode) && [[ $mode == 1280x720 ]]; do
       sleep 0.5
     done
+    lock_scale
+    factor=$(cat "$kept_scale" 2>/dev/null)
+  else
+    mode=$(current_mode)
+  fi
+  if [[ -z $factor ]]; then
     [[ $mode =~ ^([0-9]+)x([0-9]+)$ ]] || die "no output"
     factor=$(awk -v w="${BASH_REMATCH[1]}" -v h="${BASH_REMATCH[2]}" 'BEGIN {
       s = w / 1280; if (h / 720 < s) s = h / 720
@@ -408,25 +466,57 @@ scale() {
   wlr-randr --output "$OUTPUT" --scale "$factor"
 }
 
-start() {
+status() {
+  local state=installed
+  [[ -n $(missing_packages) ]] && state=missing
+  printf '%s %s\n' "$state" "$(cat "$kept_scale" 2>/dev/null || echo auto)"
+}
+
+install_desktop() {
   local yes=0
   [[ ${1:-} == --yes ]] && yes=1
-  [[ -n ${XDG_RUNTIME_DIR:-} && -S $XDG_RUNTIME_DIR/$DESKTOP_DISPLAY ]] ||
-    die "the desktop is not open: open it in Settings > General > Desktop, then run pagurus-desktop in a new terminal"
-  pgrep -u "$EUID" -x labwc >/dev/null && die "the desktop is already running"
   install_packages "$yes"
+  setup
+  echo "The desktop is installed. Open it in the Desktop tab."
+}
+
+# The app owns the desktop through the standard input: closing it, or the
+# app ending, stops the desktop. Signals to proot do not reach it.
+run_desktop() {
+  [[ -n ${XDG_RUNTIME_DIR:-} && -S $XDG_RUNTIME_DIR/$DESKTOP_DISPLAY ]] ||
+    die "the desktop's screen is not open"
+  [[ -z $(missing_packages) ]] || die "the desktop is not installed: run pagurus-desktop install"
   setup
   export WAYLAND_DISPLAY=$DESKTOP_DISPLAY WLR_BACKENDS=wayland WLR_RENDERER=pixman
   export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=LXQt:labwc:wlroots QT_QPA_PLATFORM=wayland
   export XDG_CONFIG_DIRS=${XDG_CONFIG_DIRS:-/etc/xdg}:/usr/share GSETTINGS_BACKEND=keyfile
   export XCURSOR_THEME=${XCURSOR_THEME:-breeze_cursors} XCURSOR_SIZE=${XCURSOR_SIZE:-24}
-  exec dbus-run-session -- labwc
+  exec dbus-run-session -- bash "$0" session
+}
+
+# In the desktop's D-Bus session: labwc, until it ends or the input closes.
+session() {
+  labwc </dev/null &
+  local labwc=$!
+  # A background job's standard input is /dev/null; fd 3 keeps the real one.
+  exec 3<&0
+  { while read -r -u 3 _; do :; done; kill "$labwc" 2>/dev/null; } &
+  local watcher=$!
+  exec 3<&-
+  local status=0
+  wait "$labwc" || status=$?
+  kill "$watcher" 2>/dev/null
+  exit "$status"
 }
 
 case ${1:-} in
   setup) setup ;;
   reset) reset ;;
   scale) shift; scale "$@" ;;
-  "" | --yes) start "$@" ;;
-  *) die "usage: pagurus-desktop [--yes] | setup | reset | scale [FACTOR]" ;;
+  install) shift; install_desktop "$@" ;;
+  status) status ;;
+  run) run_desktop ;;
+  session) session ;;
+  "") die "open the desktop in the app's Desktop tab" ;;
+  *) die "usage: pagurus-desktop install [--yes] | setup | reset | scale [--now] FACTOR|auto | status" ;;
 esac
