@@ -26,11 +26,12 @@ class LinuxGate(private val waitMs: Long = WAIT_MS) {
     fun <T> use(block: () -> T): T = enter().use { block() }
 
     /**
-     * Another use, given even while maintenance waits: [held] keeps that maintenance waiting anyway. So what was let
-     * in before the gate closed can finish starting.
+     * Another use for what [held] was let in for. Refused like [enter] once maintenance has closed the gate: it stops
+     * the sessions only once, so nothing may start after that.
      */
     fun extend(held: AutoCloseable): AutoCloseable = synchronized(lock) {
         check(held is Use && held.gate === this && held.open) { "not an open use of this gate" }
+        if (maintenance != null) throw BusyException()
         users++
         Use()
     }

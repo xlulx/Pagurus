@@ -141,6 +141,24 @@ class AgentChatTest {
     }
 
     @Test
+    fun `closing while Claude Code starts for a sent message closes the session it starts`() {
+        val starting = java.util.concurrent.CountDownLatch(1)
+        val go = java.util.concurrent.CountDownLatch(1)
+        val inner = StayingClaude("hello")
+        val chat = AgentChat({ command ->
+            starting.countDown()
+            go.await(5, TimeUnit.SECONDS)
+            inner.start(command)
+        })
+        chat.send("one")
+        assertTrue(starting.await(5, TimeUnit.SECONDS))
+        chat.close()
+        go.countDown()
+        chat.drain()
+        assertTrue(inner.processes.single().waitFor(10, TimeUnit.SECONDS))
+    }
+
+    @Test
     fun `the account's usage windows are reported`() {
         val received = File.createTempFile("agent-in", ".jsonl")
         try {

@@ -185,15 +185,18 @@ class LinuxEnvironment(
         val input = StalledInput(RESTORE_IDLE_MS) {
             inLinux(uri)?.inputStream() ?: context.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
         }
-        return input.use { HomeBackup.restore(start(HomeBackup.RESTORE_COMMAND, mergeErrors = false, during), it, progress) }
+        return input.use {
+            it.awaitStart()
+            HomeBackup.restore(start(HomeBackup.RESTORE_COMMAND, mergeErrors = false, during), it, progress)
+        }
     }
 
     /** For changes the app makes to Linux files itself; refused like [start]. */
     fun enter(): AutoCloseable = gate.enter()
 
     /**
-     * Refused with [LinuxGate.BusyException] while maintenance runs, unless it is [during] that maintenance, or the
-     * caller entered earlier and still [holds] that use.
+     * Refused with [LinuxGate.BusyException] while maintenance runs, unless it is [during] that maintenance. [holds]: a
+     * use the caller took earlier, which keeps maintenance waiting until this has started.
      */
     fun start(
         command: List<String>,

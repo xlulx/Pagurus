@@ -72,20 +72,21 @@ class LinuxMaintenanceTest {
         controller.stopSessions = { backup.delete() }
         controller.restoreFrom(Uri.fromFile(backup))
         finish()
-        assertTrue(controller.state.backupOutput, controller.state.backupOutput.contains("No such file"))
+        assertTrue(controller.state.backupOutput, controller.state.backupOutput.contains(backup.path))
         assertFalse(gate.busy)
     }
 
     @Test
     fun `a backup kept in Linux is read as a file, since its provider refuses everyone during maintenance`() {
-        val backup = File(context.cacheDir, "home.tar.gz").apply { writeBytes(ByteArray(1000) { it.toByte() }) }
+        // Missing, so that the error shows which way it was read.
+        val backup = File(context.cacheDir, "kept-home.tar.gz")
         val uri = Uri.parse("content://${context.packageName}.documents/document/b")
         var stoppedBefore: Int? = null
         controller.backupInLinux = { stoppedBefore = stops.size; backup.takeIf { _ -> it == uri } }
         controller.restoreFrom(uri)
         finish()
         assertEquals(1, stoppedBefore)
-        assertFalse(controller.state.backupOutput, controller.state.backupOutput.contains("cannot open"))
+        assertTrue(controller.state.backupOutput, controller.state.backupOutput.contains(backup.path))
         assertFalse(gate.busy)
     }
 

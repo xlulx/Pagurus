@@ -34,8 +34,8 @@ class AgentChat(
     private var restartForEffort = false
 
     /**
-     * [held]: a use of Linux the caller took when the message was written, so that Claude Code can start for it whatever
-     * happens meanwhile. Closed here once it is no longer needed.
+     * [held]: a use of Linux the caller took when the message was written, so that no maintenance begins before Claude
+     * Code has started for it. Closed here once it is no longer needed.
      */
     fun send(text: String, held: AutoCloseable? = null) {
         val message = text.trim()
@@ -90,6 +90,9 @@ class AgentChat(
     /** Nothing sent yet, nothing on its way. */
     val unstarted: Boolean get() = state.let { it.sessionId == null && it.items.isEmpty() && !it.working }
 
+    /** Claude Code never started for it, so it is in no history: only kept, it can be shown again. */
+    val neverStarted: Boolean get() = state.let { it.sessionId == null && !it.working }
+
     /** Null without a home. A new conversation gets its id here. */
     fun folder(): String? = synchronized(lock) {
         val home = options.home ?: return null
@@ -117,9 +120,9 @@ class AgentChat(
         io.execute { old?.close() }
     }
 
+    /** Also closes a session that a send queued earlier is still starting. */
     fun close() {
-        val old = synchronized(lock) { session }
-        io.execute { old?.close() }
+        io.execute { synchronized(lock) { session }?.close() }
     }
 
     /** Runs on [io]. */

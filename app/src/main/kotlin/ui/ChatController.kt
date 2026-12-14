@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.Executors
 
 /** No-ops by default, for previews. */
@@ -179,7 +180,10 @@ class ChatController private constructor(private val context: Context) {
 
     init {
         restoreLast()
-        io.execute { File(context.cacheDir, SHARED_DIR).deleteRecursively() }
+        io.execute {
+            File(context.cacheDir, SHARED_DIR).deleteRecursively()
+            File(context.cacheDir, STAGING_DIR).deleteRecursively()
+        }
     }
 
     fun addAttachments(uris: List<Uri>) {
@@ -195,45 +199,72 @@ class ChatController private constructor(private val context: Context) {
 
     private fun send(text: String) {
         if (attaching) return
-        // Refused here, before anything changes, while Linux is busy: the message stays where it was written.
-        val held = enterLinux(R.string.chat_send_failed) ?: return
         val files = pendingAttachments
-        if (files.isEmpty()) return sendText(text, held)
+        // Refused here, before anything changes, while Linux is busy: the message stays where it was written.
+        if (files.isEmpty()) return sendText(text, enterLinux(R.string.chat_send_failed) ?: return)
+        enterLinux(R.string.chat_send_failed)?.close() ?: return
         val key = this.key
-        val folder = conversations.currentFolder() ?: return held.close()
+        val folder = conversations.currentFolder() ?: return
         attaching = true
         io.execute {
-            var failed: String? = null
-            val paths = files.mapNotNull { file ->
-                try {
-                    copyAttachment(Attachments.dir(folder), file, held)
-                } catch (e: IOException) {
-                    failed = context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName)
-                    null
+            val staging = File(context.cacheDir, "$STAGING_DIR/${UUID.randomUUID()}")
+            var held: AutoCloseable? = null
+            var outcome: Result<List<String>> = Result.failure(IllegalStateException("not copied"))
+            try {
+                outcome = runCatching {
+                    // Read before Linux is entered: a file another app is slow to give keeps no maintenance waiting.
+                    val copies = files.mapIndexed { i, file -> file to attachStep(file) { stage(file.uri, File(staging, "$i")) } }
+                    val use = try {
+                        environment.enter()
+                    } catch (e: IOException) {
+                        throw AttachFailed(context.getString(R.string.chat_send_failed, e.message ?: e.javaClass.simpleName))
+                    }
+                    held = use
+                    copies.map { (file, copy) -> attachStep(file) { copyAttachment(Attachments.dir(folder), file.name, copy, use) } }
                 }
-            }
-            main.post {
-                attaching = false
-                val error = failed
-                if (error != null) {
-                    // Nothing is sent; files already copied stay in the folder.
-                    held.close()
-                    drafts[key] = text
-                    toast(error)
-                } else {
-                    attachments.remove(key)
-                    sendText(Attachments.message(text, paths), held)
+            } finally {
+                staging.deleteRecursively()
+                val use = held
+                val result = outcome
+                main.post {
+                    attaching = false
+                    val paths = result.getOrNull()
+                    if (paths == null || use == null) {
+                        // Nothing is sent; files already copied stay in the folder.
+                        use?.close()
+                        drafts[key] = text
+                        toast(result.exceptionOrNull()?.message ?: context.getString(R.string.chat_send_failed, ""))
+                    } else {
+                        attachments.remove(key)
+                        sendText(Attachments.message(text, paths), use)
+                    }
                 }
             }
         }
     }
 
+    private class AttachFailed(message: String) : Exception(message)
+
+    /** Any failure, a revoked grant included, becomes one that names [file]. */
+    private fun <T> attachStep(file: PendingAttachment, step: () -> T): T = try {
+        step()
+    } catch (e: Exception) {
+        throw AttachFailed(context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName))
+    }
+
     /** Runs on [io]. */
-    private fun copyAttachment(dir: String, file: PendingAttachment, held: AutoCloseable): String {
+    private fun stage(uri: Uri, to: File): File {
+        to.parentFile?.mkdirs()
+        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("cannot be read")
+        input.use { source -> to.outputStream().use { source.copyTo(it) } }
+        return to
+    }
+
+    /** Runs on [io]. */
+    private fun copyAttachment(dir: String, fileName: String, copy: File, held: AutoCloseable): String {
         val rootfs = rootfs()
-        val name = Attachments.uniqueName(file.name) { File(rootfs, "$dir/$it".removePrefix("/")).exists() }
-        val input = context.contentResolver.openInputStream(file.uri) ?: throw IOException("cannot be read")
-        input.use { Attachments.copy(GuestShell { environment.start(it, holds = held) }, dir, name, it) }
+        val name = Attachments.uniqueName(fileName) { File(rootfs, "$dir/$it".removePrefix("/")).exists() }
+        copy.inputStream().use { Attachments.copy(GuestShell { environment.start(it, holds = held) }, dir, name, it) }
         return "$dir/$name"
     }
 
@@ -419,6 +450,7 @@ class ChatController private constructor(private val context: Context) {
         private const val KEY_LAST = "last_conversation"
         private const val KEY_USAGE = "usage"
         private const val SHARED_DIR = "shared"
+        private const val STAGING_DIR = "attaching"
 
         private fun mimeType(name: String): String =
             MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())

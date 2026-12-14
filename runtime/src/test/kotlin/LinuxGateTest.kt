@@ -84,18 +84,25 @@ class LinuxGateTest {
     }
 
     @Test
-    fun `a use taken before the gate closed can be extended while maintenance waits for it`() {
-        val gate = LinuxGate(waitMs = 50)
+    fun `a use taken before the gate closed keeps maintenance waiting, but nothing more starts under it`() {
+        val gate = LinuxGate()
         val held = gate.enter()
-        val waiting = thread { runCatching { gate.maintain(timeoutMs = 2_000) }.getOrNull()?.close() }
-        while (!gate.busy) Thread.sleep(5)
-        assertThrows(LinuxGate.BusyException::class.java) { gate.enter() }
-        val extended = gate.extend(held)
-        held.close()
-        assertTrue(waiting.isAlive)
-        extended.close()
-        waiting.join(2_000)
+        val stopped = CountDownLatch(1)
+        var maintenance: Result<LinuxGate.Maintenance>? = null
+        val waiting = thread { maintenance = runCatching { gate.maintain(timeoutMs = 5_000) { stopped.countDown() } } }
+        try {
+            assertTrue(stopped.await(5, TimeUnit.SECONDS))
+            assertThrows(LinuxGate.BusyException::class.java) { gate.extend(held) }
+            assertTrue(waiting.isAlive)
+        } finally {
+            held.close()
+            waiting.join(5_000)
+        }
         assertFalse(waiting.isAlive)
-        assertThrows(IllegalStateException::class.java) { gate.extend(held) }
+        maintenance!!.getOrThrow().close()
+        val again = gate.enter()
+        gate.extend(again).close()
+        again.close()
+        assertThrows(IllegalStateException::class.java) { gate.extend(again) }
     }
 }

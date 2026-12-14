@@ -50,6 +50,11 @@ class StalledInput(private val idleMs: Long, open: () -> InputStream) : InputStr
         while (!closed && !chunks.offer(chunk, 100, TimeUnit.MILLISECONDS)) Unit
     }
 
+    /** Waits for the source to open and send something, so that one that cannot be read fails before anything starts. */
+    fun awaitStart() {
+        if (current == null) next()
+    }
+
     override fun read(): Int {
         val one = ByteArray(1)
         return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff

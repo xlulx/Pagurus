@@ -26,7 +26,10 @@ class Conversations(
 
     private val background = CopyOnWriteArrayList<AgentChat>()
 
-    /** A new chat that was left before its first message: the next new chat, so that its draft is not lost. */
+    /**
+     * A new chat that was left before Claude Code started for it: the next new chat, so that its draft and a message
+     * that could not start are not lost.
+     */
     private var spare: AgentChat? = null
     private val unseen = CopyOnWriteArrayList<AgentChat>()
 
@@ -133,7 +136,7 @@ class Conversations(
         if (previous !== next) {
             when {
                 previous.state.working -> background.add(previous)
-                previous.unstarted -> {
+                previous.neverStarted -> {
                     spare?.close()
                     spare = previous
                 }

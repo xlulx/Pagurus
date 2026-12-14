@@ -44,4 +44,15 @@ class StalledInputTest {
         }
         assertEquals("cannot open it", error.message)
     }
+
+    @Test
+    fun `waiting for the start fails at once for a source that cannot be opened, and keeps what came first`() {
+        StalledInput(1_000) { throw IOException("cannot open it") }.use { input ->
+            assertEquals("cannot open it", assertThrows(IOException::class.java) { input.awaitStart() }.message)
+        }
+        StalledInput(1_000) { ByteArrayInputStream(byteArrayOf(1, 2)) }.use { input ->
+            input.awaitStart()
+            assertArrayEquals(byteArrayOf(1, 2), input.readBytes())
+        }
+    }
 }
