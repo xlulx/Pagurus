@@ -33,6 +33,27 @@ class ChatStateTest {
     }
 
     @Test
+    fun `a message withdrawn during a turn leaves the turn and the next message's replay alone`() {
+        var state = ChatState().userSent("A").reduce(AgentEvent.UserReplayed("A"))
+        state = state.userSent("B")
+        val b = state.items.last().key
+        state = state.withdrawn(b, turnRuns = true)
+        assertTrue(state.working)
+        assertEquals(listOf("A"), state.items.map { (it as ChatItem.UserMessage).text })
+
+        state = state.userSent("C").reduce(AgentEvent.UserReplayed("C"))
+        assertFalse((state.items.last() as ChatItem.UserMessage).queued)
+    }
+
+    @Test
+    fun `a message withdrawn with no turn running leaves nothing working`() {
+        val state = ChatState().userSent("A")
+        val withdrawn = state.withdrawn(state.items.last().key, turnRuns = false)
+        assertFalse(withdrawn.working)
+        assertTrue(withdrawn.items.isEmpty())
+    }
+
+    @Test
     fun `a tool call gets its input and output`() {
         val state = Fixtures.replay("read-file")
         val kinds = state.items.map { it::class.simpleName }

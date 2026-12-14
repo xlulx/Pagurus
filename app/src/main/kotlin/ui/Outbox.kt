@@ -96,6 +96,15 @@ class Outbox(
         }
     }
 
+    /** A message [key]'s conversation took, but could not send after all: its text and files come back, with [reason]. */
+    fun returned(key: String, text: String, files: List<PendingAttachment>, reason: String) {
+        if (key !in forgotten) {
+            giveBack(key, text)
+            if (files.isNotEmpty()) attachments[key] = files + attachments(key)
+        }
+        tell(reason)
+    }
+
     /** Before anything typed since, which is kept too. */
     private fun giveBack(key: String, text: String) {
         if (key in forgotten || text.isBlank()) return
@@ -104,8 +113,10 @@ class Outbox(
     }
 }
 
-/** An attachment read into the app's own storage, as [name]; closing it deletes [file]. */
-class Staged(val name: String, val file: File) : AutoCloseable {
+/** [source] read into the app's own storage; closing it deletes [file]. */
+class Staged(val source: PendingAttachment, val file: File) : AutoCloseable {
+    val name: String get() = source.name
+
     override fun close() {
         file.delete()
     }

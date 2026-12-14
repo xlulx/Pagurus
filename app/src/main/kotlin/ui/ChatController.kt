@@ -210,7 +210,7 @@ class ChatController private constructor(private val context: Context) {
             } catch (e: IOException) {
                 return@deliver false
             }
-            val copies = if (folder == null || files.isEmpty()) null else Copies(folder, files, held)
+            val copies = if (folder == null || files.isEmpty()) null else Copies(chat.id, message, folder, files, held)
             val full = Attachments.message(message, copies?.paths.orEmpty())
             conversations.send(full, to = chat, held = held, preparation = copies).also { sent ->
                 if (sent) {
@@ -231,7 +231,7 @@ class ChatController private constructor(private val context: Context) {
             staged.parentFile?.mkdirs()
             val input = context.contentResolver.openInputStream(file.uri) ?: throw IOException("cannot be read")
             input.use { source -> staged.outputStream().use { source.copyTo(it) } }
-            return Staged(file.name, staged)
+            return Staged(file, staged)
         } catch (e: Exception) {
             staged.delete()
             throw e
@@ -243,9 +243,16 @@ class ChatController private constructor(private val context: Context) {
 
     /**
      * A message's files, copied into Linux only once its conversation runs for it: a message that does not go leaves
-     * nothing there, so nothing is ever removed. Their own folder keeps their names free.
+     * nothing there, so nothing is ever removed. Their own folder keeps their names free. If one cannot be copied, the
+     * message goes back to [key]'s composer as [text] with its files.
      */
-    private inner class Copies(folder: String, private val files: List<Staged>, private val held: AutoCloseable) : Preparation {
+    private inner class Copies(
+        private val key: String,
+        private val text: String,
+        folder: String,
+        private val files: List<Staged>,
+        private val held: AutoCloseable,
+    ) : Preparation {
         private val dir = Attachments.messageDir(folder)
         private val names = mutableSetOf<String>().let { taken ->
             files.map { file -> Attachments.uniqueName(file.name) { it in taken }.also { taken += it } }
@@ -260,6 +267,10 @@ class ChatController private constructor(private val context: Context) {
                     throw IOException(context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName), e)
                 }
             }
+        }
+
+        override fun notSent(reason: String) {
+            main.post { outbox.returned(key, text, files.map { it.source }, reason) }
         }
 
         override fun close() = files.forEach { it.close() }

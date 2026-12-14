@@ -207,6 +207,11 @@ class AgentChatTest {
     private class Recorded(private val run: () -> Unit = {}) : Preparation {
         var ran = 0
         var closed = 0
+        var notSent: String? = null
+
+        override fun notSent(reason: String) {
+            notSent = reason
+        }
 
         override fun run() {
             ran++
@@ -237,15 +242,15 @@ class AgentChatTest {
     }
 
     @Test
-    fun `a message whose preparation fails is not written, and says why`() {
+    fun `a message whose preparation fails is not written, and goes back with the reason`() {
         val shell = StayingClaude("hello")
         val preparation = Recorded { throw java.io.IOException("Could not attach notes.txt") }
         val chat = AgentChat(shell)
         chat.send("hello", preparation = preparation)
         chat.drain()
-        val notice = chat.state.items.last() as ChatItem.Notice
-        assertTrue(notice.isError)
-        assertEquals("Could not attach notes.txt", notice.text)
+        assertEquals("Could not attach notes.txt", preparation.notSent)
+        assertTrue(chat.state.items.none { it is ChatItem.UserMessage })
+        assertFalse(chat.state.working)
         assertEquals(1, preparation.closed)
         // Nothing was written: Claude Code still waits for its first line.
         assertFalse(shell.processes.single().waitFor(200, TimeUnit.MILLISECONDS))

@@ -90,8 +90,9 @@ data class ChatState(
 
     fun permissionModeChanged(mode: PermissionMode): ChatState = copy(permissionMode = mode)
 
-    /** An error that ends nothing: a turn that runs goes on. */
-    fun error(message: String): ChatState = add(ChatItem.Notice(key(), message, isError = true))
+    /** The message [key] was not given to the agent after all, and goes back to who wrote it; a running turn goes on. */
+    fun withdrawn(key: String, turnRuns: Boolean): ChatState =
+        copy(items = items.filterNot { it.key == key }, working = working && turnRuns)
 
     fun failed(message: String): ChatState =
         finishStreaming().copy(working = false, permissions = emptyList()).let { it.add(ChatItem.Notice(it.key(), message, isError = true)) }

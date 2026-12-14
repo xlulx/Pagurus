@@ -5,8 +5,11 @@ import java.util.concurrent.Executors
 
 /** What a message needs in Linux before Claude Code reads it, such as its attachments. Closed whether it ran or not. */
 interface Preparation : AutoCloseable {
-    /** Throws, with a message for the conversation, if the message cannot go. */
+    /** Throws, with the reason, if the message cannot go. */
     fun run()
+
+    /** [run] failed: the message has left the conversation, and goes back to who wrote it. */
+    fun notSent(reason: String)
 }
 
 /** Thread-safe; [onChange] runs under a lock and must not block. */
@@ -52,7 +55,8 @@ class AgentChat(
             return
         }
         val wasWorking = state.working
-        update { it.userSent(message) }
+        var key = ""
+        update { it.userSent(message).also { sent -> key = sent.items.last().key } }
         io.execute {
             try {
                 var running = synchronized(lock) { session?.takeIf { it.isRunning } }
@@ -61,12 +65,13 @@ class AgentChat(
                     running = null
                 }
                 val current = running ?: start(held) ?: return@execute
+                val shown = synchronized(lock) { generation }
                 try {
                     preparation?.run()
                 } catch (e: Exception) {
-                    val reason = e.message ?: e.javaClass.simpleName
-                    // Sent during a turn, it ends nothing of that turn.
-                    update { if (wasWorking) it.error(reason) else it.failed(reason) }
+                    // Never written, so no replay will name it: it leaves the conversation, which goes on as it was.
+                    update(shown) { it.withdrawn(key, turnRuns = wasWorking) }
+                    preparation?.notSent(e.message ?: e.javaClass.simpleName)
                     return@execute
                 }
                 write { current.send(message) }

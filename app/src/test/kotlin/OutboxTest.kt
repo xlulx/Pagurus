@@ -30,7 +30,7 @@ class OutboxTest {
         main = { it() },
         stage = { file ->
             if (file.name == unreadable) throw IOException("gone")
-            Staged(file.name, File(dir, file.name).apply { writeText(file.name) })
+            Staged(file, File(dir, file.name).apply { writeText(file.name) })
         },
         readFailed = { file, e -> "${file.name}: ${e.message}" },
         notSent = "not sent",
@@ -153,6 +153,16 @@ class OutboxTest {
         assertEquals(1, delivered.size)
         assertEquals(listOf("notes.txt", "photo.png"), deliveredFiles)
         assertTrue(outbox.attachments("a").isEmpty())
+    }
+
+    @Test
+    fun `a message that could not be sent after all comes back with its files, before what was typed since`() {
+        outbox.edit("a", "and this")
+        outbox.attach("a", listOf(file("photo.png")))
+        outbox.returned("a", "look", listOf(file("notes.txt")), "could not copy")
+        assertEquals("look\n\nand this", outbox.draft("a"))
+        assertEquals(listOf(file("notes.txt"), file("photo.png")), outbox.attachments("a"))
+        assertEquals(listOf("could not copy"), told)
     }
 
     @Test
