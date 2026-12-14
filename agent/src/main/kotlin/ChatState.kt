@@ -90,9 +90,15 @@ data class ChatState(
 
     fun permissionModeChanged(mode: PermissionMode): ChatState = copy(permissionMode = mode)
 
-    /** The message [key] was not given to the agent after all, and goes back to who wrote it; a running turn goes on. */
-    fun withdrawn(key: String, turnRuns: Boolean): ChatState =
-        copy(items = items.filterNot { it.key == key }, working = working && turnRuns)
+    /**
+     * The message [key] was not given to the agent after all, and goes back to who wrote it. A running turn goes on, and
+     * so does a message sent after it, still on its way.
+     */
+    fun withdrawn(key: String, turnRuns: Boolean): ChatState {
+        val left = items.filterNot { it.key == key }
+        val pending = left.any { it is ChatItem.UserMessage && !it.delivered }
+        return copy(items = left, working = working && (turnRuns || pending))
+    }
 
     fun failed(message: String): ChatState =
         finishStreaming().copy(working = false, permissions = emptyList()).let { it.add(ChatItem.Notice(it.key(), message, isError = true)) }

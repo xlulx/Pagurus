@@ -46,6 +46,15 @@ class ChatStateTest {
     }
 
     @Test
+    fun `a message withdrawn while a later one is on its way leaves that one working`() {
+        var state = ChatState().userSent("A")
+        val a = state.items.last().key
+        state = state.userSent("C").withdrawn(a, turnRuns = false)
+        assertTrue(state.working)
+        assertEquals(listOf("C"), state.items.map { (it as ChatItem.UserMessage).text })
+    }
+
+    @Test
     fun `a message withdrawn with no turn running leaves nothing working`() {
         val state = ChatState().userSent("A")
         val withdrawn = state.withdrawn(state.items.last().key, turnRuns = false)
