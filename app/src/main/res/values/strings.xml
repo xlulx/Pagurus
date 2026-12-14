@@ -264,6 +264,7 @@
     <string name="device_pair_enter">Type the six-digit code that the dialog shows.</string>
     <string name="device_pair_code">Pairing code</string>
     <string name="device_pair_code_invalid">The code has six digits.</string>
+    <string name="device_pair_expired">That reply was to an earlier request. Type the code again.</string>
     <string name="device_pair_failed">Pairing failed (%1$s).</string>
     <string name="device_pair_pairing">Pairing…</string>
     <string name="device_pair_cancel">Cancel</string>
