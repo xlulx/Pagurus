@@ -37,10 +37,18 @@ class PairingFlow(
     private var asked: Endpoint? = null
     private var pairing = false
 
+    /** While [started] runs: a watcher it wakes on the way must not end the attempt it is making. */
+    private var starting = false
+
     /** Again while pairing, it changes nothing: that pairing is the attempt. */
     fun start() {
         if (pairing) return
-        attempt = started()
+        starting = true
+        try {
+            attempt = started()
+        } finally {
+            starting = false
+        }
         show(screen(null))
     }
 
@@ -52,7 +60,7 @@ class PairingFlow(
 
     /** Turned off or forgotten meanwhile. */
     fun ended() {
-        if (!isCurrent(attempt)) finish(attempt, false)
+        if (!starting && !isCurrent(attempt)) finish(attempt, false)
     }
 
     suspend fun code(text: CharSequence?, prompt: Int) {

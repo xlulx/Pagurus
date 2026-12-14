@@ -20,9 +20,10 @@ class PairingFlowTest {
     private var gate: CompletableDeferred<Unit>? = null
     private val shown = mutableListOf<PairingScreen>()
     private val finished = mutableListOf<Pair<Int, Boolean>>()
+    private var publishing: () -> Unit = {}
 
-    private val flow = PairingFlow(
-        started = { ++attempt },
+    private val flow: PairingFlow = PairingFlow(
+        started = { (++attempt).also { publishing() } },
         isCurrent = { it == attempt && current },
         pair = { endpoint, _, attempt ->
             gate?.await()
@@ -101,6 +102,20 @@ class PairingFlowTest {
         job.join()
         assertEquals(listOf(first to 1), paired)
         assertEquals(listOf(1 to true), finished)
+    }
+
+    @Test
+    fun `a watcher woken while a new attempt starts leaves it running`() = runBlocking {
+        flow.start()
+        flow.found(first)
+        result = Result.failure(IOException("wrong code"))
+        flow.code("123456", lastPrompt().prompt)
+        publishing = { flow.ended() }
+        flow.start()
+        assertTrue(finished.isEmpty())
+        result = Result.success(Unit)
+        flow.code("123456", lastPrompt().prompt)
+        assertEquals(listOf(2 to true), finished)
     }
 
     @Test
