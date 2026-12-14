@@ -175,7 +175,7 @@
     <string name="chat_attach">Attach files</string>
     <string name="chat_attachment_remove">Remove %1$s</string>
     <string name="chat_attach_failed">Could not attach %1$s: %2$s</string>
-    <string name="chat_attach_left">Not sent: the conversation changed while its files were copied. The message is still there.</string>
+    <string name="chat_not_sent">Not sent: the conversation changed or is busy. Your message is kept in its conversation.</string>
     <string name="file_open">Open</string>
     <string name="file_share">Share</string>
     <string name="file_save">Save to device</string>

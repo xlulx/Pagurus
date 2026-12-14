@@ -108,6 +108,41 @@ class ConversationsTest {
     }
 
     @Test
+    fun `a new chat left before its first message is the next new chat`() {
+        val conversations = Conversations(PausingClaude())
+        val unstarted = conversations.current
+        val id = unstarted.id
+        conversations.newChat()
+        assertSame(unstarted, conversations.current)
+
+        conversations.open(ChatState(sessionId = "b"))
+        assertEquals("b", conversations.current.id)
+        conversations.newChat()
+        assertSame(unstarted, conversations.current)
+        assertEquals(id, conversations.current.id)
+    }
+
+    @Test
+    fun `deleting the conversation on screen shows the new chat that was left`() {
+        val conversations = Conversations(PausingClaude())
+        val unstarted = conversations.current
+        conversations.open(ChatState(sessionId = "b"))
+        assertTrue(conversations.forget("b"))
+        assertSame(unstarted, conversations.current)
+    }
+
+    @Test
+    fun `a message for a conversation that was left is not sent`() {
+        val shell = PausingClaude()
+        val conversations = Conversations(shell)
+        val left = conversations.current
+        conversations.open(ChatState(sessionId = "b"))
+        assertFalse(conversations.send("hello", to = left))
+        assertTrue(conversations.state.items.isEmpty())
+        assertTrue(shell.processes.isEmpty())
+    }
+
+    @Test
     fun `no new turn starts past the limit, but a queued message can be sent`() {
         val shell = PausingClaude(pausedBeforeResult("hello"), pausedBeforeResult("two-turns"))
         val conversations = Conversations(shell, maxWorking = 1)

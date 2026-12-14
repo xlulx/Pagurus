@@ -20,6 +20,22 @@ class AttachmentsTest {
     }
 
     @Test
+    fun `copies of an unsent message are removed, but not a file put at their path since`() {
+        val kept = File(dir, "kept.txt").apply { writeText("kept") }
+        val copies = listOf(File(dir, "a b.txt"), File(dir, "-n")).onEach { it.writeText("copy") }
+        val made = copies.associateWith { Attachments.identity(it)!! }
+        val replaced = File(dir, "replaced.txt").apply { writeText("copy") }
+        val replacedWas = Attachments.identity(replaced)!!
+        // Moved aside, the old file keeps its inode, so the one put at its path cannot reuse it.
+        assertTrue(replaced.renameTo(File(dir, "old.txt")))
+        replaced.writeText("restored")
+        Attachments.remove(made + (replaced to replacedWas) + (File(dir, "missing") to replacedWas))
+        assertTrue(copies.none { it.exists() })
+        assertTrue(kept.exists())
+        assertEquals("restored", replaced.readText())
+    }
+
+    @Test
     fun `names keep no path, are not hidden and never empty`() {
         assertEquals("passwd", Attachments.safeName("../../etc/passwd"))
         assertEquals("bashrc", Attachments.safeName(".bashrc"))

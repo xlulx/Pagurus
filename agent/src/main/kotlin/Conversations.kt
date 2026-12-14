@@ -60,11 +60,12 @@ class Conversations(
         }
     }
 
-    fun currentFolder(): String? = current.folder()
-
-    /** See [AgentChat.send]; false past the limit, with [held] left to the caller. */
-    fun send(text: String, held: AutoCloseable? = null): Boolean {
-        if (atLimit) return false
+    /**
+     * False if [to] is no longer the conversation on screen, or past the limit, with [held] left to the caller. See
+     * [AgentChat.send].
+     */
+    fun send(text: String, to: AgentChat = current, held: AutoCloseable? = null): Boolean = synchronized(switching) {
+        if (to !== current || atLimit) return false
         current.send(text, held)
         return true
     }
@@ -135,7 +136,11 @@ class Conversations(
         current = next
         if (previous !== next) {
             when {
-                previous.state.working -> background.add(previous)
+                previous.state.working -> {
+                    background.add(previous)
+                    // Its start may have failed before it was added, unseen by [changed].
+                    if (previous.neverStarted) park(previous)
+                }
                 previous.neverStarted -> spares.add(previous)
                 else -> previous.close()
             }
@@ -149,13 +154,16 @@ class Conversations(
         return chat
     }
 
+    /** It could not start, so no history has it: it waits for a new chat instead. Once, whoever calls first. */
+    private fun park(chat: AgentChat) {
+        if (background.remove(chat)) spares.addIfAbsent(chat)
+    }
+
     /** Called by [chat] after each change, while it holds its own lock: takes no lock here. */
     private fun changed(chat: AgentChat, state: ChatState) {
         if (chat !== current && chat in background && !state.working) {
             if (state.sessionId == null) {
-                // It could not start, so no history has it: it waits for a new chat instead.
-                background.remove(chat)
-                spares.add(chat)
+                park(chat)
             } else {
                 // A background turn ended: its process is not needed until the conversation is opened again.
                 chat.close()

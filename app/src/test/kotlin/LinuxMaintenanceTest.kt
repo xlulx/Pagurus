@@ -122,7 +122,7 @@ class LinuxMaintenanceTest {
         }
         assertEquals("hello", chat.draft)
         assertTrue(chat.state.items.isEmpty())
-        assertTrue(ShadowToast.getTextOfLatestToast().startsWith("Not sent: Linux is busy"))
+        assertEquals(context.getString(R.string.chat_not_sent), ShadowToast.getTextOfLatestToast())
     }
 
     @Test

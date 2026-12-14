@@ -60,7 +60,8 @@ class AgentHarnessTest {
         val agent = FakeAgent()
         val conversations = Conversations(noShell, { ChatOptions(home = "/home/pagurus") }, harness = agent)
         // Known before the first message, e.g. to copy attached files there.
-        val folder = conversations.currentFolder()
+        val id = conversations.current.id
+        val folder = conversations.current.attachmentFolder()
         conversations.send("hi")
         conversations.current.drain()
 
@@ -68,6 +69,7 @@ class AgentHarnessTest {
         val options = agent.started.single()
         assertEquals("/home/pagurus/fake/${options.sessionId}", options.cwd)
         assertEquals(folder, options.cwd)
+        assertEquals(id, options.sessionId)
     }
 
     @Test
