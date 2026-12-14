@@ -77,6 +77,7 @@ class AgentHarnessTest {
         chat.drain()
         val notice = chat.state.items.last() as ChatItem.Notice
         assertEquals("Could not start Fake Agent: no such agent", notice.text)
+        assertFalse(chat.state.working)
     }
 
     @Test

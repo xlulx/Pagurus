@@ -1,14 +1,15 @@
 package io.github.xlulx.pagurus.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import io.github.xlulx.pagurus.DesktopEntry
@@ -16,14 +17,17 @@ import io.github.xlulx.pagurus.runtime.DiskUsage
 import io.github.xlulx.pagurus.runtime.FastPathStatus
 import io.github.xlulx.pagurus.runtime.HomeBackup
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
+import io.github.xlulx.pagurus.runtime.LinuxGate
 import io.github.xlulx.pagurus.storage.HomeDocumentsProvider
 import io.github.xlulx.pagurus.terminal.TerminalTabs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 import java.time.LocalDate
 import java.util.Locale
@@ -65,7 +69,11 @@ data class LinuxUiState(
     val backupOutput: String = "",
 )
 
-class LinuxController(val environment: LinuxEnvironment, private val scope: CoroutineScope) {
+class LinuxController(
+    val environment: LinuxEnvironment,
+    private val scope: CoroutineScope,
+    private val gate: LinuxGate = LinuxGate.shared,
+) {
     var state by mutableStateOf(LinuxUiState(environment.installer.installed()?.version, home = home()))
         private set
 
@@ -80,13 +88,18 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
     /** Set by [rememberLinuxController]. */
     internal var pickBackup: () -> Unit = {}
 
-    /** Set by [rememberLinuxController]. Main thread. */
+    /** Main thread. */
     internal var stopSessions: () -> Unit = {}
 
-    /** Set by [rememberLinuxController]. */
     internal var rootfsChanged: () -> Unit = {}
 
+    /** The file behind a backup picked from Linux's own documents. */
+    internal var backupInLinux: (Uri) -> File? = { null }
+
     private var checkedForUpdate = false
+
+    /** Held from [maintain] until [work] ends. */
+    @Volatile private var maintenance: LinuxGate.Maintenance? = null
 
     init {
         setUpUser()
@@ -150,7 +163,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
             rootfs,
             download = { done, total -> state = state.copy(busy = Busy.Downloading(done, total)) },
             unpack = { count -> state = state.copy(busy = Busy.Unpacking(count)) },
-            beforeReplace = { runBlocking(Dispatchers.Main) { stopSessions() } },
+            beforeReplace = ::maintain,
         )
         "Updated to rootfs ${installed.version} (${installed.sha256.take(12)}…)"
     }
@@ -162,7 +175,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
             rootfs,
             download = { done, total -> state = state.copy(busy = Busy.Downloading(done, total)) },
             unpack = { count -> state = state.copy(busy = Busy.Unpacking(count)) },
-            beforeReplace = { runBlocking(Dispatchers.Main) { stopSessions() } },
+            beforeReplace = ::maintain,
         )
         "Reset to rootfs ${installed.version} (${installed.sha256.take(12)}…)"
     }
@@ -186,10 +199,8 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
 
     fun restore() = pickBackup()
 
-    /** Terminals and conversations close first: they could write over what is being restored. */
     internal fun restoreFrom(uri: Uri) = work(Busy.Restoring(0), backup = true) {
-        runBlocking(Dispatchers.Main) { stopSessions() }
-        val bytes = environment.restoreHome(uri) { state = state.copy(busy = Busy.Restoring(it)) }
+        val bytes = environment.restoreHome(uri, ::maintain, backupInLinux) { state = state.copy(busy = Busy.Restoring(it)) }
         "Restored: ${megabytes(bytes)} MB."
     }
 
@@ -202,6 +213,7 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
             rootfs,
             download = { done, total -> state = state.copy(busy = Busy.Downloading(done, total)) },
             unpack = { count -> state = state.copy(busy = Busy.Unpacking(count)) },
+            beforeReplace = ::maintain,
         )
         "Installed rootfs ${installed.version} (${installed.sha256.take(12)}…)"
     }
@@ -211,9 +223,12 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
     internal fun installFromDocument(uri: Uri) = work(Busy.Checking) {
         val expected = environment.rootfsComponent()
         state = state.copy(busy = Busy.Copying)
-        val installed = environment.installFromDocument(uri, expected, progress = { count ->
-            state = state.copy(busy = Busy.Unpacking(count))
-        })
+        val installed = environment.installFromDocument(
+            uri,
+            expected,
+            progress = { count -> state = state.copy(busy = Busy.Unpacking(count)) },
+            beforeReplace = ::maintain,
+        )
         "Installed rootfs ${installed.version} (${installed.sha256.take(12)}…)"
     }
 
@@ -231,9 +246,17 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
     }
 
     fun remove() = work(Busy.Removing) {
+        maintain()
         environment.installer.uninstall()
         "Removed."
     }
+
+    /**
+     * Before Linux files are replaced or removed: terminals, conversations and every other use end first, and none
+     * starts until [work] ends. Off the main thread.
+     */
+    private fun maintain(): LinuxGate.Maintenance =
+        gate.maintain { runBlocking(Dispatchers.Main) { stopSessions() } }.also { maintenance = it }
 
     private fun home(): String? = if (environment.installer.installed() == null) null else environment.guestUser().home
 
@@ -242,7 +265,14 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
         state = state.copy(busy = step)
         scope.launch {
             val output = try {
-                withContext(Dispatchers.IO) { block() }
+                withContext(Dispatchers.IO) {
+                    try {
+                        block()
+                    } finally {
+                        maintenance?.close()
+                        maintenance = null
+                    }
+                }
             } catch (e: Exception) {
                 "Failed: ${e.message ?: e.javaClass.simpleName}"
             }
@@ -258,9 +288,37 @@ class LinuxController(val environment: LinuxEnvironment, private val scope: Coro
                 diskUsage = null,
             )
             refreshDiskUsage()
+            // A new rootfs has its own check.
+            refreshFastPath()
             rootfsChanged()
             setUpUser()
         }
+    }
+
+    companion object {
+        // The application context lives as long as the process.
+        @SuppressLint("StaticFieldLeak")
+        @Volatile private var instance: Pair<Context, LinuxController>? = null
+
+        /** One per process, like Linux: its work outlives any screen, and two never run at once. */
+        fun get(context: Context): LinuxController {
+            val app = context.applicationContext
+            // Only tests have more than one application.
+            instance?.takeIf { it.first === app }?.let { return it.second }
+            return synchronized(this) {
+                instance?.takeIf { it.first === app }?.second ?: create(app).also { instance = app to it }
+            }
+        }
+
+        private fun create(context: Context) =
+            LinuxController(linuxEnvironment(context), CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)).apply {
+                stopSessions = {
+                    TerminalTabs.closeAll()
+                    ChatController.existing()?.close()
+                }
+                rootfsChanged = { HomeDocumentsProvider.rootsChanged(context) }
+                backupInLinux = { HomeDocumentsProvider.fileOf(context, it) }
+            }
     }
 }
 
@@ -275,24 +333,29 @@ fun linuxEnvironment(context: Context): LinuxEnvironment =
 @Composable
 fun rememberLinuxController(): LinuxController {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val controller = remember { LinuxController(linuxEnvironment(context.applicationContext), scope) }
+    val controller = remember { LinuxController.get(context) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) controller.installFromDocument(uri)
     }
-    controller.pickArchive = { picker.launch(arrayOf("application/x-xz", "application/octet-stream", "*/*")) }
-    controller.rootfsChanged = { HomeDocumentsProvider.rootsChanged(context.applicationContext) }
+    val pickArchive = { picker.launch(arrayOf("application/x-xz", "application/octet-stream", "*/*")) }
     val backupTarget = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(HomeBackup.MIME_TYPE)) { uri ->
         if (uri != null) controller.backUpTo(uri)
     }
     val backup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) controller.restoreFrom(uri)
     }
-    controller.pickBackupTarget = { name -> backupTarget.launch(name) }
-    controller.pickBackup = { backup.launch(arrayOf(HomeBackup.MIME_TYPE, "application/x-gzip", "application/octet-stream", "*/*")) }
-    controller.stopSessions = {
-        TerminalTabs.closeAll()
-        ChatController.existing()?.close()
+    val pickBackupTarget = { name: String -> backupTarget.launch(name) }
+    val pickBackup = { backup.launch(arrayOf(HomeBackup.MIME_TYPE, "application/x-gzip", "application/octet-stream", "*/*")) }
+    controller.pickArchive = pickArchive
+    controller.pickBackupTarget = pickBackupTarget
+    controller.pickBackup = pickBackup
+    DisposableEffect(controller) {
+        onDispose {
+            // The controller outlives this screen; a newer one may have set its own already.
+            if (controller.pickArchive === pickArchive) controller.pickArchive = {}
+            if (controller.pickBackupTarget === pickBackupTarget) controller.pickBackupTarget = {}
+            if (controller.pickBackup === pickBackup) controller.pickBackup = {}
+        }
     }
     return controller
 }

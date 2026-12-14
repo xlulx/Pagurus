@@ -40,6 +40,12 @@ object HomeBackup {
         val output = Drain(process.inputStream, "restore-output")
         val bytes = try {
             process.outputStream.use { copy(input, it, progress) }
+        } catch (e: SourceException) {
+            // Stopped where the backup broke off: nothing more is extracted, and the caller learns why.
+            process.destroy()
+            process.waitFor()
+            output.join(JOIN_MILLIS)
+            throw e.cause
         } catch (e: IOException) {
             // tar stopped reading; its exit code and messages say why.
             -1L
@@ -49,11 +55,17 @@ object HomeBackup {
         return bytes
     }
 
+    private class SourceException(override val cause: IOException) : IOException(cause.message, cause)
+
     private fun copy(input: InputStream, output: OutputStream, progress: (Long) -> Unit): Long {
         val buffer = ByteArray(1 shl 16)
         var total = 0L
         while (true) {
-            val n = input.read(buffer)
+            val n = try {
+                input.read(buffer)
+            } catch (e: IOException) {
+                throw SourceException(e)
+            }
             if (n < 0) return total
             output.write(buffer, 0, n)
             total += n

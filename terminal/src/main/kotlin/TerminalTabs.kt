@@ -29,6 +29,9 @@ object TerminalTabs {
 
     internal var onScreenChanged: ((TerminalSession) -> Unit)? = null
 
+    /** Starts the session's process; tests stand in for it, which needs Termux' native library. */
+    internal var startProcess: (TerminalSession) -> Unit = { it.updateSize(START_COLUMNS, START_ROWS, 0, 0) }
+
     private var nextId = 1
     private var clipboard: ClipboardManager? = null
 
@@ -38,6 +41,15 @@ object TerminalTabs {
         val session = TerminalSession(
             launch.argv.first(), launch.cwd, launch.argv.toTypedArray(), env, TRANSCRIPT_ROWS, Client,
         )
+        try {
+            // Started now, not when first shown: Linux use is counted from here until it ends, and a session that
+            // never started has no process to end (Termux would signal process 0, the app's own group).
+            startProcess(session)
+        } catch (e: Throwable) {
+            launch.use.close()
+            throw e
+        }
+        uses[session] = launch.use
         val tab = TerminalTab(nextId++, session)
         _tabs.update { it + tab }
         _selected.value = _tabs.value.lastIndex
@@ -52,12 +64,18 @@ object TerminalTabs {
 
     fun selectNext(step: Int) = select(_selected.value + step)
 
+    /** Linux use ends when the process has. */
     fun close(tab: TerminalTab) {
-        tab.session.finishIfRunning()
+        if (tab.session.pid > 0) tab.session.finishIfRunning()
         remove(tab.session)
     }
 
     fun closeAll() = _tabs.value.forEach { close(it) }
+
+    internal fun finished(session: TerminalSession) {
+        uses.remove(session)?.close()
+        remove(session)
+    }
 
     private fun remove(session: TerminalSession) {
         val before = _tabs.value
@@ -68,7 +86,11 @@ object TerminalTabs {
         _revision.update { it + 1 }
     }
 
+    private val uses = java.util.concurrent.ConcurrentHashMap<TerminalSession, AutoCloseable>()
+
     private const val TRANSCRIPT_ROWS = 5000
+    private const val START_COLUMNS = 80
+    private const val START_ROWS = 24
     private const val TAG = "PagurusTerminal"
 
     private object Client : TerminalSessionClient {
@@ -80,9 +102,7 @@ object TerminalTabs {
             _revision.update { it + 1 }
         }
 
-        override fun onSessionFinished(finishedSession: TerminalSession) {
-            remove(finishedSession)
-        }
+        override fun onSessionFinished(finishedSession: TerminalSession) = finished(finishedSession)
 
         override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {
             if (text.isNullOrEmpty()) return

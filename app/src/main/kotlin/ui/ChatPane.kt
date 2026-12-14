@@ -668,10 +668,8 @@ private fun MessageBox(
     // A working conversation takes queued messages even at the limit.
     val canSend = !empty && !attaching && (working || canStart)
     val send = {
-        if (canSend) {
-            actions.send(text)
-            actions.editDraft("")
-        }
+        // The draft is cleared by what sends it, and only once it is sent.
+        if (canSend) actions.send(text)
     }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -34,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -83,7 +85,7 @@ private val SIDE_BY_SIDE_MIN_WIDTH = 840.dp
 private fun PagurusApp(settings: AppSettings) {
     val context = LocalContext.current
     val linux = rememberLinuxController()
-    val agent = rememberAgentController(linux)
+    val agent = rememberAgentController()
     val diagnostics = rememberDiagnostics(linux.environment) { agent.state.status }
     LaunchedEffect(linux.state.installedVersion) { agent.refresh() }
     var destination by rememberSaveable { mutableStateOf(Destination.TERMINAL) }
@@ -93,6 +95,8 @@ private fun PagurusApp(settings: AppSettings) {
     val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
     val wide = windowWidth >= SIDE_BY_SIDE_MIN_WIDTH
 
+    val resources = LocalResources.current
+
     fun newTab() {
         if (linux.state.installedVersion == null) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -101,7 +105,15 @@ private fun PagurusApp(settings: AppSettings) {
             // The session notification is how Android lets the app keep shells running.
             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        TerminalTabs.open(context, linux.environment.terminalLaunch())
+        val launch = try {
+            linux.environment.terminalLaunch()
+        } catch (e: Exception) {
+            // For example while Linux is busy with an update.
+            val reason = e.message ?: e.javaClass.simpleName
+            Toast.makeText(context, resources.getString(R.string.terminal_open_failed, reason), Toast.LENGTH_LONG).show()
+            return
+        }
+        TerminalTabs.open(context, launch)
         SessionService.ensureRunning(context)
     }
 

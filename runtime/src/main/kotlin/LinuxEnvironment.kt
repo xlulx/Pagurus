@@ -18,8 +18,10 @@ class LinuxEnvironment(
     private val sharedStorageEnabled: () -> Boolean = { false },
     private val fastPathEnabled: () -> Boolean = { false },
     private val desktopRuntimeDir: () -> File? = { null },
+    private val gate: LinuxGate = LinuxGate.shared,
 ) {
-    data class Launch(val argv: List<String>, val env: Map<String, String>, val cwd: String)
+    /** Holds a use of [LinuxGate] until the terminal it starts ends. */
+    class Launch(val argv: List<String>, val env: Map<String, String>, val cwd: String, val use: AutoCloseable)
 
     private val baseDir = baseDir(context)
     val installer = RootfsInstaller(baseDir)
@@ -27,7 +29,8 @@ class LinuxEnvironment(
     init {
         val rootfs = installer.rootfsDir
         GuestDns.watch(context.applicationContext) { choice ->
-            if (installer.installed() != null) runCatching { GuestFiles.writeResolvConf(rootfs, choice.servers) }
+            // While Linux is busy it is written at the next start instead.
+            runCatching { gate.use { if (installer.installed() != null) GuestFiles.writeResolvConf(rootfs, choice.servers) } }
         }
     }
     private val fastPathCheck = FastPathCheck(File(baseDir, "fastpath.properties"))
@@ -71,7 +74,9 @@ class LinuxEnvironment(
      * Runs once and blocks; [start] and [terminalLaunch] call it too. sudo gets the set-user-ID bit an older app did
      * not keep when unpacking.
      */
-    fun setUpUser(): GuestUser = synchronized(USER_LOCK) {
+    fun setUpUser(): GuestUser = gate.use { setUpUserIn() }
+
+    private fun setUpUserIn(): GuestUser = synchronized(USER_LOCK) {
         val user = guestUser()
         if (user.isRoot) return user
         val rootfs = installer.rootfsDir
@@ -116,7 +121,7 @@ class LinuxEnvironment(
         rootfs: Component,
         download: Downloader.Progress? = null,
         unpack: RootfsArchive.Progress? = null,
-        beforeReplace: () -> Unit = {},
+        beforeReplace: () -> Unit,
     ): RootfsInstaller.Installed {
         val file = File(File(context.cacheDir, DOWNLOADS), rootfs.fileName)
         Downloader.download(rootfs.url, file, rootfs.size, download)
@@ -142,7 +147,7 @@ class LinuxEnvironment(
         uri: Uri,
         expected: Component,
         progress: RootfsArchive.Progress? = null,
-        beforeReplace: () -> Unit = {},
+        beforeReplace: () -> Unit,
     ): RootfsInstaller.Installed {
         val copy = File(context.cacheDir, expected.fileName)
         try {
@@ -165,34 +170,82 @@ class LinuxEnvironment(
         }
     }
 
-    fun restoreHome(uri: Uri, progress: (Long) -> Unit): Long {
-        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
-        return input.use { HomeBackup.restore(start(HomeBackup.RESTORE_COMMAND, mergeErrors = false), it, progress) }
+    /**
+     * Opened once sessions have stopped, so none changes it while it is read. [inLinux] gives the file behind a backup
+     * kept in Linux itself, read directly because its provider refuses everyone during maintenance.
+     */
+    fun restoreHome(
+        uri: Uri,
+        maintain: () -> LinuxGate.Maintenance,
+        inLinux: (Uri) -> File? = { null },
+        progress: (Long) -> Unit,
+    ): Long {
+        val during = maintain()
+        // A source that stops sending must not keep Linux closed.
+        val input = StalledInput(RESTORE_IDLE_MS) {
+            inLinux(uri)?.inputStream() ?: context.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
+        }
+        return input.use {
+            it.awaitStart()
+            HomeBackup.restore(start(HomeBackup.RESTORE_COMMAND, mergeErrors = false, during), it, progress)
+        }
     }
 
-    fun start(command: List<String>, mergeErrors: Boolean = true): Process {
-        val launch = prepare(command, terminal = false)
-        val builder = ProcessBuilder(launch.argv).redirectErrorStream(mergeErrors).directory(File(launch.cwd))
-        val env = builder.environment()
-        env.clear()
-        env.putAll(launch.env)
-        return builder.start()
+    /** For changes the app makes to Linux files itself; refused like [start]. */
+    fun enter(): AutoCloseable = gate.enter()
+
+    /**
+     * Refused with [LinuxGate.BusyException] while maintenance runs, unless it is [during] that maintenance. [holds]: a
+     * use the caller took earlier, which keeps maintenance waiting until this has started.
+     */
+    fun start(
+        command: List<String>,
+        mergeErrors: Boolean = true,
+        during: LinuxGate.Maintenance? = null,
+        holds: AutoCloseable? = null,
+    ): Process {
+        val use = when {
+            during != null -> AutoCloseable {}
+            holds != null -> gate.extend(holds)
+            else -> gate.enter()
+        }
+        try {
+            val (argv, env, cwd) = prepare(command, terminal = false)
+            val builder = ProcessBuilder(argv).redirectErrorStream(mergeErrors).directory(File(cwd))
+            builder.environment().apply {
+                clear()
+                putAll(env)
+            }
+            return builder.start().also { gate.holdUntilExit(it, use) }
+        } catch (e: Throwable) {
+            use.close()
+            throw e
+        }
     }
 
-    fun terminalLaunch(shell: List<String> = listOf("/bin/bash", "--login")): Launch =
-        prepare(shell, terminal = true)
+    /** Refused like [start]; the terminal closes the returned use when it ends. */
+    fun terminalLaunch(shell: List<String> = listOf("/bin/bash", "--login")): Launch {
+        val use = gate.enter()
+        try {
+            val (argv, env, cwd) = prepare(shell, terminal = true)
+            return Launch(argv, env, cwd, use)
+        } catch (e: Throwable) {
+            use.close()
+            throw e
+        }
+    }
 
-    private fun prepare(command: List<String>, terminal: Boolean): Launch {
+    private fun prepare(command: List<String>, terminal: Boolean): Triple<List<String>, Map<String, String>, String> {
         check(installer.installed() != null) { "the Linux environment is not installed" }
         installer.migrate()
-        val user = setUpUser()
+        val user = setUpUserIn()
         HardLinks.prepare(installer.rootfsDir)
         GuestFiles.writeResolvConf(installer.rootfsDir, dns().servers)
         for (tool in GUEST_TOOLS) {
             context.assets.open(tool).use { GuestFiles.installTool(installer.rootfsDir, tool, it.readBytes()) }
         }
         val proot = command(terminal, fastPathBackend(), user)
-        return Launch(proot.argv(command), proot.hostEnv(System.getenv()), proot.hostCwd.path)
+        return Triple(proot.argv(command), proot.hostEnv(System.getenv()), proot.hostCwd.path)
     }
 
     fun fastPathStatus(): FastPathStatus {
@@ -242,8 +295,25 @@ class LinuxEnvironment(
         return if (use) RuntimeBackend.PROOT_FASTPATH else RuntimeBackend.PROOT
     }
 
+    /** Uses Linux until both the check's own writes and its process (even one killed after a timeout) end. */
     private fun runFastPathCheck(id: String): FastPathCheck.Result {
         val library = fastPathLibrary ?: return FastPathCheck.Result(id, false, "this build has no fast path library")
+        return gate.use {
+            // Taken first: once maintenance waits, no new use is given, and the process must not run without one.
+            val processUse = gate.enter()
+            var held = false
+            try {
+                runFastPathCheck(id, library) { process ->
+                    gate.holdUntilExit(process, processUse)
+                    held = true
+                }
+            } finally {
+                if (!held) processUse.close()
+            }
+        }
+    }
+
+    private fun runFastPathCheck(id: String, library: ByteArray, started: (Process) -> Unit): FastPathCheck.Result {
         GuestFiles.writeFile(installer.rootfsDir, FastPath.GUEST_LIBRARY, library)
         // As root: what it checks does not depend on the user, and it writes the result outside the home.
         val proot = command(backend = RuntimeBackend.PROOT_FASTPATH, user = GuestUser.ROOT).let { it.copy(guestEnv = it.guestEnv + FastPath.CHECK_ENV) }
@@ -256,7 +326,7 @@ class LinuxEnvironment(
             putAll(proot.hostEnv(System.getenv()))
         }
         try {
-            val process = builder.start()
+            val process = builder.start().also(started)
             val finished = process.waitFor(CHECK_SECONDS, TimeUnit.SECONDS)
             if (!finished) process.destroyForcibly()
             val text = output.readText()
@@ -272,6 +342,8 @@ class LinuxEnvironment(
     }
 
     companion object {
+        private const val RESTORE_IDLE_MS = 60_000L
+
         fun baseDir(context: Context): File = File(context.filesDir, "linux")
 
         /** A rootfs whose version is not a number is never offered as an update. */

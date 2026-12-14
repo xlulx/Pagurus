@@ -90,6 +90,7 @@ class AgentChatTest {
     private class StayingClaude(val fixture: String) : GuestShell {
         val commands = CopyOnWriteArrayList<List<String>>()
         val processes = CopyOnWriteArrayList<Process>()
+
         override fun start(command: List<String>): Process {
             commands += command
             val script = "IFS= read -r line; cat '${Fixtures.file("$fixture.out.jsonl").path}'; cat > /dev/null"
@@ -115,6 +116,46 @@ class AgentChatTest {
         assertTrue(shell.processes[0].waitFor(10, TimeUnit.SECONDS))
         assertTrue(chat.state.items.none { it is ChatItem.Notice })
         chat.close()
+    }
+
+    @Test
+    fun `Claude Code starts under the use of Linux the message was sent with, which ends after`() {
+        val startedUnder = mutableListOf<AutoCloseable>()
+        var closed = false
+        val use = AutoCloseable { closed = true }
+        val inner = StayingClaude("hello")
+        val shell = object : GuestShell {
+            override fun start(command: List<String>): Process = error("started without the use")
+
+            override fun start(command: List<String>, held: AutoCloseable): Process {
+                startedUnder += held
+                return inner.start(command)
+            }
+        }
+        val chat = AgentChat(shell)
+        chat.send("one", use)
+        chat.drain()
+        assertEquals(listOf(use), startedUnder)
+        assertTrue(closed)
+        chat.close()
+    }
+
+    @Test
+    fun `closing while Claude Code starts for a sent message closes the session it starts`() {
+        val starting = java.util.concurrent.CountDownLatch(1)
+        val go = java.util.concurrent.CountDownLatch(1)
+        val inner = StayingClaude("hello")
+        val chat = AgentChat({ command ->
+            starting.countDown()
+            go.await(5, TimeUnit.SECONDS)
+            inner.start(command)
+        })
+        chat.send("one")
+        assertTrue(starting.await(5, TimeUnit.SECONDS))
+        chat.close()
+        go.countDown()
+        chat.drain()
+        assertTrue(inner.processes.single().waitFor(10, TimeUnit.SECONDS))
     }
 
     @Test

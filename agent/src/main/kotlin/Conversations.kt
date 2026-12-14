@@ -25,6 +25,12 @@ class Conversations(
     private val switching = Any()
 
     private val background = CopyOnWriteArrayList<AgentChat>()
+
+    /**
+     * New chats left before Claude Code started for them, none closed: the next new chats, oldest first, so that no
+     * draft or message that could not start is lost.
+     */
+    private val spares = CopyOnWriteArrayList<AgentChat>()
     private val unseen = CopyOnWriteArrayList<AgentChat>()
 
     val state: ChatState get() = current.state
@@ -56,14 +62,21 @@ class Conversations(
 
     fun currentFolder(): String? = current.folder()
 
-    fun send(text: String): Boolean {
+    /** See [AgentChat.send]; false past the limit, with [held] left to the caller. */
+    fun send(text: String, held: AutoCloseable? = null): Boolean {
         if (atLimit) return false
-        current.send(text)
+        current.send(text, held)
         return true
     }
 
     fun newChat() = synchronized(switching) {
-        leave(newAgentChat())
+        if (current.unstarted) return
+        leave(takeSpare() ?: newAgentChat())
+    }
+
+    private fun takeSpare(): AgentChat? = spares.firstOrNull()?.also {
+        spares.remove(it)
+        it.setOptions(options())
     }
 
     fun switchTo(sessionId: String): Boolean = synchronized(switching) {
@@ -98,7 +111,7 @@ class Conversations(
         val chat = all().firstOrNull { it.state.sessionId == sessionId } ?: return true
         if (chat.state.working) return false
         if (chat === current) {
-            current = newAgentChat()
+            current = takeSpare() ?: newAgentChat()
         } else {
             background.remove(chat)
             unseen.remove(chat)
@@ -109,7 +122,7 @@ class Conversations(
     }
 
     fun closeAll() {
-        for (chat in all()) {
+        for (chat in all() + spares) {
             chat.interrupt()
             chat.close()
         }
@@ -121,7 +134,11 @@ class Conversations(
         val previous = current
         current = next
         if (previous !== next) {
-            if (previous.state.working) background.add(previous) else previous.close()
+            when {
+                previous.state.working -> background.add(previous)
+                previous.neverStarted -> spares.add(previous)
+                else -> previous.close()
+            }
         }
         onChange()
     }
@@ -135,9 +152,15 @@ class Conversations(
     /** Called by [chat] after each change, while it holds its own lock: takes no lock here. */
     private fun changed(chat: AgentChat, state: ChatState) {
         if (chat !== current && chat in background && !state.working) {
-            // A background turn ended: its process is not needed until the conversation is opened again.
-            chat.close()
-            if (chat !in unseen) unseen.add(chat)
+            if (state.sessionId == null) {
+                // It could not start, so no history has it: it waits for a new chat instead.
+                background.remove(chat)
+                spares.add(chat)
+            } else {
+                // A background turn ended: its process is not needed until the conversation is opened again.
+                chat.close()
+                if (chat !in unseen) unseen.add(chat)
+            }
         }
         onChange()
     }

@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.Executors
 
 /** No-ops by default, for previews. */
@@ -79,6 +80,9 @@ data class ConversationList(
 class ChatController private constructor(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { Thread(it, "chat-io").apply { isDaemon = true } }
+
+    /** For files other apps give, which may take any time. */
+    private val reading = Executors.newSingleThreadExecutor { Thread(it, "chat-attachments").apply { isDaemon = true } }
     private val prefs = context.getSharedPreferences("chat", Context.MODE_PRIVATE)
 
     private val environment by lazy { linuxEnvironment(context) }
@@ -87,8 +91,14 @@ class ChatController private constructor(private val context: Context) {
     // Before conversations, which asks for chat options as it starts.
     private val deviceTool by lazy { DeviceTool(DeviceControl.get(context)) }
 
+    private val shell = object : GuestShell {
+        override fun start(command: List<String>): Process = environment.start(command)
+
+        override fun start(command: List<String>, held: AutoCloseable): Process = environment.start(command, holds = held)
+    }
+
     private val conversations = Conversations(
-        GuestShell { environment.start(it) },
+        shell,
         options = ::chatOptions,
         harness = harness,
         onUsage = { windows -> main.post { usageReported(windows) } },
@@ -130,11 +140,14 @@ class ChatController private constructor(private val context: Context) {
 
     private val drafts = mutableStateMapOf<String, String>()
 
-    val draft: String get() = drafts[state.sessionId.orEmpty()].orEmpty()
+    /** Every conversation has its own from the start, so new ones never share a draft. */
+    private val key: String get() = conversations.current.id
+
+    val draft: String get() = drafts[key].orEmpty()
 
     private val attachments = mutableStateMapOf<String, List<PendingAttachment>>()
 
-    val pendingAttachments: List<PendingAttachment> get() = attachments[state.sessionId.orEmpty()].orEmpty()
+    val pendingAttachments: List<PendingAttachment> get() = attachments[key].orEmpty()
 
     var attaching by mutableStateOf(false)
         private set
@@ -156,7 +169,7 @@ class ChatController private constructor(private val context: Context) {
         stop = { conversations.current.interrupt() },
         sendNow = { conversations.current.interrupt() },
         newChat = { conversations.newChat() },
-        editDraft = { drafts[state.sessionId.orEmpty()] = it },
+        editDraft = { drafts[key] = it },
         openConversation = ::open,
         refreshConversations = ::refreshList,
         setOptions = ::changeOptions,
@@ -171,57 +184,102 @@ class ChatController private constructor(private val context: Context) {
     init {
         restoreLast()
         io.execute { File(context.cacheDir, SHARED_DIR).deleteRecursively() }
+        reading.execute { File(context.cacheDir, STAGING_DIR).deleteRecursively() }
     }
 
     fun addAttachments(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        val key = state.sessionId.orEmpty()
+        val key = this.key
         attachments[key] = attachments[key].orEmpty() + uris.map { PendingAttachment(it, displayName(it)) }
     }
 
     private fun removeAttachment(index: Int) {
-        val key = state.sessionId.orEmpty()
+        val key = this.key
         attachments[key] = attachments[key].orEmpty().filterIndexed { i, _ -> i != index }
     }
 
     private fun send(text: String) {
-        val files = pendingAttachments
-        if (files.isEmpty()) return sendText(text)
         if (attaching) return
-        val key = state.sessionId.orEmpty()
+        val files = pendingAttachments
+        // Refused here, before anything changes, while Linux is busy: the message stays where it was written.
+        if (files.isEmpty()) return sendText(text, enterLinux(R.string.chat_send_failed) ?: return)
+        enterLinux(R.string.chat_send_failed)?.close() ?: return
+        val key = this.key
         val folder = conversations.currentFolder() ?: return
         attaching = true
-        io.execute {
-            var failed: String? = null
-            val paths = files.mapNotNull { file ->
-                try {
-                    copyAttachment(Attachments.dir(folder), file)
-                } catch (e: IOException) {
-                    failed = context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName)
-                    null
-                }
+        val staging = File(context.cacheDir, "$STAGING_DIR/${UUID.randomUUID()}")
+        // Read before Linux is entered, on a thread of its own: a file another app is slow to give holds no use of
+        // Linux, and no other chat work waits behind it.
+        reading.execute {
+            val staged = runCatching {
+                files.mapIndexed { i, file -> file to attachStep(file) { stage(file.uri, File(staging, "$i")) } }
+            }.getOrElse {
+                staging.deleteRecursively()
+                return@execute attached(key, text, Result.failure(it), null)
             }
-            main.post {
-                attaching = false
-                val error = failed
-                if (error != null) {
-                    // Nothing is sent; files already copied stay in the folder.
-                    drafts[key] = text
-                    toast(error)
-                } else {
-                    attachments.remove(key)
-                    sendText(Attachments.message(text, paths))
+            io.execute {
+                var held: AutoCloseable? = null
+                var outcome: Result<List<String>> = Result.failure(IllegalStateException("not copied"))
+                try {
+                    outcome = runCatching {
+                        val use = try {
+                            environment.enter()
+                        } catch (e: IOException) {
+                            throw AttachFailed(context.getString(R.string.chat_send_failed, e.message ?: e.javaClass.simpleName))
+                        }
+                        held = use
+                        staged.map { (file, copy) -> attachStep(file) { copyAttachment(Attachments.dir(folder), file.name, copy, use) } }
+                    }
+                } finally {
+                    staging.deleteRecursively()
+                    attached(key, text, outcome, held)
                 }
             }
         }
     }
 
+    /** Any thread. [held] ends here unless the message is sent with it. */
+    private fun attached(key: String, text: String, result: Result<List<String>>, held: AutoCloseable?) {
+        main.post {
+            attaching = false
+            val paths = result.getOrNull()
+            if (paths != null && key != this.key) {
+                // Sent here, it would go to another conversation: the message and its files wait where they were.
+                held?.close()
+                toast(context.getString(R.string.chat_attach_left))
+            } else if (paths == null || held == null) {
+                // Nothing is sent; files already copied stay in the folder, the draft as it is now.
+                held?.close()
+                toast(result.exceptionOrNull()?.message ?: result.toString())
+            } else {
+                attachments.remove(key)
+                sendText(Attachments.message(text, paths), held, key, draft = text)
+            }
+        }
+    }
+
+    private class AttachFailed(message: String) : Exception(message)
+
+    /** Any failure, a revoked grant included, becomes one that names [file]. */
+    private fun <T> attachStep(file: PendingAttachment, step: () -> T): T = try {
+        step()
+    } catch (e: Exception) {
+        throw AttachFailed(context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName))
+    }
+
+    /** Runs on [reading]. */
+    private fun stage(uri: Uri, to: File): File {
+        to.parentFile?.mkdirs()
+        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("cannot be read")
+        input.use { source -> to.outputStream().use { source.copyTo(it) } }
+        return to
+    }
+
     /** Runs on [io]. */
-    private fun copyAttachment(dir: String, file: PendingAttachment): String {
+    private fun copyAttachment(dir: String, fileName: String, copy: File, held: AutoCloseable): String {
         val rootfs = rootfs()
-        val name = Attachments.uniqueName(file.name) { File(rootfs, "$dir/$it".removePrefix("/")).exists() }
-        val input = context.contentResolver.openInputStream(file.uri) ?: throw IOException("cannot be read")
-        input.use { Attachments.copy(GuestShell { environment.start(it) }, dir, name, it) }
+        val name = Attachments.uniqueName(fileName) { File(rootfs, "$dir/$it".removePrefix("/")).exists() }
+        copy.inputStream().use { Attachments.copy(GuestShell { environment.start(it, holds = held) }, dir, name, it) }
         return "$dir/$name"
     }
 
@@ -286,9 +344,10 @@ class ChatController private constructor(private val context: Context) {
         return Attachments.safeName(name ?: uri.lastPathSegment)
     }
 
-    private fun sendText(text: String) {
-        if (!conversations.send(text)) return
-        drafts.remove(state.sessionId.orEmpty())
+    /** The draft goes only if it is still [draft]: what was typed while files were copied stays. */
+    private fun sendText(text: String, held: AutoCloseable, key: String = this.key, draft: String = text) {
+        if (!conversations.send(text, held)) return held.close()
+        if (drafts[key] == draft) drafts.remove(key)
         publish()
         // Android may stop a background app mid-turn; the service keeps it running.
         SessionService.ensureRunning(context)
@@ -311,18 +370,22 @@ class ChatController private constructor(private val context: Context) {
 
     private fun rename(id: String, title: String) {
         if (conversations.isWorking(id)) return
+        val use = enterLinux() ?: return
         io.execute {
-            harness.renameConversation(rootfs(), home(), id, title)
+            changeFiles(use) { harness.renameConversation(rootfs(), home(), id, title) }
             refreshList()
         }
     }
 
     private fun delete(id: String) {
-        if (!conversations.forget(id)) return
+        if (conversations.isWorking(id)) return
+        // Nothing is forgotten unless its files can go too.
+        val use = enterLinux() ?: return
+        if (!conversations.forget(id)) return use.close()
         drafts.remove(id)
         if (prefs.getString(KEY_LAST, null) == id) prefs.edit { remove(KEY_LAST) }
         io.execute {
-            deleteFiles(id)
+            changeFiles(use) { deleteFiles(id) }
             refreshList()
         }
     }
@@ -342,6 +405,23 @@ class ChatController private constructor(private val context: Context) {
     private fun home(): String = environment.guestUser().home
 
     private fun load(id: String): ChatState? = harness.loadConversation(rootfs(), home(), id)
+
+    /** Runs on [io]; ends [use]. */
+    private fun changeFiles(use: AutoCloseable, change: () -> Unit) {
+        try {
+            use.use { change() }
+        } catch (e: IOException) {
+            main.post { toast(context.getString(R.string.chat_change_failed, e.message ?: e.javaClass.simpleName)) }
+        }
+    }
+
+    /** Null, with the reason shown, while Linux files are replaced. */
+    private fun enterLinux(failed: Int = R.string.chat_change_failed): AutoCloseable? = try {
+        environment.enter()
+    } catch (e: IOException) {
+        toast(context.getString(failed, e.message ?: e.javaClass.simpleName))
+        null
+    }
 
     /** Links inside are removed, not followed. */
     private fun deleteFiles(id: String) {
@@ -386,6 +466,7 @@ class ChatController private constructor(private val context: Context) {
         private const val KEY_LAST = "last_conversation"
         private const val KEY_USAGE = "usage"
         private const val SHARED_DIR = "shared"
+        private const val STAGING_DIR = "attaching"
 
         private fun mimeType(name: String): String =
             MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())

@@ -33,19 +33,30 @@ class AgentChat(
     @Volatile
     private var restartForEffort = false
 
-    fun send(text: String) {
+    /**
+     * [held]: a use of Linux the caller took when the message was written, so that no maintenance begins before Claude
+     * Code has started for it. Closed here once it is no longer needed.
+     */
+    fun send(text: String, held: AutoCloseable? = null) {
         val message = text.trim()
-        if (message.isEmpty()) return
+        if (message.isEmpty()) {
+            held?.close()
+            return
+        }
         val wasWorking = state.working
         update { it.userSent(message) }
         io.execute {
-            var running = synchronized(lock) { session?.takeIf { it.isRunning } }
-            if (running != null && restartForEffort && !wasWorking) {
-                restart(running)
-                running = null
+            try {
+                var running = synchronized(lock) { session?.takeIf { it.isRunning } }
+                if (running != null && restartForEffort && !wasWorking) {
+                    restart(running)
+                    running = null
+                }
+                val current = running ?: start(held) ?: return@execute
+                write { current.send(message) }
+            } finally {
+                held?.close()
             }
-            val current = running ?: start() ?: return@execute
-            write { current.send(message) }
         }
     }
 
@@ -72,6 +83,15 @@ class AgentChat(
             }
         }
     }
+
+    /** The conversation's id from the start: a new one gets the id Claude Code will be given. */
+    val id: String get() = synchronized(lock) { state.sessionId ?: newId() }
+
+    /** Nothing sent yet, nothing on its way. */
+    val unstarted: Boolean get() = state.let { it.sessionId == null && it.items.isEmpty() && !it.working }
+
+    /** Claude Code never started for it, so it is in no history: only kept, it can be shown again. */
+    val neverStarted: Boolean get() = state.let { it.sessionId == null && !it.working }
 
     /** Null without a home. A new conversation gets its id here. */
     fun folder(): String? = synchronized(lock) {
@@ -100,9 +120,9 @@ class AgentChat(
         io.execute { old?.close() }
     }
 
+    /** Also closes a session that a send queued earlier is still starting. */
     fun close() {
-        val old = synchronized(lock) { session }
-        io.execute { old?.close() }
+        io.execute { synchronized(lock) { session }?.close() }
     }
 
     /** Runs on [io]. */
@@ -116,11 +136,12 @@ class AgentChat(
         running.awaitExit(RESTART_WAIT_MS)
     }
 
-    private fun start(): AgentConnection? {
+    private fun start(held: AutoCloseable?): AgentConnection? {
         val myGeneration = synchronized(lock) { generation }
         restartForEffort = false
+        val starting = if (held == null) shell else GuestShell.Holding(shell, held)
         return try {
-            val started = harness.startChat(shell, startOptions()) { event ->
+            val started = harness.startChat(starting, startOptions()) { event ->
                 if (event is AgentEvent.RateLimit && event.windows.isNotEmpty()) onUsage(event.windows)
                 update(myGeneration) { it.reduce(event) }
             }
