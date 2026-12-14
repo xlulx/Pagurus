@@ -70,6 +70,7 @@ class RootfsInstaller internal constructor(
             val swap = Swap()
             try {
                 moveHomesAside()
+                swap.kept += KEPT.filter { File(keepDir, it.path).exists() }
                 FileTrees.deleteRecursively(oldDir)
                 if (rootfsDir.exists()) {
                     if (!move(rootfsDir, oldDir)) throw IOException("cannot move the old rootfs aside")
@@ -100,12 +101,16 @@ class RootfsInstaller internal constructor(
         var movedAside = false
         var movedIn = false
         val added = mutableListOf<File>()
+
+        /** The folders that hold the user's files, not the image's. */
+        val kept = mutableListOf<Kept>()
     }
 
     /** The previous rootfs, its homes and its marker, as they were before the install began to swap. */
     private fun rollBack(previousMarker: ByteArray?, swap: Swap) {
         if (swap.movedIn) {
-            moveHomesAside()
+            // A folder the old rootfs did not have stays out of it.
+            moveHomesAside(swap.kept)
             // Entries the new image gave /home: the old rootfs never had them.
             for (entry in swap.added) FileTrees.deleteRecursively(File(File(keepDir, "home"), entry.name))
             FileTrees.deleteRecursively(rootfsDir)
@@ -123,13 +128,13 @@ class RootfsInstaller internal constructor(
     }
 
     /** Unless an install cut short already left them there: the rootfs on disk then has the image's, not the user's. */
-    private fun moveHomesAside() {
+    private fun moveHomesAside(folders: List<Kept> = KEPT) {
         keepDir.mkdirs()
         val keptRoot = File(keepDir, "root")
         if (legacyKeptHome.exists() && !keptRoot.exists() && !move(legacyKeptHome, keptRoot)) {
             throw IOException("cannot move ${legacyKeptHome.name}")
         }
-        for (folder in KEPT) {
+        for (folder in folders) {
             val kept = File(keepDir, folder.path)
             val current = File(rootfsDir, folder.path)
             if (!kept.exists() && current.isDirectory && !move(current, kept)) {

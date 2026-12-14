@@ -260,6 +260,23 @@ class RootfsInstallerTest {
     }
 
     @Test
+    fun `a rolled back update from a rootfs without home has none again`() {
+        val (first, firstSha) = archive("first")
+        installer.install(first, firstSha, "1")
+        File(base, "rootfs/.l2s").mkdirs()
+        val second = TestArchive.minimalRootfs("second").dir("./home").dir("./home/newuser")
+            .file("./home/newuser/.profile", "new").writeTo(File(tmp.root, "second.tar.xz"))
+
+        assertThrows(IOException::class.java) {
+            failingMove("rootfs.keep/.l2s", "rootfs/.l2s").install(second, FileTrees.sha256(second), "2")
+        }
+        assertEquals("1", installer.installed()?.version)
+        assertFalse(File(base, "rootfs/home").exists())
+        assertTrue(File(base, "rootfs/.l2s").isDirectory)
+        assertEquals(listOf("rootfs", "rootfs.properties"), base.list()!!.sorted())
+    }
+
+    @Test
     fun `a first install that fails leaves the kept homes for the next one`() {
         File(base, "rootfs.keep/root/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
         File(base, "rootfs.keep/.l2s").mkdirs()
