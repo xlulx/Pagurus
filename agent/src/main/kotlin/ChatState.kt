@@ -102,8 +102,9 @@ data class ChatState(
         return copy(items = left, working = working && (turnRunning || pending))
     }
 
+    /** Claude Code did not start: a message sent since still waits for it. */
     fun failed(message: String): ChatState =
-        finishStreaming().copy(working = false, turnRunning = false, permissions = emptyList()).let { it.add(ChatItem.Notice(it.key(), message, isError = true)) }
+        finishStreaming().copy(working = items.any { it is ChatItem.UserMessage && !it.delivered }, turnRunning = false, permissions = emptyList()).let { it.add(ChatItem.Notice(it.key(), message, isError = true)) }
 
     fun permissionAnswered(requestId: String, allowed: Boolean): ChatState {
         val request = permissions.firstOrNull { it.requestId == requestId } ?: return this

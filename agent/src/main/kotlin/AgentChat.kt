@@ -8,7 +8,7 @@ interface Preparation : AutoCloseable {
     /** Throws, with the reason, if the message cannot go. */
     fun run()
 
-    /** [run] failed: the message has left the conversation, and goes back to who wrote it. */
+    /** It could not go, as [reason] says: the message has left the conversation, and goes back to who wrote it. */
     fun notSent(reason: String)
 }
 
@@ -64,7 +64,12 @@ class AgentChat(
                     restart(running)
                     running = null
                 }
-                val current = running ?: start(held) ?: return@execute
+                var refused = "${harness.name} did not start"
+                val current = running ?: start(held, key) { refused = it }
+                if (current == null) {
+                    preparation?.notSent(refused)
+                    return@execute
+                }
                 if (preparation != null) {
                     val shown = synchronized(lock) { generation }
                     val failed = try {
@@ -165,7 +170,8 @@ class AgentChat(
         running.awaitExit(RESTART_WAIT_MS)
     }
 
-    private fun start(held: AutoCloseable?): AgentConnection? {
+    /** On failure the message [key] leaves the conversation, and [failed] gets the reason. */
+    private fun start(held: AutoCloseable?, key: String, failed: (String) -> Unit): AgentConnection? {
         val myGeneration = synchronized(lock) { generation }
         restartForEffort = false
         val starting = if (held == null) shell else GuestShell.Holding(shell, held)
@@ -183,7 +189,9 @@ class AgentChat(
             }
             started
         } catch (e: Exception) {
-            update(myGeneration) { it.failed("Could not start ${harness.name}: ${e.message ?: e.javaClass.simpleName}") }
+            val reason = "Could not start ${harness.name}: ${e.message ?: e.javaClass.simpleName}"
+            update(myGeneration) { it.withdrawn(key).failed(reason) }
+            failed(reason)
             null
         }
     }

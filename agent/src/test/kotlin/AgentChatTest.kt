@@ -270,12 +270,15 @@ class AgentChatTest {
     }
 
     @Test
-    fun `a message whose Claude Code cannot start is not prepared`() {
+    fun `a message whose Claude Code cannot start is not prepared, and goes back with the reason`() {
         val preparation = Recorded()
         val chat = AgentChat({ throw java.io.IOException("Linux is busy") })
         chat.send("hello", preparation = preparation)
         chat.drain()
         assertEquals(listOf(0, 1), listOf(preparation.ran, preparation.closed))
+        assertEquals("Could not start Claude Code: Linux is busy", preparation.notSent)
+        assertTrue(chat.state.items.none { it is ChatItem.UserMessage })
+        assertFalse(chat.state.working)
     }
 
     @Test
@@ -283,7 +286,7 @@ class AgentChatTest {
         val chat = AgentChat({ throw java.io.IOException("the Linux environment is not installed") })
         chat.send("hi")
         chat.drain()
-        val notice = chat.state.items.last() as ChatItem.Notice
+        val notice = chat.state.items.single() as ChatItem.Notice
         assertTrue(notice.isError)
         assertTrue(notice.text.contains("not installed"))
         assertFalse(chat.state.working)

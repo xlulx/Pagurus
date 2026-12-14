@@ -227,7 +227,7 @@ class ConversationsTest {
     }
 
     @Test
-    fun `a new chat whose Claude Code could not start is the next new chat, with its message`() {
+    fun `a new chat whose Claude Code could not start is the next new chat, saying why`() {
         val conversations = Conversations(GuestShell { throw java.io.IOException("Linux is busy") })
         val failed = conversations.current
         conversations.send("hi")
@@ -236,7 +236,7 @@ class ConversationsTest {
         conversations.open(ChatState(sessionId = "b"))
         conversations.newChat()
         assertSame(failed, conversations.current)
-        assertEquals("hi", (failed.state.items.first() as ChatItem.UserMessage).text)
+        assertTrue((failed.state.items.single() as ChatItem.Notice).isError)
     }
 
     @Test
@@ -269,7 +269,7 @@ class ConversationsTest {
         await("it has failed") { !failed.state.working }
         conversations.newChat()
         assertSame(failed, conversations.current)
-        assertEquals("hi", (failed.state.items.first() as ChatItem.UserMessage).text)
+        assertTrue((failed.state.items.single() as ChatItem.Notice).isError)
     }
 
     @Test

@@ -210,9 +210,9 @@ class ChatController private constructor(private val context: Context) {
             } catch (e: IOException) {
                 return@deliver false
             }
-            val copies = if (folder == null || files.isEmpty()) null else Copies(chat.id, message, folder, files, held)
-            val full = Attachments.message(message, copies?.paths.orEmpty())
-            conversations.send(full, to = chat, held = held, preparation = copies).also { sent ->
+            val outgoing = Outgoing(chat.id, message, folder, files, held)
+            val full = Attachments.message(message, outgoing.paths)
+            conversations.send(full, to = chat, held = held, preparation = outgoing).also { sent ->
                 if (sent) {
                     publish()
                     // Android may stop a background app mid-turn; the service keeps it running.
@@ -242,24 +242,25 @@ class ChatController private constructor(private val context: Context) {
         context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName)
 
     /**
-     * A message's files, copied into Linux only once its conversation runs for it: a message that does not go leaves
-     * nothing there, so nothing is ever removed. Their own folder keeps their names free. If one cannot be copied, the
+     * A message and its files, copied into Linux only once its conversation runs for it: a message that does not go
+     * leaves nothing there, so nothing is ever removed. Their own folder keeps their names free. If it cannot go, the
      * message goes back to [key]'s composer as [text] with its files.
      */
-    private inner class Copies(
+    private inner class Outgoing(
         private val key: String,
         private val text: String,
-        folder: String,
+        folder: String?,
         private val files: List<Staged>,
         private val held: AutoCloseable,
     ) : Preparation {
-        private val dir = Attachments.messageDir(folder)
+        private val dir = folder?.let { Attachments.messageDir(it) }
         private val names = mutableSetOf<String>().let { taken ->
             files.map { file -> Attachments.uniqueName(file.name) { it in taken }.also { taken += it } }
         }
         val paths = names.map { "$dir/$it" }
 
         override fun run() {
+            val dir = dir ?: return
             for ((file, name) in files.zip(names)) {
                 try {
                     file.file.inputStream().use { Attachments.copy(GuestShell { environment.start(it, holds = held) }, dir, name, it) }

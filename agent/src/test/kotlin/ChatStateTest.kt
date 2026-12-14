@@ -76,6 +76,18 @@ class ChatStateTest {
     }
 
     @Test
+    fun `a failed start leaves a message sent since working, until it fails too`() {
+        var state = ChatState().userSent("A")
+        val a = state.items.last().key
+        state = state.userSent("B")
+        val b = state.items.last().key
+        state = state.withdrawn(a).failed("Could not start")
+        assertTrue(state.working)
+        state = state.withdrawn(b).failed("Could not start")
+        assertFalse(state.working)
+    }
+
+    @Test
     fun `a tool call gets its input and output`() {
         val state = Fixtures.replay("read-file")
         val kinds = state.items.map { it::class.simpleName }
