@@ -37,7 +37,7 @@ class ChatStateTest {
         var state = ChatState().userSent("A").reduce(AgentEvent.UserReplayed("A"))
         state = state.userSent("B")
         val b = state.items.last().key
-        state = state.withdrawn(b, turnRuns = true)
+        state = state.withdrawn(b)
         assertTrue(state.working)
         assertEquals(listOf("A"), state.items.map { (it as ChatItem.UserMessage).text })
 
@@ -49,7 +49,7 @@ class ChatStateTest {
     fun `a message withdrawn while a later one is on its way leaves that one working`() {
         var state = ChatState().userSent("A")
         val a = state.items.last().key
-        state = state.userSent("C").withdrawn(a, turnRuns = false)
+        state = state.userSent("C").withdrawn(a)
         assertTrue(state.working)
         assertEquals(listOf("C"), state.items.map { (it as ChatItem.UserMessage).text })
     }
@@ -57,9 +57,22 @@ class ChatStateTest {
     @Test
     fun `a message withdrawn with no turn running leaves nothing working`() {
         val state = ChatState().userSent("A")
-        val withdrawn = state.withdrawn(state.items.last().key, turnRuns = false)
+        val withdrawn = state.withdrawn(state.items.last().key)
         assertFalse(withdrawn.working)
         assertTrue(withdrawn.items.isEmpty())
+    }
+
+    @Test
+    fun `two messages withdrawn one after the other with no turn running leave nothing working`() {
+        var state = ChatState().userSent("A")
+        val a = state.items.last().key
+        state = state.userSent("B")
+        val b = state.items.last().key
+        state = state.withdrawn(a)
+        assertTrue(state.working)
+        state = state.withdrawn(b)
+        assertFalse(state.working)
+        assertTrue(state.items.isEmpty())
     }
 
     @Test

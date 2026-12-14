@@ -76,7 +76,7 @@ class AgentChat(
                     }
                     if (failed != null) {
                         // Never written, so no replay will name it: it leaves the conversation, which goes on as it was.
-                        update(shown) { it.withdrawn(key, turnRuns = wasWorking) }
+                        update(shown) { it.withdrawn(key) }
                         preparation.notSent(failed)
                         return@execute
                     }
