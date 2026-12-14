@@ -258,6 +258,18 @@ class AgentChatTest {
     }
 
     @Test
+    fun `a message whose Claude Code ends while it is prepared goes back`() {
+        lateinit var process: Process
+        val chat = AgentChat({ ProcessBuilder("sh", "-c", "exit 0").start().also { process = it } })
+        val preparation = Recorded { process.waitFor(10, TimeUnit.SECONDS) }
+        chat.send("hello", preparation = preparation)
+        chat.drain()
+        assertEquals("Claude Code ended before the message was sent", preparation.notSent)
+        assertTrue(chat.state.items.none { it is ChatItem.UserMessage })
+        assertEquals(1, preparation.closed)
+    }
+
+    @Test
     fun `a message whose Claude Code cannot start is not prepared`() {
         val preparation = Recorded()
         val chat = AgentChat({ throw java.io.IOException("Linux is busy") })

@@ -65,14 +65,21 @@ class AgentChat(
                     running = null
                 }
                 val current = running ?: start(held) ?: return@execute
-                val shown = synchronized(lock) { generation }
-                try {
-                    preparation?.run()
-                } catch (e: Exception) {
-                    // Never written, so no replay will name it: it leaves the conversation, which goes on as it was.
-                    update(shown) { it.withdrawn(key, turnRuns = wasWorking) }
-                    preparation?.notSent(e.message ?: e.javaClass.simpleName)
-                    return@execute
+                if (preparation != null) {
+                    val shown = synchronized(lock) { generation }
+                    val failed = try {
+                        preparation.run()
+                        // It can take a while: Claude Code may have ended meanwhile.
+                        if (current.isRunning) null else "${harness.name} ended before the message was sent"
+                    } catch (e: Exception) {
+                        e.message ?: e.javaClass.simpleName
+                    }
+                    if (failed != null) {
+                        // Never written, so no replay will name it: it leaves the conversation, which goes on as it was.
+                        update(shown) { it.withdrawn(key, turnRuns = wasWorking) }
+                        preparation.notSent(failed)
+                        return@execute
+                    }
                 }
                 write { current.send(message) }
             } finally {
