@@ -34,7 +34,7 @@ data class DesktopEnd(val id: Long, val status: Int, val lastLine: String?, val 
  * leaves the Linux processes running untraced, so it is never killed.
  */
 class DesktopSession {
-    enum class Start { STARTED, ALREADY_RUNNING, BLOCKED }
+    enum class Start { STARTED, ALREADY_RUNNING, BLOCKED, STOPPED_SINCE }
 
     private val _run = MutableStateFlow(DesktopRun.STOPPED)
     val run: StateFlow<DesktopRun> = _run.asStateFlow()
@@ -51,9 +51,16 @@ class DesktopSession {
     private var blocks = 0
     private var ends = 0L
 
+    /** Every stop asked for, even with none running: one asked for while a start was on its way cancels that start. */
+    @get:Synchronized
+    var stops = 0L
+        private set
+
+    /** [stopsBefore]: [stops] when the start was asked for; none starts if a stop was asked for since. */
     @Synchronized
-    fun start(launch: () -> Process): Start {
+    fun start(stopsBefore: Long = stops, launch: () -> Process): Start {
         if (blocks > 0) return Start.BLOCKED
+        if (stops != stopsBefore) return Start.STOPPED_SINCE
         if (_run.value != DesktopRun.STOPPED) return Start.ALREADY_RUNNING
         // Launched under the lock, so that blockAndStop() also stops one being launched.
         val process = launch()
@@ -79,6 +86,7 @@ class DesktopSession {
     /** Asks it to stop; [run] says when it has. */
     @Synchronized
     fun stop() {
+        stops++
         val process = process ?: return
         if (_run.value != DesktopRun.RUNNING) return
         _run.value = DesktopRun.STOPPING
@@ -173,12 +181,17 @@ class DesktopController(
     val actions = DesktopActions(
         install = { install() },
         open = ::open,
+        refresh = ::refresh,
         stop = ::stop,
         scale = ::scale,
         reset = ::reset,
     )
 
     private var installed: Boolean? = null
+    private var unreadable = false
+
+    /** Counts forgotten statuses: one read before is not offered. */
+    private var statusRead = 0
     private var run = session.run.value
     private var working = false
 
@@ -202,11 +215,20 @@ class DesktopController(
 
     fun refresh() = work { readStatus() }
 
+    /** While Linux files change: what was read may be gone, so nothing is offered until it is read again. */
+    fun forgetStatus() {
+        statusRead++
+        installed = null
+        unreadable = false
+        publish()
+    }
+
     fun open() = work {
         if (session.run.value == DesktopRun.RUNNING) {
             show()
             return@work
         }
+        val stops = session.stops
         if (!withContext(io) { prepare() }) {
             state = state.copy(message = messages.failed)
             return@work
@@ -214,11 +236,12 @@ class DesktopController(
         // Before it starts: it can end, with its reason, before start() returns.
         state = state.copy(message = null)
         starting()
-        when (withContext(io) { session.start(launch) }) {
+        when (withContext(io) { session.start(stops, launch) }) {
             DesktopSession.Start.BLOCKED -> {
                 state = state.copy(message = messages.linuxBusy)
                 return@work
             }
+            DesktopSession.Start.STOPPED_SINCE -> return@work
             DesktopSession.Start.STARTED, DesktopSession.Start.ALREADY_RUNNING -> Unit
         }
         show()
@@ -239,15 +262,24 @@ class DesktopController(
     }
 
     private suspend fun readStatus() {
+        val read = statusRead
         val result = try {
             withContext(io) { command(listOf("status"), COMMAND_SECONDS) }
         } catch (e: IllegalStateException) {
             // Linux is not installed.
             DesktopCommandResult(null, e.message.orEmpty())
         }
+        if (read != statusRead) return
         val parsed = parseDesktopStatus(result.output)
+        val wasUnreadable = unreadable
         installed = parsed?.first
-        if (parsed != null) state = state.copy(scale = parsed.second)
+        unreadable = parsed == null
+        state = if (parsed != null) {
+            // Its own message goes with it; any other, such as why the desktop ended, stays.
+            state.copy(scale = parsed.second, message = if (wasUnreadable) null else state.message)
+        } else {
+            state.copy(message = result.output.trim().lines().lastOrNull()?.ifBlank { null })
+        }
     }
 
     private fun publish() {
@@ -256,6 +288,7 @@ class DesktopController(
                 run != DesktopRun.STOPPED -> DesktopStatus.RUNNING
                 installed == true -> DesktopStatus.INSTALLED
                 installed == false -> DesktopStatus.NOT_INSTALLED
+                unreadable -> DesktopStatus.UNREADABLE
                 else -> null
             },
             busy = working || run == DesktopRun.STOPPING,

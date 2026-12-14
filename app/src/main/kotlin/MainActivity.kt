@@ -98,8 +98,13 @@ private fun PagurusApp(settings: AppSettings) {
     val desktop = rememberDesktopController(linux)
     LaunchedEffect(linux.state.installedVersion) { agent.refresh() }
     var destination by rememberSaveable { mutableStateOf(Destination.TERMINAL) }
-    LaunchedEffect(destination, linux.state.installedVersion) {
-        if (destination == Destination.DESKTOP && linux.state.installedVersion != null) desktop.refresh()
+    val linuxBusy = linux.state.busy != null
+    LaunchedEffect(destination, linux.state.installedVersion, linuxBusy) {
+        when {
+            // A reset or restore may take the desktop away while its version stays the same.
+            linuxBusy -> desktop.forgetStatus()
+            destination == Destination.DESKTOP && linux.state.installedVersion != null -> desktop.refresh()
+        }
     }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         SessionService.refresh(context)
@@ -121,15 +126,15 @@ private fun PagurusApp(settings: AppSettings) {
     fun newTab(shell: List<String>? = null) {
         if (linux.state.installedVersion == null) return
         askForNotifications()
-        val launch = try {
-            if (shell == null) linux.environment.terminalLaunch() else linux.environment.terminalLaunch(shell)
+        try {
+            val launch = if (shell == null) linux.environment.terminalLaunch() else linux.environment.terminalLaunch(shell)
+            TerminalTabs.open(context, launch)
         } catch (e: Exception) {
-            // For example while Linux is busy with an update.
+            // For example while Linux is busy with an update, or no terminal process could start.
             val reason = e.message ?: e.javaClass.simpleName
             Toast.makeText(context, resources.getString(R.string.terminal_open_failed, reason), Toast.LENGTH_LONG).show()
             return
         }
-        TerminalTabs.open(context, launch)
         SessionService.ensureRunning(context)
     }
 

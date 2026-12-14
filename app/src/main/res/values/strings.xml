@@ -100,6 +100,8 @@
     <string name="desktop_reset_hint">Puts the panel, theme and window settings back. The old ones are kept as .bak files.</string>
     <string name="desktop_reset_action">Reset desktop settings</string>
     <string name="desktop_checking">Checking…</string>
+    <string name="desktop_unreadable">Could not check whether the desktop is installed.</string>
+    <string name="desktop_check_again">Check again</string>
     <string name="desktop_start_failed">The desktop could not start.</string>
     <string name="desktop_ended">The desktop stopped.</string>
     <string name="desktop_scale_failed">The scale could not be set.</string>

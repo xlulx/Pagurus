@@ -30,7 +30,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.xlulx.pagurus.R
 
-enum class DesktopStatus { NOT_INSTALLED, INSTALLED, RUNNING }
+/** [UNREADABLE]: Linux did not say whether it is installed. */
+enum class DesktopStatus { NOT_INSTALLED, INSTALLED, RUNNING, UNREADABLE }
 
 /** [status] null: not known yet. [scale] null: fitted to the screen. */
 data class DesktopUiState(
@@ -43,6 +44,7 @@ data class DesktopUiState(
 class DesktopActions(
     val install: () -> Unit = {},
     val open: () -> Unit = {},
+    val refresh: () -> Unit = {},
     val stop: () -> Unit = {},
     val scale: (Float?) -> Unit = {},
     val reset: () -> Unit = {},
@@ -80,6 +82,7 @@ private fun Launch(state: DesktopUiState, actions: DesktopActions, modifier: Mod
                     DesktopStatus.NOT_INSTALLED -> R.string.desktop_not_installed
                     DesktopStatus.INSTALLED -> R.string.desktop_stopped
                     DesktopStatus.RUNNING -> R.string.desktop_running
+                    DesktopStatus.UNREADABLE -> R.string.desktop_unreadable
                 },
             ),
             style = MaterialTheme.typography.bodyMedium,
@@ -88,8 +91,13 @@ private fun Launch(state: DesktopUiState, actions: DesktopActions, modifier: Mod
         state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             val installed = state.status != DesktopStatus.NOT_INSTALLED
+            val unreadable = state.status == DesktopStatus.UNREADABLE
             Button(
-                onClick = if (installed) actions.open else actions.install,
+                onClick = when {
+                    unreadable -> actions.refresh
+                    installed -> actions.open
+                    else -> actions.install
+                },
                 enabled = state.status != null && !state.busy,
                 modifier = Modifier.weight(1f).height(LAUNCH_HEIGHT),
                 shape = RoundedCornerShape(20.dp),
@@ -97,7 +105,13 @@ private fun Launch(state: DesktopUiState, actions: DesktopActions, modifier: Mod
                 Icon(painterResource(R.drawable.ic_desktop_windows), contentDescription = null, modifier = Modifier.size(28.dp))
                 Spacer(Modifier.size(12.dp))
                 Text(
-                    stringResource(if (installed) R.string.desktop_open else R.string.desktop_install),
+                    stringResource(
+                        when {
+                            unreadable -> R.string.desktop_check_again
+                            installed -> R.string.desktop_open
+                            else -> R.string.desktop_install
+                        },
+                    ),
                     style = MaterialTheme.typography.titleLarge,
                 )
             }

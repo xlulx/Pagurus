@@ -29,6 +29,8 @@ class DesktopControllerTest {
     private val commands = mutableListOf<List<String>>()
     private var status = "installed auto"
     private var prepared = true
+    private var preparing: () -> Unit = {}
+    private var reading: () -> Unit = {}
     private var launches = 0
     private var shows = 0
     private var starts = 0
@@ -40,14 +42,14 @@ class DesktopControllerTest {
         command = { args, _ ->
             commands += args
             when (args.first()) {
-                "status" -> DesktopCommandResult(0, "$status\n")
+                "status" -> DesktopCommandResult(0, "$status\n").also { reading() }
                 "reset" -> DesktopCommandResult(0, "Defaults again.\n")
                 "scale" -> if (args.last() == "3") DesktopCommandResult(null, "") else DesktopCommandResult(0, "")
                 else -> DesktopCommandResult(0, "")
             }
         },
         launch = { launches++; launch() },
-        prepare = { prepared },
+        prepare = { preparing(); prepared },
         show = { shows++ },
         messages = DesktopMessages(failed = "could not start", stopped = "stopped", scaleFailed = "no scale", linuxBusy = "busy"),
         session = session,
@@ -77,6 +79,52 @@ class DesktopControllerTest {
         assertEquals(DesktopStatus.NOT_INSTALLED, desktop.state.status)
         assertEquals(2f, desktop.state.scale)
         assertFalse(desktop.state.busy)
+    }
+
+    @Test
+    fun `a status Linux does not give can be checked again`() {
+        status = "bash: pagurus-desktop: not found"
+        val desktop = controller()
+        desktop.refresh()
+        assertEquals(DesktopStatus.UNREADABLE, desktop.state.status)
+        assertEquals("bash: pagurus-desktop: not found", desktop.state.message)
+        assertFalse(desktop.state.busy)
+
+        status = "installed auto"
+        desktop.refresh()
+        assertEquals(DesktopStatus.INSTALLED, desktop.state.status)
+        assertNull(desktop.state.message)
+    }
+
+    @Test
+    fun `a status read before Linux files changed is not offered`() {
+        val desktop = controller()
+        desktop.refresh()
+        desktop.forgetStatus()
+        assertNull(desktop.state.status)
+
+        reading = { desktop.forgetStatus() }
+        desktop.refresh()
+        assertNull(desktop.state.status)
+
+        reading = {}
+        desktop.refresh()
+        assertEquals(DesktopStatus.INSTALLED, desktop.state.status)
+    }
+
+    @Test
+    fun `a stop asked for while it is prepared cancels that open, not later ones`() {
+        val desktop = controller()
+        desktop.refresh()
+        preparing = { session.stop() }
+        desktop.open()
+        assertEquals(listOf(0, 0), listOf(launches, shows))
+        assertEquals(DesktopRun.STOPPED, session.run.value)
+
+        preparing = {}
+        desktop.open()
+        assertEquals(listOf(1, 1), listOf(launches, shows))
+        process.exit(0)
     }
 
     @Test
