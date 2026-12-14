@@ -203,4 +203,37 @@ class ConversationsTest {
         assertSame(failed, conversations.current)
         assertEquals("hi", (failed.state.items.first() as ChatItem.UserMessage).text)
     }
+
+    @Test
+    fun `new chats left before they started are all kept, and come back oldest first`() {
+        val conversations = Conversations(GuestShell { throw java.io.IOException("Linux is busy") })
+        val failed = conversations.current
+        conversations.send("hi")
+        failed.drain()
+        conversations.newChat()
+        val empty = conversations.current
+        conversations.open(ChatState(sessionId = "h"))
+        conversations.newChat()
+        assertSame(failed, conversations.current)
+        conversations.newChat()
+        assertSame(empty, conversations.current)
+    }
+
+    @Test
+    fun `a new chat left while it starts, which then cannot, is the next new chat`() {
+        val go = java.util.concurrent.CountDownLatch(1)
+        val conversations = Conversations(GuestShell {
+            go.await(5, TimeUnit.SECONDS)
+            throw java.io.IOException("Linux is busy")
+        })
+        val failed = conversations.current
+        conversations.send("hi")
+        conversations.open(ChatState(sessionId = "h"))
+        go.countDown()
+        failed.drain()
+        await("it has failed") { !failed.state.working }
+        conversations.newChat()
+        assertSame(failed, conversations.current)
+        assertEquals("hi", (failed.state.items.first() as ChatItem.UserMessage).text)
+    }
 }

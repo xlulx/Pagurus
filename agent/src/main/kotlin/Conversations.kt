@@ -27,10 +27,10 @@ class Conversations(
     private val background = CopyOnWriteArrayList<AgentChat>()
 
     /**
-     * A new chat that was left before Claude Code started for it: the next new chat, so that its draft and a message
-     * that could not start are not lost.
+     * New chats left before Claude Code started for them, none closed: the next new chats, oldest first, so that no
+     * draft or message that could not start is lost.
      */
-    private var spare: AgentChat? = null
+    private val spares = CopyOnWriteArrayList<AgentChat>()
     private val unseen = CopyOnWriteArrayList<AgentChat>()
 
     val state: ChatState get() = current.state
@@ -74,8 +74,8 @@ class Conversations(
         leave(takeSpare() ?: newAgentChat())
     }
 
-    private fun takeSpare(): AgentChat? = spare?.also {
-        spare = null
+    private fun takeSpare(): AgentChat? = spares.firstOrNull()?.also {
+        spares.remove(it)
         it.setOptions(options())
     }
 
@@ -122,7 +122,7 @@ class Conversations(
     }
 
     fun closeAll() {
-        for (chat in all() + listOfNotNull(spare)) {
+        for (chat in all() + spares) {
             chat.interrupt()
             chat.close()
         }
@@ -136,10 +136,7 @@ class Conversations(
         if (previous !== next) {
             when {
                 previous.state.working -> background.add(previous)
-                previous.neverStarted -> {
-                    spare?.close()
-                    spare = previous
-                }
+                previous.neverStarted -> spares.add(previous)
                 else -> previous.close()
             }
         }
@@ -155,9 +152,15 @@ class Conversations(
     /** Called by [chat] after each change, while it holds its own lock: takes no lock here. */
     private fun changed(chat: AgentChat, state: ChatState) {
         if (chat !== current && chat in background && !state.working) {
-            // A background turn ended: its process is not needed until the conversation is opened again.
-            chat.close()
-            if (chat !in unseen) unseen.add(chat)
+            if (state.sessionId == null) {
+                // It could not start, so no history has it: it waits for a new chat instead.
+                background.remove(chat)
+                spares.add(chat)
+            } else {
+                // A background turn ended: its process is not needed until the conversation is opened again.
+                chat.close()
+                if (chat !in unseen) unseen.add(chat)
+            }
         }
         onChange()
     }
