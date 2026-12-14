@@ -79,6 +79,9 @@ class AgentChat(
     /** Nothing sent yet, so nothing to keep but what is being written. */
     val unstarted: Boolean get() = state.let { it.sessionId == null && it.items.isEmpty() && !it.working }
 
+    /** Claude Code never started for it, so it is in no history: only kept, it can be shown again. */
+    val neverStarted: Boolean get() = state.let { it.sessionId == null && !it.working }
+
     /** Its own folder, deleted with it, whatever folder it works in. Null without a home. */
     fun attachmentFolder(): String? {
         val home = options.home ?: return null

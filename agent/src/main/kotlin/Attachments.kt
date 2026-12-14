@@ -1,7 +1,11 @@
 package io.github.xlulx.pagurus.agent
 
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
 
 object Attachments {
     const val DIR = "attachments"
@@ -22,13 +26,18 @@ object Attachments {
         return (2..Int.MAX_VALUE).asSequence().map { "$stem ($it)$ext" }.first { !taken(it) }
     }
 
-    /** Copies of a message that was not sent. Through a guest shell, like [copy]. */
-    fun remove(shell: GuestShell, paths: List<String>) {
-        if (paths.isEmpty()) return
-        val process = shell.start(listOf("/bin/sh", "-c", "rm -f -- \"\$@\"", "sh") + paths)
-        process.outputStream.close()
-        process.inputStream.readBytes()
-        process.waitFor()
+    /** What [file] is now, so that [remove] can tell it from a file put at its path since. */
+    fun identity(file: File): Any? = try {
+        Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
+    } catch (e: IOException) {
+        null
+    }
+
+    /** Copies of a message that was not sent, each with its [identity] when made: removed only if still that file. */
+    fun remove(copies: Map<File, Any>) {
+        for ((file, made) in copies) {
+            if (identity(file) == made) file.delete()
+        }
     }
 
     /** Through a guest shell, so the file belongs to the user the agent runs as. */

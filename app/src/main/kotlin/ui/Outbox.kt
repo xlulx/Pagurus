@@ -36,11 +36,14 @@ class Outbox(
     fun attachments(key: String): List<PendingAttachment> = attachments[key].orEmpty()
 
     fun edit(key: String, text: String) {
+        forgotten -= key
         drafts[key] = text
     }
 
     fun attach(key: String, files: List<PendingAttachment>) {
-        if (files.isNotEmpty()) attachments[key] = attachments(key) + files
+        if (files.isEmpty()) return
+        forgotten -= key
+        attachments[key] = attachments(key) + files
     }
 
     fun removeAttachment(key: String, index: Int) {
@@ -48,7 +51,7 @@ class Outbox(
         attachments[key] = attachments(key).filterIndexed { i, _ -> i != index }
     }
 
-    /** The conversation was deleted: an unsent message does not come back to it. */
+    /** The conversation was deleted: an unsent message does not come back to it, until it is written in again. */
     fun forget(key: String) {
         drafts.remove(key)
         attachments.remove(key)
@@ -61,6 +64,8 @@ class Outbox(
      */
     fun send(key: String, text: String, folder: String?, deliver: (String) -> Boolean) {
         if (attaching) return
+        // Written in again, so it is there again: a backup may have brought it back.
+        forgotten -= key
         val files = attachments(key)
         if (files.isEmpty()) {
             if (deliver(text)) drafts.remove(key) else tell(notSent)

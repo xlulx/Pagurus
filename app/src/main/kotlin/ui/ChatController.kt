@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /** No-ops by default, for previews. */
@@ -127,17 +128,14 @@ class ChatController private constructor(private val context: Context) {
     var usage by mutableStateOf(AccountUsage.fromJson(prefs.getString(KEY_USAGE, null)))
         private set
 
+    /** Each copy as it was made, so that removing copies of an unsent message spares what a restore put there since. */
+    private val copies = ConcurrentHashMap<String, Pair<File, Any>>()
+
     private val outbox = Outbox(
         background = { io.execute(it) },
         main = { main.post(it) },
         copy = ::copyAttachment,
-        removeCopies = { paths ->
-            try {
-                Attachments.remove(GuestShell { environment.start(it) }, paths)
-            } catch (e: IOException) {
-                // Left in the conversation's folder, which goes with it.
-            }
-        },
+        removeCopies = { paths -> Attachments.remove(paths.mapNotNull { copies.remove(it) }.toMap()) },
         copyFailed = { file, e -> context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName) },
         notSent = context.getString(R.string.chat_not_sent),
         tell = ::toast,
@@ -211,7 +209,9 @@ class ChatController private constructor(private val context: Context) {
         val name = Attachments.uniqueName(file.name) { File(rootfs, "$dir/$it".removePrefix("/")).exists() }
         val input = context.contentResolver.openInputStream(file.uri) ?: throw IOException("cannot be read")
         input.use { Attachments.copy(GuestShell { environment.start(it) }, dir, name, it) }
-        return "$dir/$name"
+        val path = "$dir/$name"
+        FileLinks.hostFile(rootfs, path)?.let { file -> Attachments.identity(file)?.let { copies[path] = file to it } }
+        return path
     }
 
     /** Copied out of the rootfs, so other apps get that file and nothing else of the Linux environment. */

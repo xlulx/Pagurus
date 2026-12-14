@@ -148,4 +148,16 @@ class OutboxTest {
         assertEquals("", outbox.draft("a"))
         assertTrue(outbox.attachments("a").isEmpty())
     }
+
+    @Test
+    fun `a deleted conversation that is written in again, as after a restore, gets its message back`() {
+        outbox.forget("a")
+        outbox.edit("a", "look")
+        outbox.attach("a", listOf(file("notes.txt")))
+        takes = false
+        send()
+        copied()
+        assertEquals("look", outbox.draft("a"))
+        assertEquals(listOf("notes.txt"), outbox.attachments("a").map { it.name })
+    }
 }
