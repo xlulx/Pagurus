@@ -126,6 +126,9 @@ class ChatController private constructor(private val context: Context) {
     var atLimit by mutableStateOf(false)
         private set
 
+    var hasSpare by mutableStateOf(false)
+        private set
+
     var conversationList by mutableStateOf(ConversationList())
         private set
 
@@ -145,7 +148,7 @@ class ChatController private constructor(private val context: Context) {
         background = { reading.execute(it) },
         main = { main.post(it) },
         copy = ::copyAttachment,
-        removeCopies = { paths -> Attachments.remove(paths.mapNotNull { copies.remove(it) }.toMap()) },
+        removeCopies = ::removeCopies,
         copyFailed = { file, e -> context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName) },
         notSent = context.getString(R.string.chat_not_sent),
         tell = ::toast,
@@ -228,16 +231,31 @@ class ChatController private constructor(private val context: Context) {
             staged.parentFile?.mkdirs()
             val input = context.contentResolver.openInputStream(file.uri) ?: throw IOException("cannot be read")
             input.use { source -> staged.outputStream().use { source.copyTo(it) } }
-            val dir = Attachments.dir(folder)
-            val rootfs = rootfs()
-            val name = Attachments.uniqueName(file.name) { File(rootfs, "$dir/$it".removePrefix("/")).exists() }
-            staged.inputStream().use { Attachments.copy(GuestShell { environment.start(it) }, dir, name, it) }
-            val path = "$dir/$name"
-            FileLinks.hostFile(rootfs, path)?.let { copy -> Attachments.identity(copy)?.let { copies[path] = copy to it } }
-            return path
+            // One use from naming the copy to knowing it, so that no restore puts another file there meanwhile.
+            return environment.enter().use { use ->
+                val dir = Attachments.dir(folder)
+                val rootfs = rootfs()
+                val name = Attachments.uniqueName(file.name) { File(rootfs, "$dir/$it".removePrefix("/")).exists() }
+                staged.inputStream().use { Attachments.copy(GuestShell { environment.start(it, holds = use) }, dir, name, it) }
+                val path = "$dir/$name"
+                FileLinks.hostFile(rootfs, path)?.let { copy -> Attachments.identity(copy)?.let { copies[path] = copy to it } }
+                path
+            }
         } finally {
             staged.delete()
         }
+    }
+
+    /** Runs on [reading]. Under a use, so that what is checked is what is deleted; left while Linux is busy. */
+    private fun removeCopies(paths: List<String>) {
+        val made = paths.mapNotNull { copies.remove(it) }.toMap()
+        val use = try {
+            environment.enter()
+        } catch (e: IOException) {
+            // The conversation's folder keeps them, and goes with it.
+            return
+        }
+        use.use { Attachments.remove(made) }
     }
 
     /** Copied out of the rootfs, so other apps get that file and nothing else of the Linux environment. */
@@ -403,6 +421,7 @@ class ChatController private constructor(private val context: Context) {
         state = conversations.state
         options = conversations.currentOptions
         atLimit = conversations.atLimit
+        hasSpare = conversations.hasSpare
         conversationList = conversationList.copy(statuses = conversations.statuses())
         _working.value = conversations.anyWorking
         _waiting.value = conversations.anyWaiting

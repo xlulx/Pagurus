@@ -133,6 +133,7 @@ fun ChatPane(
     attaching: Boolean = false,
     conversations: ConversationList = ConversationList(),
     atLimit: Boolean = false,
+    hasSpare: Boolean = false,
     options: ChatOptions = ChatOptions(),
     usage: AccountUsage? = null,
     warnBeforeBypass: Boolean = false,
@@ -170,7 +171,7 @@ fun ChatPane(
                 }
                 UsageButton(usage, state.context)
                 ChatMenu(
-                    newChatEnabled = items.isNotEmpty(),
+                    newChatEnabled = items.isNotEmpty() || hasSpare,
                     onNewChat = actions.newChat,
                     onConversations = { listing = true },
                 )

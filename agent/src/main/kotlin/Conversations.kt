@@ -70,8 +70,11 @@ class Conversations(
         return true
     }
 
+    /** A chat that could not start waits: a new chat shows it, even from an empty one. */
+    val hasSpare: Boolean get() = spares.isNotEmpty()
+
     fun newChat() = synchronized(switching) {
-        if (current.unstarted) return
+        if (current.unstarted && spares.isEmpty()) return
         leave(takeSpare() ?: newAgentChat())
     }
 

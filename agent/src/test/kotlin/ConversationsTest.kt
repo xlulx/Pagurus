@@ -271,4 +271,27 @@ class ConversationsTest {
         assertSame(failed, conversations.current)
         assertEquals("hi", (failed.state.items.first() as ChatItem.UserMessage).text)
     }
+
+    @Test
+    fun `a new chat from an empty one shows a chat that could not start`() {
+        val go = java.util.concurrent.CountDownLatch(1)
+        val conversations = Conversations(GuestShell {
+            go.await(5, TimeUnit.SECONDS)
+            throw java.io.IOException("Linux is busy")
+        })
+        val failed = conversations.current
+        conversations.send("hi")
+        conversations.newChat()
+        val empty = conversations.current
+        assertFalse(conversations.hasSpare)
+        go.countDown()
+        failed.drain()
+        await("it has failed") { conversations.hasSpare }
+        conversations.newChat()
+        assertSame(failed, conversations.current)
+        conversations.newChat()
+        assertSame(empty, conversations.current)
+        // Still unsent, so it waits again.
+        assertTrue(conversations.hasSpare)
+    }
 }
