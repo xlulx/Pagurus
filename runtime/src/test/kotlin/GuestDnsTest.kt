@@ -1,7 +1,6 @@
 package io.github.xlulx.pagurus.runtime
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -13,18 +12,37 @@ import kotlin.concurrent.thread
 class GuestDnsTest {
     @Test
     fun `servers that answer are kept, in Android's order and at most three`() {
-        val choice = GuestDns.choose(listOf("10.0.0.1", "10.0.0.2", "fe80::1%wlan0", "10.0.0.3", "10.0.0.4"),
-            setOf("10.0.0.4", "fe80::1", "10.0.0.2", "10.0.0.3"))
-        assertEquals(listOf("10.0.0.2", "fe80::1", "10.0.0.3"), choice.servers)
+        val choice = GuestDns.choose(listOf("10.0.0.1", "10.0.0.2", "fe80::1%23", "10.0.0.3", "10.0.0.4"),
+            answered("10.0.0.4", "fe80::1%23", "10.0.0.2", "10.0.0.3"))
+        assertEquals(listOf("10.0.0.2", "fe80::1%23", "10.0.0.3"), choice.servers)
         assertEquals("4 of 5 of Android's servers answered", choice.note)
     }
 
     @Test
     fun `public servers when none of Android's answer or there are none`() {
-        assertEquals(listOf("1.1.1.1", "8.8.8.8"), GuestDns.choose(listOf("213.74.0.4", "213.74.1.4"), emptySet()).servers)
+        assertEquals(listOf("1.1.1.1", "8.8.8.8"), GuestDns.choose(listOf("213.74.0.4", "213.74.1.4"), mapOf("213.74.0.4" to GuestDns.Reply.SILENT)).servers)
         assertEquals("Android's servers did not answer: 213.74.0.4, 213.74.1.4",
-            GuestDns.choose(listOf("213.74.0.4", "213.74.1.4"), emptySet()).note)
+            GuestDns.choose(listOf("213.74.0.4", "213.74.1.4"), mapOf("213.74.0.4" to GuestDns.Reply.SILENT)).note)
         assertEquals(listOf("1.1.1.1", "8.8.8.8"), GuestDns.choose(emptyList(), null).servers)
+    }
+
+    private fun answered(vararg servers: String) = servers.associateWith { GuestDns.Reply.ANSWERED }
+
+    @Test
+    fun `a server that refuses the check is kept, with a public one after it`() {
+        val replies = mapOf("10.8.0.1" to GuestDns.Reply.REFUSED, "10.0.0.1" to GuestDns.Reply.SILENT)
+        val choice = GuestDns.choose(listOf("10.8.0.1", "10.0.0.1"), replies)
+        assertEquals(listOf("10.8.0.1", "1.1.1.1"), choice.servers)
+        assertEquals("0 of 2 of Android's servers answered, 1 refused", choice.note)
+        assertEquals(listOf("10.8.0.1", "10.0.0.2", "1.1.1.1"),
+            GuestDns.choose(listOf("10.8.0.1", "10.0.0.2", "10.0.0.3"), replies + answered("10.0.0.2", "10.0.0.3")).servers)
+    }
+
+    @Test
+    fun `a link-local server keeps its zone as a number`() {
+        val address = java.net.Inet6Address.getByAddress(null, InetAddress.getByName("fe80::1").address, 7)
+        assertEquals("fe80:0:0:0:0:0:0:1%7", GuestDns.text(address))
+        assertEquals("10.0.0.1", GuestDns.text(InetAddress.getByName("10.0.0.1")))
     }
 
     @Test
@@ -42,13 +60,13 @@ class GuestDnsTest {
     }
 
     @Test
-    fun `an answer needs the id, the reply bit and no error`() {
+    fun `a reply needs the id and the reply bit, and an answer no error`() {
         val reply = GuestDns.query(7).copyOf().also { it[2] = 0x81.toByte(); it[3] = 0x80.toByte() }
-        assertTrue(GuestDns.isAnswer(7, reply))
-        assertFalse(GuestDns.isAnswer(8, reply))
-        assertFalse(GuestDns.isAnswer(7, GuestDns.query(7)))
-        assertFalse(GuestDns.isAnswer(7, reply.copyOf().also { it[3] = 0x85.toByte() }))
-        assertFalse(GuestDns.isAnswer(7, reply, 11))
+        assertEquals(GuestDns.Reply.ANSWERED, GuestDns.reply(7, reply))
+        assertNull(GuestDns.reply(8, reply))
+        assertNull(GuestDns.reply(7, GuestDns.query(7)))
+        assertEquals(GuestDns.Reply.REFUSED, GuestDns.reply(7, reply.copyOf().also { it[3] = 0x85.toByte() }))
+        assertNull(GuestDns.reply(7, reply, 11))
     }
 
     @Test
@@ -61,7 +79,7 @@ class GuestDnsTest {
                 buffer[2] = 0x81.toByte(); buffer[3] = 0x80.toByte()
                 server.send(DatagramPacket(buffer, packet.length, packet.socketAddress))
             }
-            assertTrue(GuestDns.answers(InetAddress.getLoopbackAddress(), null, 2000, server.localPort))
+            assertEquals(GuestDns.Reply.ANSWERED, GuestDns.probe(InetAddress.getLoopbackAddress(), null, 2000, server.localPort))
         }
     }
 
@@ -69,7 +87,7 @@ class GuestDnsTest {
     fun `a server that stays silent does not answer`() {
         DatagramSocket(0, InetAddress.getLoopbackAddress()).use { server ->
             val start = System.nanoTime()
-            assertFalse(GuestDns.answers(InetAddress.getLoopbackAddress(), null, 200, server.localPort))
+            assertEquals(GuestDns.Reply.SILENT, GuestDns.probe(InetAddress.getLoopbackAddress(), null, 200, server.localPort))
             assertTrue(System.nanoTime() - start < 2_000_000_000)
         }
     }
@@ -99,6 +117,27 @@ class GuestDnsTest {
         assertNull(tracker.cached("a", listOf("10.0.0.1")))
         tracker.reported("b", listOf("10.0.0.1"))
         assertTrue(probes.pending.isEmpty())
+    }
+
+    @Test
+    fun `a probe for a network that is lost is not published`() {
+        val probes = Probes()
+        val tracker = probes.tracker()
+        tracker.reported("a", listOf("10.0.0.1"))
+        tracker.lost("a")
+        probes.pending.removeFirst().run()
+        assertTrue(probes.published.isEmpty())
+        assertNull(tracker.cached("a", listOf("10.0.0.1")))
+    }
+
+    @Test
+    fun `losing an older network keeps the newer one's probe`() {
+        val probes = Probes()
+        val tracker = probes.tracker()
+        tracker.reported("b", listOf("10.0.0.2"))
+        tracker.lost("a")
+        probes.pending.removeFirst().run()
+        assertEquals(listOf("b"), probes.published.map { it.note })
     }
 
     @Test

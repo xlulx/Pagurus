@@ -6,12 +6,13 @@ import android.net.LinkProperties
 import android.net.Network
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Some networks' servers ignore the guest, so only Android's servers that answer it are kept; with none left, public
+ * Some networks' servers ignore the guest, so only Android's servers that reply to it are kept; with none left, public
  * ones.
  */
 object GuestDns {
@@ -21,18 +22,29 @@ object GuestDns {
 
     data class Choice(val servers: List<String>, val note: String)
 
-    /** [answering] null: not probed yet, so the public servers follow Android's in case they do not answer. */
-    fun choose(android: List<String>, answering: Set<String>?): Choice {
-        val usable = android.map { it.trim().substringBefore('%') }.filter { it.isNotEmpty() }.distinct()
+    /** How a server took the probe. A refusal still shows it is reachable: it may serve only a private zone. */
+    enum class Reply { ANSWERED, REFUSED, SILENT }
+
+    /**
+     * [replies] null: not probed yet, so the public servers follow Android's in case they do not answer. A server that
+     * refused is kept, with a public one after it: glibc asks the next server when one refuses.
+     */
+    fun choose(android: List<String>, replies: Map<String, Reply>?): Choice {
+        val usable = android.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         return when {
             usable.isEmpty() -> Choice(GuestFiles.FALLBACK_DNS, "Android reports no servers")
-            answering == null -> Choice((usable.take(MAX_SERVERS - 1) + GuestFiles.FALLBACK_DNS.first()).distinct(), "not checked yet")
+            replies == null -> Choice((usable.take(MAX_SERVERS - 1) + GuestFiles.FALLBACK_DNS.first()).distinct(), "not checked yet")
             else -> {
-                val answered = usable.filter { it in answering }
-                if (answered.isEmpty()) {
-                    Choice(GuestFiles.FALLBACK_DNS, "Android's servers did not answer: ${usable.joinToString()}")
-                } else {
-                    Choice(answered.take(MAX_SERVERS), "${answered.size} of ${usable.size} of Android's servers answered")
+                val reachable = usable.filter { replies[it] == Reply.ANSWERED || replies[it] == Reply.REFUSED }
+                val answered = reachable.count { replies[it] == Reply.ANSWERED }
+                val note = "$answered of ${usable.size} of Android's servers answered"
+                when {
+                    reachable.isEmpty() -> Choice(GuestFiles.FALLBACK_DNS, "Android's servers did not answer: ${usable.joinToString()}")
+                    answered == reachable.size -> Choice(reachable.take(MAX_SERVERS), note)
+                    else -> Choice(
+                        (reachable.take(MAX_SERVERS - 1) + GuestFiles.FALLBACK_DNS.first()).distinct(),
+                        "$note, ${reachable.size - answered} refused",
+                    )
                 }
             }
         }
@@ -48,31 +60,33 @@ object GuestDns {
         0, 1, // IN
     )
 
-    fun isAnswer(id: Int, reply: ByteArray, length: Int = reply.size): Boolean =
-        length >= HEADER_SIZE &&
-            reply[0] == (id shr 8).toByte() && reply[1] == id.toByte() &&
-            reply[2].toInt() and 0x80 != 0 &&
-            reply[3].toInt() and 0x0f == 0
+    /** Null unless [reply] is the server's reply to [id]. */
+    fun reply(id: Int, reply: ByteArray, length: Int = reply.size): Reply? = when {
+        length < HEADER_SIZE || reply[0] != (id shr 8).toByte() || reply[1] != id.toByte() -> null
+        reply[2].toInt() and 0x80 == 0 -> null
+        reply[3].toInt() and 0x0f == 0 -> Reply.ANSWERED
+        else -> Reply.REFUSED
+    }
 
-    fun answers(server: InetAddress, network: Network?, timeoutMs: Int = PROBE_TIMEOUT_MS, port: Int = 53): Boolean = try {
+    fun probe(server: InetAddress, network: Network?, timeoutMs: Int = PROBE_TIMEOUT_MS, port: Int = 53): Reply = try {
         DatagramSocket().use { socket ->
             network?.bindSocket(socket)
             socket.soTimeout = timeoutMs
             val id = (Math.random() * 0xffff).toInt()
             val request = query(id)
             socket.send(DatagramPacket(request, request.size, server, port))
-            val reply = ByteArray(512)
-            val packet = DatagramPacket(reply, reply.size)
+            val buffer = ByteArray(512)
+            val packet = DatagramPacket(buffer, buffer.size)
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.toLong())
-            var answered = false
-            while (!answered && System.nanoTime() < deadline) {
+            var reply: Reply? = null
+            while (reply == null && System.nanoTime() < deadline) {
                 socket.receive(packet)
-                answered = packet.address == server && isAnswer(id, reply, packet.length)
+                if (packet.address == server) reply = reply(id, buffer, packet.length)
             }
-            answered
+            reply ?: Reply.SILENT
         }
     } catch (e: Exception) {
-        false
+        Reply.SILENT
     }
 
     private const val HEADER_SIZE = 12
@@ -83,7 +97,7 @@ object GuestDns {
     fun servers(context: Context): Choice {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return choose(emptyList(), null)
         val network = manager.activeNetwork
-        val android = network?.let { manager.getLinkProperties(it) }?.dnsServers?.mapNotNull { it.hostAddress }.orEmpty()
+        val android = network?.let { manager.getLinkProperties(it) }?.dnsServers?.map(::text).orEmpty()
         return tracker?.cached(network, android) ?: choose(android, null)
     }
 
@@ -98,24 +112,36 @@ object GuestDns {
         if (tracker != null) return
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return
         val watching = DnsTracker<Network>(
-            probe = { network, android -> choose(android, answering(android, network)) },
+            probe = { network, android -> choose(android, replies(android, network)) },
             run = probes::execute,
             changed = changed,
         )
         tracker = watching
         manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
-                watching.reported(network, properties.dnsServers.mapNotNull { it.hostAddress })
+                watching.reported(network, properties.dnsServers.map(::text))
             }
+
+            override fun onLost(network: Network) = watching.lost(network)
         })
     }
 
-    private fun answering(servers: List<String>, network: Network): Set<String> =
+    private fun replies(servers: List<String>, network: Network): Map<String, Reply> =
         servers.map { server ->
-            server.substringBefore('%') to probes.submit<Boolean> {
-                runCatching { answers(InetAddress.getByName(server), network) }.getOrDefault(false)
+            server to probes.submit<Reply> {
+                runCatching { probe(InetAddress.getByName(server), network) }.getOrDefault(Reply.SILENT)
             }
-        }.filter { (_, answered) -> answered.get() }.map { it.first }.toSet()
+        }.associate { (server, reply) -> server to reply.get() }
+
+    /**
+     * A link-local server keeps its zone as a number: glibc cannot reach it without one, and may be unable to look up
+     * the interface by name.
+     */
+    internal fun text(address: InetAddress): String {
+        val plain = address.hostAddress.orEmpty().substringBefore('%')
+        val zone = (address as? Inet6Address)?.scopeId ?: 0
+        return if (zone > 0) "$plain%$zone" else plain
+    }
 
 }
 
@@ -132,6 +158,7 @@ internal class DnsTracker<N>(
 
     private val lock = Any()
     private var latest = 0
+    private var latestNetwork: N? = null
 
     @Volatile private var current: Checked<N>? = null
 
@@ -140,10 +167,17 @@ internal class DnsTracker<N>(
 
     fun <T> inTurn(block: () -> T): T = synchronized(lock, block)
 
+    /** A probe still running for [network] must not publish after it is gone. */
+    fun lost(network: N) = synchronized(lock) {
+        if (latestNetwork == network) latest++
+        if (current?.network == network) current = null
+    }
+
     fun reported(network: N, servers: List<String>) {
         val mine = synchronized(lock) {
             // Also outdates a probe still running for another network: what was published last holds again.
             latest++
+            latestNetwork = network
             // Published again: a launch on another network may have written its own choice since.
             cached(network, servers)?.let {
                 changed(it)
