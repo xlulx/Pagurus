@@ -6,6 +6,7 @@ import io.github.xlulx.pagurus.ui.DesktopMessages
 import io.github.xlulx.pagurus.ui.DesktopRun
 import io.github.xlulx.pagurus.ui.DesktopSession
 import io.github.xlulx.pagurus.ui.DesktopStatus
+import io.github.xlulx.pagurus.ui.desktopInstallProgress
 import io.github.xlulx.pagurus.ui.desktopScaleArgument
 import io.github.xlulx.pagurus.ui.parseDesktopStatus
 import kotlinx.coroutines.CoroutineScope
@@ -49,10 +50,17 @@ class DesktopControllerTest {
                 else -> DesktopCommandResult(0, "")
             }
         },
+        startInstall = { process },
         launch = { launches++; launch() },
         prepare = { preparing(); prepared },
         show = { shows++ },
-        messages = DesktopMessages(failed = "could not start", stopped = "stopped", scaleFailed = "no scale", linuxBusy = "busy"),
+        messages = DesktopMessages(
+            failed = "could not start",
+            stopped = "stopped",
+            scaleFailed = "no scale",
+            linuxBusy = "busy",
+            installFailed = "not installed",
+        ),
         session = session,
         io = Dispatchers.Unconfined,
     ).also { it.starting = { starts++ } }
@@ -302,6 +310,59 @@ class DesktopControllerTest {
         reading = { desktop.scale(2f); desktop.forgetStatus() }
         desktop.refresh()
         assertEquals(listOf(listOf("status")), commands)
+    }
+
+    @Test
+    fun `reads install progress`() {
+        assertEquals(42, desktopInstallProgress("progress 42\n"))
+        assertEquals(100, desktopInstallProgress("progress 250"))
+        assertNull(desktopInstallProgress("Unpacking labwc"))
+        assertNull(desktopInstallProgress("progress"))
+    }
+
+    @Test
+    fun `installs in the background with its progress, then reads the status`() {
+        status = "missing auto"
+        val desktop = controller()
+        desktop.refresh()
+        status = "installed auto"
+        process.print("progress 0\nprogress 40\nUnpacking\n")
+        val installing = thread { desktop.install() }
+        waitUntil { desktop.state.installProgress == 40 }
+        assertTrue(desktop.state.busy)
+        assertTrue(session.installing.value)
+        assertEquals(1, starts)
+        process.print("progress 30\n")
+        process.exit(0)
+        installing.join(5_000)
+        assertTrue(process.inputClosed)
+        assertNull(desktop.state.installProgress)
+        assertEquals(DesktopStatus.INSTALLED, desktop.state.status)
+        assertFalse(desktop.state.busy)
+        assertFalse(session.installing.value)
+        assertEquals(0, launches)
+    }
+
+    @Test
+    fun `a failed install says why and offers it again`() {
+        status = "missing auto"
+        val desktop = controller()
+        desktop.refresh()
+        process.print("progress 10\nE: Unable to fetch some archives\npagurus-desktop: the packages could not be installed\n")
+        process.exit(100)
+        desktop.install()
+        assertEquals("pagurus-desktop: the packages could not be installed", desktop.state.message)
+        assertNull(desktop.state.installProgress)
+        assertEquals(DesktopStatus.NOT_INSTALLED, desktop.state.status)
+        assertFalse(session.installing.value)
+    }
+
+    @Test
+    fun `an install that prints nothing and fails has a reason`() {
+        process.exit(1)
+        val desktop = controller()
+        desktop.install()
+        assertEquals("not installed", desktop.state.message)
     }
 
     @Test

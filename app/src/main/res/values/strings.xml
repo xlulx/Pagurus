@@ -59,6 +59,7 @@
     <string name="sessions_agent_working">The agent is working</string>
     <string name="sessions_agent_waiting">The agent is waiting for your permission</string>
     <string name="sessions_desktop">Desktop running</string>
+    <string name="sessions_desktop_installing">Installing the desktop</string>
     <plurals name="sessions_running">
         <item quantity="one">%1$d terminal session running</item>
         <item quantity="other">%1$d terminal sessions running</item>
@@ -91,6 +92,8 @@
     <string name="desktop_stopped">Ready. Not running.</string>
     <string name="desktop_running">Running.</string>
     <string name="desktop_install">Install desktop</string>
+    <string name="desktop_installing">Installing… %1$d%%</string>
+    <string name="desktop_install_failed">The desktop could not be installed.</string>
     <string name="desktop_open_compositor">Open Wayland screen for terminal apps</string>
     <string name="desktop_open">Open desktop</string>
     <string name="desktop_stop">Stop</string>

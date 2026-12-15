@@ -84,9 +84,6 @@ class MainActivity : ComponentActivity() {
 /** On wide screens CHAT and TERMINAL are one place, side by side. */
 private enum class Destination { CHAT, TERMINAL, DESKTOP, SETTINGS }
 
-/** `pagurus-desktop` in a terminal, which then stays open. */
-private val INSTALL_DESKTOP = listOf("/bin/bash", "--login", "-c", "pagurus-desktop install --yes; exec bash --login")
-
 /** Material's "expanded" width class. */
 private val SIDE_BY_SIDE_MIN_WIDTH = 840.dp
 
@@ -124,12 +121,11 @@ private fun PagurusApp(settings: AppSettings) {
         }
     }
 
-    fun newTab(shell: List<String>? = null) {
+    fun newTab() {
         if (linux.state.installedVersion == null) return
         askForNotifications()
         try {
-            val launch = if (shell == null) linux.environment.terminalLaunch() else linux.environment.terminalLaunch(shell)
-            TerminalTabs.open(context, launch)
+            TerminalTabs.open(context, linux.environment.terminalLaunch())
         } catch (e: Exception) {
             // For example while Linux is busy with an update, or no terminal process could start.
             val reason = e.message ?: e.javaClass.simpleName
@@ -139,15 +135,10 @@ private fun PagurusApp(settings: AppSettings) {
         SessionService.ensureRunning(context)
     }
 
-    desktop.install = {
-        newTab(INSTALL_DESKTOP)
-        destination = Destination.TERMINAL
-    }
     desktop.starting = { askForNotifications() }
     // The controller outlives this screen.
     DisposableEffect(desktop) {
         onDispose {
-            desktop.install = {}
             desktop.starting = {}
         }
     }

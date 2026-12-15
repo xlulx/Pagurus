@@ -51,7 +51,7 @@ class SessionService : Service() {
         createChannel()
         updateWakeLock()
         ServiceCompat.startForeground(
-            this, NOTIFICATION_ID, notification(Sessions(TerminalTabs.tabs.value.size, DesktopSession.shared.run.value != DesktopRun.STOPPED, agentWorking(), agentWaiting())),
+            this, NOTIFICATION_ID, notification(currentSessions()),
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             } else {
@@ -61,8 +61,9 @@ class SessionService : Service() {
         scope.launch {
             val working = ChatController.created.flatMapLatest { it?.working ?: flowOf(false) }
             val waiting = ChatController.created.flatMapLatest { it?.waiting ?: flowOf(false) }
-            combine(TerminalTabs.tabs, DesktopSession.shared.run, working, waiting) { tabs, desktop, isWorking, isWaiting ->
-                Sessions(tabs.size, desktop != DesktopRun.STOPPED, isWorking, isWaiting)
+            val desktop = DesktopSession.shared
+            combine(TerminalTabs.tabs, desktop.run, desktop.installing, working, waiting) { tabs, run, installing, isWorking, isWaiting ->
+                Sessions(tabs.size, run != DesktopRun.STOPPED, isWorking, isWaiting, installing)
             }.collect { sessions ->
                 if (sessions.idle) {
                     stopSelf()
@@ -113,6 +114,14 @@ class SessionService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
+    private fun currentSessions() = Sessions(
+        TerminalTabs.tabs.value.size,
+        DesktopSession.shared.run.value != DesktopRun.STOPPED,
+        agentWorking(),
+        agentWaiting(),
+        DesktopSession.shared.installing.value,
+    )
+
     private fun agentWorking() = ChatController.existing()?.working?.value == true
 
     private fun agentWaiting() = ChatController.existing()?.waiting?.value == true
@@ -137,6 +146,7 @@ class SessionService : Service() {
                         else -> null
                     },
                     getString(R.string.sessions_desktop).takeIf { sessions.desktop },
+                    getString(R.string.sessions_desktop_installing).takeIf { sessions.desktopInstalling },
                     resources.getQuantityString(R.plurals.sessions_running, sessions.tabs, sessions.tabs).takeIf { sessions.tabs > 0 },
                 ).joinToString(" · "),
             )
@@ -179,8 +189,14 @@ class SessionService : Service() {
 }
 
 /** What keeps the service running. */
-internal data class Sessions(val tabs: Int, val desktop: Boolean, val agentWorking: Boolean, val agentWaiting: Boolean) {
-    val idle get() = tabs == 0 && !desktop && !agentWorking
+internal data class Sessions(
+    val tabs: Int,
+    val desktop: Boolean,
+    val agentWorking: Boolean,
+    val agentWaiting: Boolean,
+    val desktopInstalling: Boolean = false,
+) {
+    val idle get() = tabs == 0 && !desktop && !agentWorking && !desktopInstalling
 }
 
 /** How long a wake lock has been held. */
