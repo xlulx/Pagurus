@@ -28,31 +28,39 @@ sub names { my ${'$'}d = shift; opendir(my ${'$'}h, ${'$'}d) or die "${'$'}d: ${
 sub dir { -d ${'$'}_[0] && !-l ${'$'}_[0] }
 sub check {
     my (${'$'}from, ${'$'}to) = @_;
-    die "${'$'}to: not writable\n" unless -w ${'$'}to;
+    die "${'$'}to: not writable\n" unless -w ${'$'}to || -o ${'$'}to;
     for my ${'$'}n (names(${'$'}from)) {
         next unless dir("${'$'}to/${'$'}n");
         die "${'$'}to/${'$'}n: a directory is in the way\n" unless dir("${'$'}from/${'$'}n");
         check("${'$'}from/${'$'}n", "${'$'}to/${'$'}n");
     }
 }
+# Folders are opened for writing while files move, then given the backup's mode, as tar does.
 sub merge {
     my (${'$'}from, ${'$'}to) = @_;
-    chmod((lstat ${'$'}from)[2] & 07777 | 0700, ${'$'}from);
+    my @st = lstat ${'$'}from;
+    chmod((${'$'}st[2] & 07777) | 0700, ${'$'}from);
+    chmod(((lstat ${'$'}to)[2] & 07777) | 0700, ${'$'}to);
     for my ${'$'}n (names(${'$'}from)) {
         my (${'$'}f, ${'$'}t) = ("${'$'}from/${'$'}n", "${'$'}to/${'$'}n");
         if (dir(${'$'}f) && dir(${'$'}t)) {
             merge(${'$'}f, ${'$'}t);
-            my @st = lstat ${'$'}f;
-            chmod(${'$'}st[2] & 07777, ${'$'}t);
-            utime(${'$'}st[8], ${'$'}st[9], ${'$'}t);
-        } else {
-            unlink ${'$'}t if dir(${'$'}f) && (-l ${'$'}t || -e ${'$'}t);
-            rename(${'$'}f, ${'$'}t) or die "${'$'}t: ${'$'}!\n";
+            next;
         }
+        unlink ${'$'}t if dir(${'$'}f) && (-l ${'$'}t || -e ${'$'}t);
+        my ${'$'}mode = dir(${'$'}f) ? (lstat ${'$'}f)[2] & 07777 : undef;
+        chmod(${'$'}mode | 0700, ${'$'}f) if defined ${'$'}mode;
+        rename(${'$'}f, ${'$'}t) or die "${'$'}t: ${'$'}!\n";
+        chmod(${'$'}mode, ${'$'}t) if defined ${'$'}mode;
     }
+    chmod(${'$'}st[2] & 07777, ${'$'}to);
+    utime(${'$'}st[8], ${'$'}st[9], ${'$'}to);
 }
+my @home = lstat ".";
 check(${'$'}ARGV[0], ".");
 merge(${'$'}ARGV[0], ".");
+chmod(${'$'}home[2] & 07777, ".");
+utime(${'$'}home[8], ${'$'}home[9], ".");
 """.trimIndent()
 
     private val RESTORE_SCRIPT = """
