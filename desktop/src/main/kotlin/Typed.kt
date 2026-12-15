@@ -100,6 +100,7 @@ class SoftTyping(private val type: (Typed, Int) -> Unit, private val reader: () 
 
     /** The code points of the composed text's last [chars] chars, a split surrogate pair counted whole. */
     private fun composedCodePoints(chars: Int): Int {
+        if (chars <= 0) return 0
         var start = (composing.length - chars).coerceAtLeast(0)
         if (start > 0 && Character.isLowSurrogate(composing[start])) start--
         return composing.codePointCount(start, composing.length)

@@ -128,4 +128,13 @@ class SoftTypingTest {
         typing.compose("abc")
         assertEquals(listOf(Typed.Text("ab"), Typed.Text("abc")), typed)
     }
+
+    @Test
+    fun `deleting only after a composed word keeps it composed`() {
+        typing.compose("ab")
+        typing.delete(0, 1, chars = true)
+        typing.delete(0, 0, chars = true)
+        typing.compose("abc")
+        assertEquals(listOf(Typed.Text("ab"), Typed.Key(111), Typed.Text("c")), typed)
+    }
 }
