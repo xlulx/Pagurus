@@ -43,6 +43,7 @@ APP_DISPLAY=wayland-0
 # Names the running desktop's socket once its scale is set, until it ends.
 READY=pagurus-desktop.display
 OUTPUT=WL-1
+TYPING_TRIES=5
 
 config=${XDG_CONFIG_HOME:-$HOME/.config}
 data=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -504,8 +505,18 @@ forget_ready() { [[ -z ${XDG_RUNTIME_DIR:-} ]] || rm -f "$XDG_RUNTIME_DIR/$READY
 # labwc's startup command, whatever the autostart holds: typing from the app's
 # on-screen keyboard (pagurus-input), and the kept scale.
 started() {
-  pagurus-input &
+  keep_typing &
   scale
+}
+
+# pagurus-input again when it fails, a few times, while labwc is there. It ends
+# well when the app closes its socket.
+keep_typing() {
+  local tries=1
+  until pagurus-input; do
+    ((tries++ < TYPING_TRIES)) && [[ -S ${XDG_RUNTIME_DIR:-}/${WAYLAND_DISPLAY:-} ]] || return 0
+    sleep 1
+  done
 }
 
 # In the desktop's D-Bus session: labwc, until it ends or the input closes.
