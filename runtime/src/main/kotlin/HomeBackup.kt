@@ -5,6 +5,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.time.LocalDate
+import java.util.UUID
 
 /**
  * The agent's sign-in stays out of backups, which may end up in shared storage or a cloud. A restore deletes nothing,
@@ -22,10 +23,13 @@ object HomeBackup {
     )
 
     /**
-     * [file] as the app sees it, at [path] in Linux. [mark], kept outside Linux, says a restore made it: only then is a
-     * folder found there removed.
+     * [file] as the app sees it, at [path] in Linux. A folder found there is removed only if it holds the id that
+     * [mark], kept outside Linux, names: one a restore made. The backup goes into a folder inside it.
      */
-    class Stage(val file: File, val mark: File, val path: String = file.path)
+    class Stage(val file: File, val mark: File, val path: String = file.path) {
+        internal val id = File(file, "id")
+        internal val files = "$path/files"
+    }
 
     /** At the top of the rootfs, on the home's file system, so the files move in without being copied. */
     fun stage(rootfs: File, mark: File): Stage = Stage(File(rootfs, STAGE), mark, "/$STAGE")
@@ -52,12 +56,16 @@ sub check {
         check("${'$'}from/${'$'}n", ${'$'}t);
     }
 }
-# Folders are opened for writing while files move, then given the backup's mode, as tar does.
+# Folders are opened for writing while files move, then given the backup's mode, as tar does. A move that fails
+# gives every folder opened so far its mode back.
+my @opened;
 sub merge {
     my (${'$'}from, ${'$'}to) = @_;
     my @st = lstat ${'$'}from;
     chmod((${'$'}st[2] & 07777) | 0700, ${'$'}from);
-    chmod(((lstat ${'$'}to)[2] & 07777) | 0700, ${'$'}to);
+    my ${'$'}mode = (lstat ${'$'}to)[2] & 07777;
+    push @opened, [${'$'}to, ${'$'}mode];
+    chmod(${'$'}mode | 0700, ${'$'}to);
     for my ${'$'}n (names(${'$'}from)) {
         my (${'$'}f, ${'$'}t) = ("${'$'}from/${'$'}n", "${'$'}to/${'$'}n");
         if (dir(${'$'}f) && dir(${'$'}t)) {
@@ -75,13 +83,17 @@ sub merge {
 }
 my @home = lstat ".";
 check(${'$'}ARGV[0], ".");
-merge(${'$'}ARGV[0], ".");
+unless (eval { merge(${'$'}ARGV[0], "."); 1 }) {
+    my ${'$'}error = ${'$'}@;
+    chmod(${'$'}_->[1], ${'$'}_->[0]) for reverse @opened;
+    die ${'$'}error;
+}
 chmod(${'$'}home[2] & 07777, ".");
 utime(${'$'}home[8], ${'$'}home[9], ".");
 """.trimIndent()
 
     internal fun extractCommand(stage: Stage) = listOf(
-        "/bin/sh", "-c", "exec tar --extract --gzip --file=- --no-same-owner --directory=\"\$1\"", "sh", stage.path,
+        "/bin/sh", "-c", "exec tar --extract --gzip --file=- --no-same-owner --directory=\"\$1\"", "sh", stage.files,
     )
 
     /** Removed in Linux, so PRoot also frees what hard links in it hold. The folder is opened, never a link. */
@@ -91,7 +103,7 @@ utime(${'$'}home[8], ${'$'}home[9], ".");
     )
 
     internal fun mergeCommand(stage: Stage) =
-        listOf("/bin/sh", "-c", "cd \"\$HOME\" && exec perl -e \"\$1\" \"\$2\"", "sh", MERGE, stage.path)
+        listOf("/bin/sh", "-c", "cd \"\$HOME\" && exec perl -e \"\$1\" \"\$2\"", "sh", MERGE, stage.files)
 
     fun fileName(date: LocalDate): String = "pagurus-home-$date.tar.gz"
 
@@ -108,13 +120,17 @@ utime(${'$'}home[8], ${'$'}home[9], ".");
     /** [start] runs a command in Linux. Returns the bytes read. */
     fun restore(stage: Stage, start: (List<String>) -> Process, input: InputStream, progress: (Long) -> Unit = {}): Long {
         if (FileTrees.entryAttributes(stage.file) != null) {
-            if (!stage.mark.exists()) throw IOException("${stage.path} is in the way: it was not made by a restore")
+            if (!owned(stage)) throw IOException("${stage.path} is in the way: it was not made by a restore")
             // Left by a restore that was stopped.
             clean(stage, start)
         }
-        stage.mark.writeText("")
+        // A mark without its folder names no other folder: one made there later lacks the id.
+        val id = UUID.randomUUID().toString()
+        stage.mark.writeText(id)
         if (!stage.file.mkdir()) throw IOException("cannot create ${stage.file}")
         try {
+            stage.id.writeText(id)
+            if (!File(stage.file, "files").mkdir()) throw IOException("cannot create ${stage.files}")
             val bytes = extract(start(extractCommand(stage)), input, progress)
             val merge = start(mergeCommand(stage))
             merge.outputStream.close()
@@ -126,6 +142,12 @@ utime(${'$'}home[8], ${'$'}home[9], ".");
             // One left behind is removed by the next restore.
             runCatching { clean(stage, start) }
         }
+    }
+
+    private fun owned(stage: Stage): Boolean {
+        if (FileTrees.entryAttributes(stage.id)?.isRegularFile != true || !stage.mark.isFile) return false
+        val id = stage.mark.readText()
+        return id.isNotEmpty() && stage.id.readText() == id
     }
 
     private fun clean(stage: Stage, start: (List<String>) -> Process) {

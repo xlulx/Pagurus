@@ -217,8 +217,9 @@ class HomeBackupTest {
         val archive = backUp(home)
         val outside = tmp.newFolder("outside")
         write(File(outside, "file"), "outside")
-        stage.mark.writeText("")
         File(stage.file, "locked").mkdirs()
+        stage.mark.writeText("left")
+        File(stage.file, "id").writeText("left")
         Files.setPosixFilePermissions(File(stage.file, "locked").toPath(), PosixFilePermissions.fromString("r-x------"))
         Files.createSymbolicLink(File(stage.file, "link").toPath(), outside.toPath())
         val other = tmp.newFolder("other")
@@ -249,6 +250,23 @@ class HomeBackupTest {
         assertEquals("someone's", File(stage.file, "kept").readText())
         assertEquals("changed since", File(home, "notes").readText())
         assertTrue(started.isEmpty())
+    }
+
+    @Test
+    fun `a mark left without its folder does not make a later folder there the restore's`() {
+        val home = tmp.newFolder("home")
+        write(File(home, "notes"), "from the backup")
+        val archive = backUp(home)
+        stage.mark.writeText("left")
+        write(File(stage.file, "kept"), "someone's")
+
+        try {
+            restore(archive, home)
+            fail()
+        } catch (e: IOException) {
+            assertTrue(e.message!!, e.message!!.contains("is in the way"))
+        }
+        assertEquals("someone's", File(stage.file, "kept").readText())
     }
 
     @Test
