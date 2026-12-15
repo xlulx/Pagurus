@@ -2,6 +2,7 @@ package io.github.xlulx.pagurus.desktop
 
 import android.app.Activity
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.view.Display
@@ -54,7 +55,7 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         val frame = FrameLayout(this)
         frame.setBackgroundColor(Color.BLACK)
         frame.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        val keyboard = DesktopKeyboard(this, Compositor::type)
+        val keyboard = DesktopKeyboard(this, Compositor::type) { Compositor.typingReader }
         this.keyboard = keyboard
         frame.addView(keyboard, FrameLayout.LayoutParams(1, 1))
         val menu = DesktopMenu(this, DesktopMenuActions(keyboard = keyboard::toggle, scale = { host?.setScale(it) },
@@ -71,8 +72,15 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         root.addView(frame)
         root.addView(menu)
         setContentView(root)
-        // The desktop slides up under the keyboard itself (pan) rather than Android moving the window.
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        // The desktop slides up under the keyboard itself (pan) rather than Android moving the window. Before 11 only
+        // the visible frame tells where the keyboard is, and only when the window may pan: the keyboard's view is at
+        // the top, so it never has to.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        } else {
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN)
+            root.viewTreeObserver.addOnGlobalLayoutListener(::pan)
+        }
         view.requestFocus()
         fullScreen()
     }
@@ -104,7 +112,12 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    private fun toggleMenu(menu: DesktopMenu) = if (menu.opened) menu.close() else menu.open(host)
+    // Without pagurus-input (on the screen for terminal apps, say) typing would go nowhere.
+    private fun toggleMenu(menu: DesktopMenu) = if (menu.opened) {
+        menu.close()
+    } else {
+        menu.open(host, keyboard = Compositor.typingReader != Compositor.NO_READER || keyboard?.shown == true)
+    }
 
     /** While the keyboard covers part of the desktop, slides it up to keep where it was last touched in sight. */
     private fun pan() {
@@ -114,17 +127,27 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun keyboardCover(view: View): Int {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return 0
-        val ime = view.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: return 0
-        if (ime <= 0) return 0
         val at = IntArray(2)
-        view.getLocationInWindow(at)
+        val visibleBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val ime = view.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: return 0
+            if (ime <= 0) return 0
+            view.getLocationInWindow(at)
+            view.rootView.height - ime
+        } else {
+            val visible = Rect()
+            view.getWindowVisibleDisplayFrame(visible)
+            view.getLocationOnScreen(at)
+            visible.bottom
+        }
         val top = at[1] - view.translationY.toInt()
-        return (top + view.height - (view.rootView.height - ime)).coerceIn(0, view.height)
+        return (top + view.height - visibleBottom).coerceIn(0, view.height)
     }
 
     private fun onPointer(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) lastY = event.y
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            lastY = event.y
+            keyboard?.desktopTouched()
+        }
         return if (event.isFromSource(InputDevice.SOURCE_MOUSE)) onMouse(event) else onTouch(event)
     }
 

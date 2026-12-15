@@ -27,7 +27,7 @@ interface DesktopHost {
 /** What the menu's items do. */
 class DesktopMenuActions(val keyboard: () -> Unit, val scale: (Float?) -> Unit, val leave: () -> Unit)
 
-/** The desktop's menu, over it: the keyboard, the scale (when [host] is there) and leaving the desktop. */
+/** The desktop's menu, over it: the keyboard (when it can type), the scale (when a host is there) and leaving. */
 @SuppressLint("ViewConstructor")
 class DesktopMenu(context: Context, private val actions: DesktopMenuActions) : FrameLayout(context) {
     private val panel = LinearLayout(context)
@@ -48,9 +48,9 @@ class DesktopMenu(context: Context, private val actions: DesktopMenuActions) : F
     val opened: Boolean
         get() = visibility == VISIBLE
 
-    fun open(host: DesktopHost?) {
+    fun open(host: DesktopHost?, keyboard: Boolean) {
         panel.removeAllViews()
-        panel.addView(item(R.drawable.ic_keyboard, R.string.desktop_menu_keyboard) { close(); actions.keyboard() })
+        if (keyboard) panel.addView(item(R.drawable.ic_keyboard, R.string.desktop_menu_keyboard) { close(); actions.keyboard() })
         if (host != null) {
             panel.addView(item(R.drawable.ic_fit_screen, R.string.desktop_menu_scale, null))
             panel.addView(scales(host))
