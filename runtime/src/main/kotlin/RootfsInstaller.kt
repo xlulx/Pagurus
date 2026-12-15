@@ -73,12 +73,7 @@ class RootfsInstaller internal constructor(
             try {
                 moveHomesAside()
                 swap.kept += KEPT.filter { Files.exists(File(keepDir, it.path).toPath(), NOFOLLOW_LINKS) }
-                // A link may point into the old image. Replacing it would discard the target.
-                for (folder in swap.kept) {
-                    if (Files.isSymbolicLink(File(keepDir, folder.path).toPath())) {
-                        throw IOException("cannot update with a linked /${folder.path}")
-                    }
-                }
+                validateKeptLinks(swap.kept)
                 FileTrees.deleteRecursively(oldDir)
                 if (rootfsDir.exists()) {
                     if (!move(rootfsDir, oldDir)) throw IOException("cannot move the old rootfs aside")
@@ -153,9 +148,30 @@ class RootfsInstaller internal constructor(
         }
     }
 
+    private fun validateKeptLinks(folders: List<Kept>) {
+        val root = keepDir.toPath()
+        for (folder in folders) {
+            val link = root.resolve(folder.path)
+            if (!Files.isSymbolicLink(link)) continue
+            val target = Files.readSymbolicLink(link)
+            // Only relative paths wholly inside another preserved directory survive the swap.
+            var current = root
+            if (target.isAbsolute || folders.none { target.normalize().startsWith(it.path) }) {
+                throw IOException("cannot preserve /${folder.path} and its target")
+            }
+            for (name in target) {
+                current = current.resolve(name).normalize()
+                if (!current.startsWith(root) || !Files.isDirectory(current, NOFOLLOW_LINKS)) {
+                    throw IOException("cannot preserve /${folder.path} and its target")
+                }
+            }
+        }
+    }
+
     /** Each step leaves the user's files in `rootfs.keep/` until a single rename moves them in. */
     private fun moveHomesBack(install: Swap? = null) {
-        for (folder in KEPT) {
+        // Merge image entries while the target of a relative home link is still in keepDir.
+        for (folder in KEPT.sortedByDescending { it.addImageEntries }) {
             val kept = File(keepDir, folder.path)
             if (!Files.exists(kept.toPath(), NOFOLLOW_LINKS)) continue
             val image = File(rootfsDir, folder.path)

@@ -210,6 +210,21 @@ class RootfsInstallerTest {
     }
 
     @Test
+    fun `a relative home link into another kept directory survives an update`() {
+        val (first, sha) = archive()
+        installer.install(first, sha, "1")
+        val root = installer.rootfsDir
+        File(root, "root/users").mkdirs()
+        File(root, "root/users/notes").writeText("mine")
+        val home = File(root, "home").toPath()
+        Files.createSymbolicLink(home, home.fileSystem.getPath("root/users"))
+        installer.install(first, sha, "2")
+        assertEquals("root/users", Files.readSymbolicLink(home).toString())
+        assertEquals("mine", File(root, "home/notes").readText())
+        assertEquals("2", installer.installed()?.version)
+    }
+
+    @Test
     fun `a failed move restores a relative home link before the marker`() {
         val (first, sha) = archive()
         installer.install(first, sha, "1")
