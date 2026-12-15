@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Tests for guest/bin/pagurus-desktop, run on the host with stand-ins for the programs it runs."""
+import fcntl
 import os
 import socket
 import struct
@@ -364,6 +365,31 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertEqual(self.logged().splitlines(), ["dpkg --configure -a"])
         self.assertFalse(self.unfinished.exists())
         self.assertEqual(self.run_script("status").stdout, "installed auto\n")
+
+    def test_finishing_an_install_asks_first_without_yes(self):
+        self.fake("sudo", '"$@"')
+        self.fake("dpkg", 'echo "dpkg $*" >> "$LOG"')
+        self.unfinished.parent.mkdir(parents=True)
+        self.unfinished.touch()
+        result = self.run_script("install", stdin="n\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("did not finish", result.stdout)
+        self.assertEqual(self.logged(), "")
+        self.assertTrue(self.unfinished.exists())
+
+    def test_one_install_at_a_time(self):
+        self.fake_packages()
+        self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"')
+        self.unfinished.parent.mkdir(parents=True)
+        held = os.open(self.unfinished.parent, os.O_RDONLY)
+        self.addCleanup(os.close, held)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        result = self.run_script("install", "--yes")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("another install", result.stderr)
+        self.assertEqual(self.logged(), "")
+        fcntl.flock(held, fcntl.LOCK_UN)
+        self.assertEqual(self.run_script("install", "--yes").returncode, 0)
 
     def test_install_does_not_follow_a_link_in_place_of_its_mark(self):
         self.fake_packages()

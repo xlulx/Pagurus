@@ -56,6 +56,13 @@ unfinished=$data/pagurus/desktop-install-unfinished
 
 die() { printf 'pagurus-desktop: %s\n' "$1" >&2; exit 1; }
 
+confirm() {
+  [[ $2 == 1 ]] && return 0
+  local answer
+  read -r -p "$1 [Y/n] " answer || answer=n
+  [[ -z $answer || $answer == [Yy]* ]] || die "not installed"
+}
+
 unfinished_install() { [[ -e $unfinished || -L $unfinished ]]; }
 
 missing_packages() {
@@ -67,26 +74,27 @@ missing_packages() {
 
 install_packages() {
   local missing yes=$1 progress=$2
+  # One install at a time, from the app or a terminal: they share the mark.
+  mkdir -p "${unfinished%/*}" && exec 9<"${unfinished%/*}" && flock -n 9 ||
+    die "another install of the desktop runs"
   mapfile -t missing < <(missing_packages)
-  local as_root=()
+  local as_root=() repair=(true)
   ((EUID == 0)) || as_root=(sudo)
   # An install that was stopped or cut off can leave packages half set up.
+  ! unfinished_install || repair=("${as_root[@]}" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a)
   if ((${#missing[@]} == 0)); then
     unfinished_install || return 0
-    "${as_root[@]}" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a || die "the packages could not be set up"
+    echo "An earlier install of the desktop did not finish."
+    confirm "Finish setting up its packages now?" "$yes"
+    "${repair[@]}" || die "the packages could not be set up"
     rm -f "$unfinished"
     return 0
   fi
   printf 'The desktop needs %d packages (about 160 MB to download, 650 MB on disk):\n  %s\n' "${#missing[@]}" "${missing[*]}"
-  if [[ $yes != 1 ]]; then
-    local answer
-    read -r -p 'Install them now? [Y/n] ' answer || answer=n
-    [[ -z $answer || $answer == [Yy]* ]] || die "not installed"
-  fi
-  local repair=(true)
-  ! unfinished_install || repair=("${as_root[@]}" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a)
-  # Made anew, so that a link restored in its place is not followed.
-  mkdir -p "${unfinished%/*}" && rm -f "$unfinished" && (set -C && : >"$unfinished") ||
+  confirm "Install them now?" "$yes"
+  # Replaced at once, so that it is never missing and a link restored in its place is not followed.
+  local mark
+  mark=$(mktemp "$unfinished.XXXXXX") && mv -fT "$mark" "$unfinished" ||
     die "the packages could not be installed"
   if ((progress)); then
     # For the app, with no terminal to ask in.
