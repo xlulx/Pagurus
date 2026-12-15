@@ -401,6 +401,23 @@ class DesktopControllerTest {
     }
 
     @Test
+    fun `the tab's Stop ends an install as Exit does`() {
+        status = "missing auto"
+        val desktop = controller()
+        desktop.refresh()
+        process.print("progress 20\n")
+        val installing = thread { desktop.install() }
+        waitUntil { desktop.state.installProgress == 20 }
+        desktop.stop()
+        assertTrue(process.inputClosed)
+        process.exit(143)
+        installing.join(5_000)
+        assertNull(desktop.state.message)
+        assertNull(desktop.state.installProgress)
+        assertEquals(DesktopStatus.NOT_INSTALLED, desktop.state.status)
+    }
+
+    @Test
     fun `no install starts while Linux files change`() {
         val block = session.blockAndStop()
         val desktop = controller()

@@ -137,14 +137,20 @@ private fun Launch(state: DesktopUiState, actions: DesktopActions, modifier: Mod
                     )
                 }
             }
-            if (state.status == DesktopStatus.RUNNING) {
+            if (state.status == DesktopStatus.RUNNING || installing != null) {
                 OutlinedIconButton(
                     onClick = actions.stop,
-                    enabled = !state.busy,
+                    // An install is work of its own: busy while it runs, and stopped all the same.
+                    enabled = installing != null || !state.busy,
                     modifier = Modifier.size(LAUNCH_HEIGHT),
                     shape = RoundedCornerShape(20.dp),
                 ) {
-                    Icon(painterResource(R.drawable.ic_stop), contentDescription = stringResource(R.string.desktop_stop))
+                    Icon(
+                        painterResource(R.drawable.ic_stop),
+                        contentDescription = stringResource(
+                            if (installing != null) R.string.desktop_stop_install else R.string.desktop_stop,
+                        ),
+                    )
                 }
             }
         }

@@ -59,6 +59,8 @@ class DesktopPaneTest {
         compose.onNodeWithText("Installing… 42%").assertExists()
         compose.onNodeWithText("Install desktop").assertDoesNotExist()
         compose.onNodeWithText("Open Wayland screen for terminal apps").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Stop installing").assertIsEnabled().performClick()
+        assertEquals(listOf("stop"), calls)
     }
 
     @Test
