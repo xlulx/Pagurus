@@ -1,0 +1,43 @@
+# Fails a pull request whose title, description or commits carry AI
+# attribution (Co-Authored-By an AI, "Generated with" footers, session
+# links). See tools/attribution-check.
+#
+# Runs when a pull request is opened, edited or pushed to; editing the
+# description runs it again. It builds nothing.
+#
+# The title and description reach the shell through environment variables,
+# never pasted into the script, so their text cannot run as commands.
+name: Attribution
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: attribution-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check the title, description and commits
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          status=0
+          printf '%s\n' "$TITLE" | tools/attribution-check --label title || status=1
+          printf '%s\n' "$BODY" | tools/attribution-check --label description || status=1
+          tools/attribution-check --commits "$BASE..$HEAD" || status=1
+          exit $status

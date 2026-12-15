@@ -1,0 +1,1 @@
+{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "Use the TaskCreate tool to create three tasks with the subjects Read, Fix and Test. Then use TaskUpdate to mark each one in_progress and then completed, one after another. Then reply with: done."}]}}

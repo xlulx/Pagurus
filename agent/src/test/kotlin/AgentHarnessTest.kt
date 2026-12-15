@@ -1,0 +1,135 @@
+package io.github.xlulx.pagurus.agent
+
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+
+class AgentHarnessTest {
+    private val dir: File = Files.createTempDirectory("harness").toFile()
+
+    @After
+    fun cleanUp() {
+        dir.deleteRecursively()
+    }
+
+    private class FakeAgent(private val failStart: Boolean = false) : AgentHarness {
+        val started = mutableListOf<ChatOptions>()
+        val sent = mutableListOf<String>()
+
+        override val name = "Fake Agent"
+        override val efforts = emptyList<String>()
+        override fun status(shell: GuestShell) = AgentStatus.NOT_INSTALLED
+        override fun install(shell: GuestShell, onLine: (String) -> Unit) = 0
+        override fun downloadedBytes(rootfs: File, home: String) = 0L
+        override fun signIn(shell: GuestShell, onUrl: (String) -> Unit, onLine: (String) -> Unit) = error("unused")
+        override fun signOut(shell: GuestShell, onLine: (String) -> Unit) = 0
+        override fun isConversationId(id: String) = true
+        override fun conversationFolder(home: String, id: String) = "$home/fake/$id"
+        override fun conversations(rootfs: File, home: String) = emptyList<SessionSummary>()
+        override fun loadConversation(rootfs: File, home: String, id: String): ChatState? = null
+        override fun renameConversation(rootfs: File, home: String, id: String, title: String) = false
+        override fun deleteConversation(rootfs: File, home: String, id: String) = Unit
+
+        override fun startChat(shell: GuestShell, options: ChatOptions, onEvent: (AgentEvent) -> Unit): AgentConnection {
+            if (failStart) throw IOException("no such agent")
+            started += options
+            return object : AgentConnection {
+                override val isRunning = true
+                override fun send(text: String) { sent += text }
+                override fun allow(request: AgentEvent.PermissionRequest, forSession: Boolean) = Unit
+                override fun deny(request: AgentEvent.PermissionRequest, reason: String?) = Unit
+                override fun interrupt() = Unit
+                override fun setPermissionMode(mode: PermissionMode) = Unit
+                override fun setModel(model: String?) = Unit
+                override fun close() = Unit
+                override fun awaitExit(timeoutMs: Long) = true
+            }
+        }
+    }
+
+    private val noShell = GuestShell { error("the harness starts its own processes") }
+
+    @Test
+    fun `conversations run on the agent they are given`() {
+        val agent = FakeAgent()
+        val conversations = Conversations(noShell, { ChatOptions(home = "/home/pagurus") }, harness = agent)
+        // Known before the first message, e.g. to copy attached files there.
+        val id = conversations.current.id
+        val folder = conversations.current.attachmentFolder()
+        conversations.send("hi")
+        conversations.current.drain()
+
+        assertEquals(listOf("hi"), agent.sent)
+        val options = agent.started.single()
+        assertEquals("/home/pagurus/fake/${options.sessionId}", options.cwd)
+        assertEquals(folder, options.cwd)
+        assertEquals(id, options.sessionId)
+    }
+
+    @Test
+    fun `an agent that cannot start is named`() {
+        val chat = AgentChat(noShell, harness = FakeAgent(failStart = true))
+        chat.send("hi")
+        chat.drain()
+        val notice = chat.state.items.last() as ChatItem.Notice
+        assertEquals("Could not start Fake Agent: no such agent", notice.text)
+        assertFalse(chat.state.working)
+    }
+
+    @Test
+    fun `deleting a transcript refuses a project reached through a directory link`() {
+        val rootfs = File(dir, "rootfs")
+        val home = "/home/pagurus"
+        val id = "22222222-2222-2222-2222-222222222222"
+        val cwd = ClaudeCode.conversationFolder(home, id)
+        val project = Transcripts.directory(rootfs, home, cwd)
+        val draft = File(rootfs, "${cwd.removePrefix("/")}/draft.txt").apply {
+            parentFile!!.mkdirs()
+            writeText("working copy")
+        }
+        val other = File(dir, "other").apply { mkdirs() }
+        val transcript = File(other, "$id.jsonl").apply { writeText("keep") }
+        project.parentFile!!.mkdirs()
+        Files.createSymbolicLink(project.toPath(), other.toPath())
+        assertThrows(IOException::class.java) { ClaudeCode.deleteConversation(rootfs, home, id) }
+        assertEquals("keep", transcript.readText())
+        assertEquals("working copy", draft.readText())
+    }
+
+    @Test
+    fun `Claude Code's conversations are listed, opened, renamed and deleted by id`() {
+        val rootfs = File(dir, "rootfs")
+        val home = "/home/pagurus"
+        val id = "22222222-2222-2222-2222-222222222222"
+        val project = Transcripts.directory(rootfs, home, ClaudeCode.conversationFolder(home, id))
+        File(project, "$id.jsonl").apply {
+            parentFile!!.mkdirs()
+            writeText("""{"type":"user","message":{"role":"user","content":"hi"}}""" + "\n")
+        }
+
+        assertEquals(listOf(id), ClaudeCode.conversations(rootfs, home).map { it.id })
+        val loaded = ClaudeCode.loadConversation(rootfs, home, id)!!
+        assertEquals(id, loaded.sessionId)
+        assertEquals("/home/pagurus/agents/$id", loaded.cwd)
+
+        assertTrue(ClaudeCode.renameConversation(rootfs, home, id, "Greeting"))
+        assertEquals("Greeting", ClaudeCode.conversations(rootfs, home).single().title)
+
+        assertFalse(ClaudeCode.isConversationId("../$id"))
+        val workspace = File(rootfs, "home/pagurus/agents/$id").apply { mkdirs() }
+        val sidecar = File(project, "$id/subagents/note").apply { parentFile!!.mkdirs(); writeText("sidecar") }
+        ClaudeCode.deleteConversation(rootfs, home, id)
+        assertFalse(workspace.exists())
+        assertFalse(sidecar.exists())
+        assertTrue(ClaudeCode.conversations(rootfs, home).isEmpty())
+        assertNull(ClaudeCode.loadConversation(rootfs, home, id))
+        assertFalse("an emptied project goes too", project.exists())
+    }
+}

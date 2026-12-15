@@ -1,0 +1,214 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pagurus <pagurus@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 00:00:00 +0000
+Subject: [PATCH] link2symlink: keep the final file's name when the link count
+ changes
+
+The link count was the end of the final file's name, so linking or
+unlinking renamed the file. A call from another thread that proot had
+already translated to the old name then failed with ENOENT: npm's cache
+(cacache 17) links a file and then unlinks the old name and chmods the new
+one at the same time, and a few downloads in a thousand failed. The final
+file now keeps its name and the count goes in the intermediate symlink, as
+"/." components before the name, replaced at once with rename. Older
+targets keep their count in the name.
+
+---
+diff --git a/src/extension/link2symlink/link2symlink.c b/src/extension/link2symlink/link2symlink.c
+index d5f6241..d9ab161 100644
+--- a/src/extension/link2symlink/link2symlink.c
++++ b/src/extension/link2symlink/link2symlink.c
+@@ -29,6 +29,90 @@
+ #define DELETED_SUFFIX " (deleted)"
+ 
+ static int decrement_link_count(Tracee *tracee, Reg sysarg);
++static int my_readlink(const char symlink[PATH_MAX], char value[PATH_MAX]);
++
++/* The final file keeps the name it got at the first link: a call proot
++ * already translated to that name would fail if another thread linked or
++ * unlinked the file and renamed it before the call ran.  The link count goes
++ * in the intermediate symlink instead, as many "/." components before the
++ * final file's name as there are links ("/dir/./././.l2s.x0001.0002" for 3),
++ * which resolve to the same file.  A target without them is an older one
++ * whose count is the end of the final file's name.  */
++static int read_link_count(const char *final)
++{
++	const char *name = strrchr(final, '/');
++	int count = 0;
++
++	if (name == NULL)
++		return 0;
++	while (name - final >= 2 && name[-1] == '.' && name[-2] == '/') {
++		count++;
++		name -= 2;
++	}
++	return count > 0 ? count : atoi(final + strlen(final) - 4);
++}
++
++/* The link count of @final, a path to a final file in any form: the
++ * intermediate symlink is the final file's first name without ".NNNN".  */
++static int link_count_of(const char *final)
++{
++	char intermediate[PATH_MAX];
++	char target[PATH_MAX];
++	size_t length = strlen(final);
++
++	if (strstr(final, "/./") == NULL && strchr(final, '/') != NULL && length > 5 && length < PATH_MAX) {
++		memcpy(intermediate, final, length - 5);
++		intermediate[length - 5] = '\0';
++		if (my_readlink(intermediate, target) == 0 && strchr(target, '/') != NULL
++		    && strcmp(strrchr(target, '/'), strrchr(final, '/')) == 0)
++			return read_link_count(target);
++	}
++	return read_link_count(final);
++}
++
++/* Points @intermediate at @final with @link_count; replacing the symlink
++ * with rename keeps a path to the final file at every moment.  */
++static int write_link_count(const char intermediate[PATH_MAX], char final[PATH_MAX], int link_count)
++{
++	char target[PATH_MAX];
++	char temporary[PATH_MAX];
++	char *name;
++	size_t length;
++	int status;
++
++	/* Drop the count the target had.  */
++	name = strrchr(final, '/');
++	if (name == NULL)
++		return -EINVAL;
++	while (name - final >= 2 && name[-1] == '.' && name[-2] == '/')
++		name -= 2;
++	length = name - final;
++
++	if (length + 2 * (size_t) link_count + strlen(strrchr(final, '/')) >= PATH_MAX)
++		return -EMLINK;
++	if (strlen(intermediate) + 4 >= PATH_MAX)
++		return -ENAMETOOLONG;
++
++	memcpy(target, final, length);
++	for (int i = 0; i < link_count; i++) {
++		target[length++] = '/';
++		target[length++] = '.';
++	}
++	strcpy(target + length, strrchr(final, '/'));
++
++	strcpy(temporary, intermediate);
++	strcat(temporary, ".new");
++	(void) unlink(temporary);
++	if (symlink(target, temporary) < 0)
++		return -errno;
++	if (rename(temporary, intermediate) < 0) {
++		status = -errno;
++		(void) unlink(temporary);
++		return status;
++	}
++	strcpy(final, target);
++	return 0;
++}
+ 
+ /**
+  * Copy the contents of the @symlink into @value (nul terminated).
+@@ -60,13 +144,11 @@ static int move_and_symlink_path(Tracee *tracee, Reg sysarg, Reg link_target_sys
+ 	char intermediate[PATH_MAX];
+ 	char new_intermediate[PATH_MAX];
+ 	char final[PATH_MAX];
+-	char new_final[PATH_MAX];
+ 	char * name;
+ 	const char * l2s_directory;
+ 	struct stat statl;
+ 	ssize_t size;
+ 	int status;
+-	int link_count;
+ 	int first_link = 1;
+ 	int intermediate_suffix = 1;
+ 
+@@ -154,29 +236,11 @@ static int move_and_symlink_path(Tracee *tracee, Reg sysarg, Reg link_target_sys
+ 		if (status < 0)
+ 			return status;
+ 	} else {
+-		/*Move the original content to new location, by incrementing count at end of path. */
+ 		size = my_readlink(intermediate, final);
+ 		if (size < 0)
+ 			return size;
+ 
+-		link_count = atoi(final + strlen(final) - 4);
+-		link_count++;
+-
+-		strncpy(new_final, final, strlen(final) - 4);
+-		sprintf(new_final + strlen(final) - 4, "%04d", link_count);
+-
+-		status = rename(final, new_final);
+-		if (status < 0)
+-			return status;
+-		status = notify_extensions(tracee, LINK2SYMLINK_RENAME, (intptr_t) final, (intptr_t) new_final);
+-		if (status < 0)
+-			return status;
+-		strcpy(final, new_final);
+-		/* Symlink the intermediate to the final file.  */
+-		status = unlink(intermediate);
+-		if (status < 0)
+-			return status;
+-		status = symlink(final, intermediate);
++		status = write_link_count(intermediate, final, read_link_count(final) + 1);
+ 		if (status < 0)
+ 			return status;
+ 	}
+@@ -209,7 +273,6 @@ static int decrement_link_count(Tracee *tracee, Reg sysarg)
+ 	char original[PATH_MAX];
+ 	char intermediate[PATH_MAX];
+ 	char final[PATH_MAX];
+-	char new_final[PATH_MAX];
+ 	char * name;
+ 	struct stat statl;
+ 	ssize_t size;
+@@ -254,29 +317,11 @@ static int decrement_link_count(Tracee *tracee, Reg sysarg)
+ 		return 0;
+ 	}
+ 
+-	link_count = atoi(final + strlen(final) - 4);
+-	link_count--;
++	link_count = read_link_count(final) - 1;
+ 
+ 	/* Check if it is or is not the last link to delete */
+ 	if (link_count > 0) {
+-		strncpy(new_final, final, strlen(final) - 4);
+-		sprintf(new_final + strlen(final) - 4, "%04d", link_count);
+-
+-		status = rename(final, new_final);
+-		if (status < 0)
+-			return status;
+-		status = notify_extensions(tracee, LINK2SYMLINK_RENAME, (intptr_t) final, (intptr_t) new_final);
+-		if (status < 0)
+-			return status;
+-
+-		strcpy(final, new_final);
+-
+-		/* Symlink the intermediate to the final file.  */
+-		status = unlink(intermediate);
+-		if (status < 0)
+-			return status;
+-
+-		status = symlink(final, intermediate);
++		status = write_link_count(intermediate, final, link_count);
+ 		if (status < 0)
+ 			return status;
+ 	} else {
+@@ -430,7 +475,7 @@ static int handle_sysexit_end(Tracee *tracee)
+ 		if (status < 0)
+ 			return status;
+ 
+-		finalStat.st_nlink = atoi(final + strlen(final) - 4);
++		finalStat.st_nlink = link_count_of(final);
+ 
+ 		/* Get the address of the 'stat' structure.  */
+ 		if (sysnum == PR_fstatat64 || sysnum == PR_newfstatat)
+@@ -482,7 +527,7 @@ static void link2symlink_handle_statx(struct statx_syscall_state *state)
+ 			return;
+ 	}
+ 
+-	state->statx_buf.stx_nlink = atoi(&path_ending[ending_len - 4]);
++	state->statx_buf.stx_nlink = link_count_of(state->host_path);
+ }
+ 
+ /**

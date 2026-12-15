@@ -1,0 +1,161 @@
+package io.github.xlulx.pagurus.storage
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.ProviderInfo
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import android.provider.DocumentsContract.Root
+import android.webkit.MimeTypeMap
+import io.github.xlulx.pagurus.runtime.LinuxEnvironment
+import io.github.xlulx.pagurus.runtime.LinuxGate
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
+
+@RunWith(RobolectricTestRunner::class)
+class HomeDocumentsProviderTest {
+    private val context: Context = RuntimeEnvironment.getApplication()
+    private val provider by lazy {
+        Robolectric.buildContentProvider(HomeDocumentsProvider::class.java)
+            .create(
+                ProviderInfo().apply {
+                    authority = HomeDocumentsProvider.authority(context)
+                    exported = true
+                    grantUriPermissions = true
+                    readPermission = Manifest.permission.MANAGE_DOCUMENTS
+                    writePermission = Manifest.permission.MANAGE_DOCUMENTS
+                },
+            ).get()
+    }
+    private val base by lazy { LinuxEnvironment.baseDir(context) }
+
+    @After
+    fun closeDocuments() {
+        // Their uses end on the main thread, and the gate outlives each test.
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Before
+    fun mimeTypes() {
+        shadowOf(MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("txt", "text/plain")
+    }
+
+    private fun install(user: Boolean) {
+        val rootfs = File(base, "rootfs")
+        File(rootfs, "root").mkdirs()
+        if (user) {
+            File(rootfs, "home/pagurus").mkdirs()
+            File(rootfs, "etc").mkdirs()
+            File(rootfs, "etc/passwd").writeText("pagurus:x:1000:1000::/home/pagurus:/bin/bash\n")
+            File(rootfs, "usr/bin").mkdirs()
+            File(rootfs, "usr/bin/sudo").writeText("")
+        }
+        File(base, "rootfs.properties").writeText("version=4\nsha256=00\n")
+    }
+
+    @Test
+    fun `no root until Linux is installed`() {
+        assertEquals(0, provider.queryRoots(null).count)
+    }
+
+    @Test
+    fun `the root is the user's home, or root's in older rootfs`() {
+        install(user = false)
+        provider.queryRoots(null).use {
+            assertTrue(it.moveToFirst())
+            assertEquals("/root", it.getString(it.getColumnIndexOrThrow(Root.COLUMN_DOCUMENT_ID)))
+        }
+        install(user = true)
+        provider.queryRoots(null).use {
+            assertTrue(it.moveToFirst())
+            assertEquals("/home/pagurus", it.getString(it.getColumnIndexOrThrow(Root.COLUMN_DOCUMENT_ID)))
+            assertEquals("Linux home", it.getString(it.getColumnIndexOrThrow(Root.COLUMN_SUMMARY)))
+        }
+    }
+
+    @Test
+    fun `creates, lists, writes and deletes documents`() {
+        install(user = true)
+        val folder = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "src")
+        val file = provider.createDocument(folder, "text/plain", "notes")
+        val script = provider.createDocument(folder, "text/plain", "main.py")
+
+        assertEquals("/home/pagurus/src/notes.txt", file)
+        assertEquals("/home/pagurus/src/main.py", script)
+        ParcelFileDescriptor.AutoCloseOutputStream(provider.openDocument(file, "w", null)).use {
+            it.write("hello".toByteArray())
+        }
+        assertEquals("hello", File(base, "rootfs/home/pagurus/src/notes.txt").readText())
+
+        provider.queryChildDocuments(folder, null, null as String?).use {
+            assertEquals(2, it.count)
+            it.moveToFirst()
+            assertEquals("main.py", it.getString(it.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)))
+            it.moveToNext()
+            assertEquals(5L, it.getLong(it.getColumnIndexOrThrow(Document.COLUMN_SIZE)))
+        }
+        provider.queryDocument("/home/pagurus", null).use {
+            it.moveToFirst()
+            val flags = it.getInt(it.getColumnIndexOrThrow(Document.COLUMN_FLAGS))
+            assertEquals(Document.FLAG_DIR_SUPPORTS_CREATE, flags)
+            assertTrue(it.isNull(it.getColumnIndexOrThrow(Document.COLUMN_SIZE)))
+        }
+
+        provider.deleteDocument(file)
+        assertFalse(File(base, "rootfs/home/pagurus/src/notes.txt").exists())
+        assertTrue(provider.isChildDocument("/home/pagurus", script))
+    }
+
+    @Test
+    fun `while Linux files are replaced, other apps see no home and change nothing`() {
+        install(user = true)
+        val maintenance = LinuxGate.shared.maintain()
+        try {
+            assertEquals(0, provider.queryRoots(null).count)
+            assertThrows(FileNotFoundException::class.java) { provider.queryChildDocuments("/home/pagurus", null, null as String?) }
+            assertThrows(FileNotFoundException::class.java) { provider.createDocument("/home/pagurus", "text/plain", "notes") }
+            assertThrows(FileNotFoundException::class.java) { provider.openDocument("/home/pagurus/x", "w", null) }
+        } finally {
+            maintenance.close()
+        }
+        assertFalse(File(base, "rootfs/home/pagurus/notes.txt").exists())
+        assertEquals(1, provider.queryRoots(null).count)
+    }
+
+    @Test
+    fun `an open document keeps Linux in use until it is closed`() {
+        install(user = true)
+        val file = provider.createDocument("/home/pagurus", "text/plain", "notes")
+        val document = provider.openDocument(file, "w", null)
+        assertThrows(IOException::class.java) { LinuxGate.shared.maintain(timeoutMs = 50) }
+        document.close()
+        shadowOf(Looper.getMainLooper()).idle()
+        LinuxGate.shared.maintain(timeoutMs = 1_000).close()
+    }
+
+    @Test
+    fun `maintenance reads a document as the file behind it, and only this provider's`() {
+        install(user = true)
+        val authority = HomeDocumentsProvider.authority(context)
+        val own = DocumentsContract.buildDocumentUri(authority, "/home/pagurus/b.tar")
+        assertEquals(File(base, "rootfs/home/pagurus/b.tar"), HomeDocumentsProvider.fileOf(context, own))
+        assertNull(HomeDocumentsProvider.fileOf(context, DocumentsContract.buildDocumentUri("other", "/home/pagurus/b.tar")))
+        assertNull(HomeDocumentsProvider.fileOf(context, DocumentsContract.buildRootsUri(authority)))
+    }
+}

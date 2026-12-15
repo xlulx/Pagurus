@@ -1,0 +1,3 @@
+{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "Use the Bash tool three times, one call at a time: run `sleep 2` each time. Then reply with: done."}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "Also: end your final reply with the word BANANA."}]}}
+{"type": "control_request", "request_id": "pagurus-1", "request": {"subtype": "interrupt"}}

@@ -1,0 +1,404 @@
+package io.github.xlulx.pagurus
+
+import io.github.xlulx.pagurus.ui.DesktopCommandResult
+import io.github.xlulx.pagurus.ui.DesktopController
+import io.github.xlulx.pagurus.ui.DesktopMessages
+import io.github.xlulx.pagurus.ui.DesktopRun
+import io.github.xlulx.pagurus.ui.DesktopSession
+import io.github.xlulx.pagurus.ui.DesktopStatus
+import io.github.xlulx.pagurus.ui.desktopScaleArgument
+import io.github.xlulx.pagurus.ui.parseDesktopStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+class DesktopControllerTest {
+    private val commands = mutableListOf<List<String>>()
+    private var status = "installed auto"
+    private var statusExit: Int? = 0
+    private var prepared = true
+    private var preparing: () -> Unit = {}
+    private var reading: () -> Unit = {}
+    private var launches = 0
+    private var shows = 0
+    private var starts = 0
+    private var process = FakeProcess()
+    private val session = DesktopSession()
+
+    private fun controller(launch: () -> Process = { process }) = DesktopController(
+        scope = CoroutineScope(Dispatchers.Unconfined),
+        command = { args, _ ->
+            commands += args
+            when (args.first()) {
+                "status" -> DesktopCommandResult(statusExit, "$status\n").also { reading() }
+                "reset" -> DesktopCommandResult(0, "Defaults again.\n")
+                "scale" -> if (args.last() == "3") DesktopCommandResult(null, "") else DesktopCommandResult(0, "")
+                else -> DesktopCommandResult(0, "")
+            }
+        },
+        launch = { launches++; launch() },
+        prepare = { preparing(); prepared },
+        show = { shows++ },
+        messages = DesktopMessages(failed = "could not start", stopped = "stopped", scaleFailed = "no scale", linuxBusy = "busy"),
+        session = session,
+        io = Dispatchers.Unconfined,
+    ).also { it.starting = { starts++ } }
+
+    @Test
+    fun `reads the status`() {
+        assertEquals(true to 1.5f, parseDesktopStatus("installed 1.5\n"))
+        assertEquals(false to null, parseDesktopStatus("missing auto"))
+        assertNull(parseDesktopStatus("bash: pagurus-desktop: not found"))
+    }
+
+    @Test
+    fun `scales as pagurus-desktop takes them`() {
+        assertEquals("auto", desktopScaleArgument(null))
+        assertEquals("1", desktopScaleArgument(1f))
+        assertEquals("1.5", desktopScaleArgument(1.5f))
+    }
+
+    @Test
+    fun `refresh shows whether it is installed`() {
+        status = "missing 2"
+        val desktop = controller()
+        assertNull(desktop.state.status)
+        desktop.refresh()
+        assertEquals(DesktopStatus.NOT_INSTALLED, desktop.state.status)
+        assertEquals(2f, desktop.state.scale)
+        assertFalse(desktop.state.busy)
+    }
+
+    @Test
+    fun `a timed out status cannot publish partial output`() {
+        val desktop = controller()
+        statusExit = null
+        desktop.refresh()
+        assertEquals(DesktopStatus.UNREADABLE, desktop.state.status)
+        assertFalse(desktop.state.busy)
+        statusExit = 0
+        desktop.refresh()
+        assertEquals(DesktopStatus.INSTALLED, desktop.state.status)
+    }
+
+    @Test
+    fun `a failed scale reads back the saved value and keeps the error`() {
+        val desktop = controller()
+        status = "installed 1.5"
+        desktop.scale(3f)
+        assertEquals(1.5f, desktop.state.scale)
+        assertEquals("no scale", desktop.state.message)
+    }
+
+    @Test
+    fun `the compositor can open without launching labwc`() {
+        val desktop = controller()
+        desktop.actions.openCompositor()
+        assertEquals(listOf(0, 1, 0), listOf(launches, shows, starts))
+    }
+
+    @Test
+    fun `a status Linux does not give can be checked again`() {
+        status = "bash: pagurus-desktop: not found"
+        val desktop = controller()
+        desktop.refresh()
+        assertEquals(DesktopStatus.UNREADABLE, desktop.state.status)
+        assertEquals("bash: pagurus-desktop: not found", desktop.state.message)
+        assertFalse(desktop.state.busy)
+
+        status = "installed auto"
+        desktop.refresh()
+        assertEquals(DesktopStatus.INSTALLED, desktop.state.status)
+        assertNull(desktop.state.message)
+    }
+
+    @Test
+    fun `a status read before Linux files changed is not offered`() {
+        val desktop = controller()
+        desktop.refresh()
+        desktop.forgetStatus()
+        assertNull(desktop.state.status)
+
+        reading = { desktop.forgetStatus() }
+        desktop.refresh()
+        assertNull(desktop.state.status)
+
+        reading = {}
+        desktop.refresh()
+        assertEquals(DesktopStatus.INSTALLED, desktop.state.status)
+    }
+
+    @Test
+    fun `a refresh asked for while the status is read follows that read`() {
+        val desktop = controller()
+        reading = {
+            reading = {}
+            // Linux changed while it was read, then the tab came back.
+            desktop.forgetStatus()
+            desktop.refresh()
+        }
+        desktop.refresh()
+        assertEquals(DesktopStatus.INSTALLED, desktop.state.status)
+        assertEquals(2, commands.count { it.first() == "status" })
+    }
+
+    @Test
+    fun `a stop asked for while it is prepared cancels that open, not later ones`() {
+        val desktop = controller()
+        desktop.refresh()
+        preparing = { session.stop() }
+        desktop.open()
+        assertEquals(listOf(0, 0), listOf(launches, shows))
+        assertEquals(DesktopRun.STOPPED, session.run.value)
+
+        preparing = {}
+        desktop.open()
+        assertEquals(listOf(1, 1), listOf(launches, shows))
+        process.exit(0)
+    }
+
+    @Test
+    fun `open starts the desktop once and shows it`() {
+        val desktop = controller()
+        desktop.refresh()
+        desktop.open()
+        assertEquals(listOf(1, 1, 1), listOf(launches, shows, starts))
+        assertEquals(DesktopStatus.RUNNING, desktop.state.status)
+        assertEquals(DesktopRun.RUNNING, session.run.value)
+
+        desktop.open()
+        assertEquals(1, launches)
+        assertEquals(2, shows)
+        process.exit(0)
+    }
+
+    @Test
+    fun `whether it runs comes from the session, for every screen`() {
+        controller().open()
+        // A screen made again, as after a rotation.
+        val other = controller()
+        other.refresh()
+        assertEquals(DesktopStatus.RUNNING, other.state.status)
+        other.open()
+        assertEquals(1, launches)
+
+        process.exit(0)
+        waitUntil { other.state.status == DesktopStatus.INSTALLED }
+        process = FakeProcess()
+        other.open()
+        assertEquals(2, launches)
+        process.exit(0)
+    }
+
+    @Test
+    fun `without the compositor nothing starts`() {
+        prepared = false
+        val desktop = controller()
+        desktop.open()
+        assertEquals(0, launches)
+        assertEquals(0, shows)
+        assertEquals("could not start", desktop.state.message)
+    }
+
+    @Test
+    fun `stop closes its input and waits for it to end`() {
+        val desktop = controller()
+        desktop.refresh()
+        desktop.open()
+        desktop.stop()
+        assertTrue(process.inputClosed)
+        assertEquals(DesktopRun.STOPPING, session.run.value)
+        assertTrue(desktop.state.busy)
+        assertEquals(DesktopStatus.RUNNING, desktop.state.status)
+
+        process.exit(0)
+        waitUntil { desktop.state.status == DesktopStatus.INSTALLED }
+        assertFalse(desktop.state.busy)
+        assertNull(desktop.state.message)
+    }
+
+    @Test
+    fun `a desktop that ends by itself says why`() {
+        val desktop = controller()
+        desktop.refresh()
+        desktop.open()
+        process.print("pagurus-desktop: the desktop is not installed\n")
+        process.exit(1)
+        waitUntil { desktop.state.status == DesktopStatus.INSTALLED }
+        assertEquals("pagurus-desktop: the desktop is not installed", desktop.state.message)
+    }
+
+    @Test
+    fun `scale and reset run in Linux, now while it runs`() {
+        val desktop = controller()
+        desktop.scale(1.5f)
+        assertEquals(1.5f, desktop.state.scale)
+        desktop.open()
+        desktop.scale(null)
+        desktop.reset()
+        assertEquals(listOf(listOf("scale", "1.5"), listOf("scale", "--now", "auto"), listOf("reset")), commands)
+        assertEquals("Defaults again.", desktop.state.message)
+        process.exit(0)
+    }
+
+    @Test
+    fun `a scale that does not finish in time says so`() {
+        val desktop = controller()
+        desktop.scale(3f)
+        assertEquals("no scale", desktop.state.message)
+        desktop.scale(2f)
+        assertNull(desktop.state.message)
+    }
+
+    @Test
+    fun `before Linux files change, the desktop is stopped and waited for`() {
+        session.start { process }
+        val stopped = CountDownLatch(1)
+        thread { session.blockAndStop(); stopped.countDown() }
+        waitUntil { process.inputClosed }
+        assertFalse(stopped.await(200, TimeUnit.MILLISECONDS))
+        process.exit(0)
+        assertTrue(stopped.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `a desktop that does not stop stops the file changes, and is not killed`() {
+        session.start { process }
+        assertThrows(IllegalStateException::class.java) { session.blockAndStop(timeoutSeconds = 0) }
+        // Killing proot would leave the Linux processes running untraced.
+        assertFalse(process.destroyed)
+        process.exit(0)
+        waitUntil { session.run.value == DesktopRun.STOPPED }
+        // The failed change does not keep the desktop blocked.
+        assertEquals(DesktopSession.Start.STARTED, session.start { FakeProcess() })
+    }
+
+    @Test
+    fun `no desktop starts until every change that blocked it is done`() {
+        val first = session.blockAndStop()
+        val second = session.blockAndStop()
+        val desktop = controller()
+        desktop.open()
+        assertEquals(0, launches)
+        assertEquals("busy", desktop.state.message)
+
+        first.close()
+        first.close()
+        desktop.open()
+        assertEquals(0, launches)
+
+        second.close()
+        desktop.open()
+        assertEquals(1, launches)
+        process.exit(0)
+    }
+
+    @Test
+    fun `the session notification starts with the desktop, whatever the screen does`() {
+        var notified = 0
+        session.onStart = { notified++ }
+        session.start { process }
+        assertEquals(1, notified)
+        process.exit(0)
+    }
+
+    @Test
+    fun `asks for notifications before the desktop starts`() {
+        var startsAtLaunch = -1
+        val desktop = controller(launch = { startsAtLaunch = starts; process })
+        desktop.open()
+        assertEquals(1, startsAtLaunch)
+        process.exit(0)
+    }
+
+    @Test
+    fun `a desktop that ends at once keeps its reason`() {
+        val desktop = controller(launch = {
+            process.print("pagurus-desktop: the desktop's screen is not open\n")
+            process.exit(1)
+            process
+        })
+        desktop.scale(3f)
+        desktop.open()
+        waitUntil { desktop.state.message != null }
+        assertEquals("pagurus-desktop: the desktop's screen is not open", desktop.state.message)
+    }
+
+    @Test
+    fun `an end is reported even if the screen did not see it run`() {
+        val desktop = controller()
+        // Started and ended elsewhere, as quick as a missing package.
+        session.start { process }
+        process.print("pagurus-desktop: the desktop is not installed\n")
+        process.exit(1)
+        waitUntil { desktop.state.message != null }
+        assertEquals("pagurus-desktop: the desktop is not installed", desktop.state.message)
+    }
+
+    @Test
+    fun `a new screen does not repeat an old end`() {
+        session.start { process }
+        process.exit(1)
+        waitUntil { session.run.value == DesktopRun.STOPPED }
+        assertNull(controller().state.message)
+    }
+
+    private fun waitUntil(condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + 5_000
+        while (!condition()) {
+            check(System.currentTimeMillis() < end) { "timed out" }
+            Thread.sleep(10)
+        }
+    }
+
+    private class FakeProcess : Process() {
+        private val output = PipedOutputStream()
+        private val input = PipedInputStream(output)
+        private val done = CountDownLatch(1)
+        private var status = 0
+
+        @Volatile var destroyed = false
+
+        @Volatile var inputClosed = false
+
+        fun print(text: String) = output.write(text.toByteArray())
+
+        fun exit(code: Int) {
+            if (done.count == 0L) return
+            status = code
+            output.close()
+            done.countDown()
+        }
+
+        override fun getOutputStream(): OutputStream = object : OutputStream() {
+            override fun write(b: Int) = Unit
+            override fun close() {
+                inputClosed = true
+            }
+        }
+        override fun getInputStream(): InputStream = input
+        override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+        override fun waitFor(): Int {
+            done.await()
+            return status
+        }
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = done.await(timeout, unit)
+        override fun exitValue(): Int = if (done.count == 0L) status else throw IllegalThreadStateException()
+        override fun destroy() {
+            destroyed = true
+        }
+    }
+}

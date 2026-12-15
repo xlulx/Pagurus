@@ -1,0 +1,7 @@
+// proot only fakes root: apt cannot drop privileges to the _apt user, so it
+// fetches as root.
+APT::Sandbox::User "root";
+// Keep the environment small; install recommended packages explicitly.
+APT::Install-Recommends "false";
+// Keep local changes to config files on upgrades without asking.
+Dpkg::Options { "--force-confdef"; "--force-confold"; };

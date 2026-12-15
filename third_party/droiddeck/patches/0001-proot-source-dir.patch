@@ -1,0 +1,33 @@
+Build proot from a local git checkout when archives cannot be downloaded
+
+Some build hosts (including the cloud sessions this project is developed
+in) reach GitHub over git but not its archive downloads. With
+PROOT_SOURCE_DIR set to a termux/proot checkout at PROOT_COMMIT, build.sh
+uses it instead of downloading the tarball; the commit is checked in place
+of the tarball hash. Without it, nothing changes.
+
+diff --git a/tools/proot/build.sh b/tools/proot/build.sh
+index 6285d18..df318be 100755
+--- a/tools/proot/build.sh
++++ b/tools/proot/build.sh
+@@ -36,7 +36,19 @@ fetch() {
+   mkdir -p "$WORK/${name%%.*}"
+   tar -xzf "$WORK/$name" -C "$WORK/${name%%.*}" --strip-components=1
+ }
+-fetch proot.tar.gz "https://github.com/termux/proot/archive/${PROOT_COMMIT}.tar.gz" "$PROOT_SHA256"
++# PROOT_SOURCE_DIR: a git checkout of termux/proot at $PROOT_COMMIT, for build
++# hosts that can reach GitHub over git but not its archive downloads. The
++# checkout's commit is checked instead of the tarball's hash.
++if [[ -n ${PROOT_SOURCE_DIR:-} ]]; then
++  if [[ $(git -C "$PROOT_SOURCE_DIR" rev-parse HEAD) != "$PROOT_COMMIT" ]]; then
++    echo "PROOT_SOURCE_DIR is not at $PROOT_COMMIT" >&2
++    exit 1
++  fi
++  mkdir -p "$WORK/proot"
++  git -C "$PROOT_SOURCE_DIR" archive --format=tar "$PROOT_COMMIT" | tar -xf - -C "$WORK/proot"
++else
++  fetch proot.tar.gz "https://github.com/termux/proot/archive/${PROOT_COMMIT}.tar.gz" "$PROOT_SHA256"
++fi
+ fetch talloc.tar.gz "https://www.samba.org/ftp/talloc/talloc-${TALLOC_VERSION}.tar.gz" "$TALLOC_SHA256" \
+   "https://distfiles.macports.org/talloc/talloc-${TALLOC_VERSION}.tar.gz"
+ cp "$HERE/statx_mnt_id.h" "$WORK/proot/src/tracee/statx_mnt_id.h"
