@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Tests for the desktop compositor (desktop/src/main/cpp/compositor) on the host, with a stub renderer and a
-Wayland client: globals, windows, buffers, frame callbacks, keyboard, pointer, touch, viewports and resizing; and
-with labwc nested in it, when labwc is installed.
+Wayland client: globals, windows, buffers, frame callbacks, keyboard, pointer, touch, viewports, resizing and the
+input socket; and with labwc nested in it, when labwc is installed, typing through pagurus-input.
 
 Run: python3 -m unittest discover -s tools/tests
 """
+import fcntl
 import os
 import select
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -16,6 +18,9 @@ from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
 KEYMAP = TESTS.parent.parent / "desktop" / "src" / "main" / "assets" / "keymap.xkb"
+INPUT_SCRIPT = TESTS.parent.parent / "guest" / "bin" / "pagurus-input"
+# Prints each key a Wayland window gets: what it types and the modifiers held.
+XKBCLI_WAYLAND = "/usr/libexec/xkbcommon/xkbcli-interactive-wayland"
 
 
 def run(*args, env=None, timeout=300):
@@ -26,17 +31,30 @@ def run(*args, env=None, timeout=300):
 
 
 def read_lines_until(proc, wanted, seconds):
-    """Lines proc prints until one equals wanted or the time runs out."""
+    """Lines proc prints until one equals wanted (or, when wanted is a function, one it accepts) or the time runs out.
+
+    Reads proc's output pipe directly: select() does not see what Python's own buffer already holds. What follows
+    the wanted line is kept for the next call."""
     lines, deadline = [], time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        ready, _, _ = select.select([proc.stdout], [], [], 0.2)
+    fd = proc.stdout.fileno()
+    pending = getattr(proc, "unread", b"")
+    while True:
+        while b"\n" in pending:
+            line, pending = pending.split(b"\n", 1)
+            lines.append(line.decode().strip())
+            if wanted(lines[-1]) if callable(wanted) else lines[-1] == wanted:
+                proc.unread = pending
+                return lines
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        ready, _, _ = select.select([fd], [], [], min(left, 0.2))
         if ready:
-            line = proc.stdout.readline()
-            if not line:
+            chunk = os.read(fd, 4096)
+            if not chunk:
                 break
-            lines.append(line.strip())
-            if lines[-1] == wanted:
-                break
+            pending += chunk
+    proc.unread = pending
     return lines
 
 
@@ -89,6 +107,108 @@ class CompositorTest(unittest.TestCase):
                 labwc.wait(10)
             serve.terminate()
             serve.wait(10)
+            serve.stdout.close()
+
+    @unittest.skipUnless(shutil.which("labwc") and Path(XKBCLI_WAYLAND).exists(), "needs labwc and xkbcli")
+    def test_typing_reaches_a_program_in_labwc(self):
+        runtime = self.runtime_dir("run-typing")
+        shutil.copy(KEYMAP, runtime / "keymap.xkb")
+        home = Path(self.tmp.name) / "home-typing"
+        home.mkdir()
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home), "XDG_RUNTIME_DIR": str(runtime)}
+        serve = subprocess.Popen([str(self.build / "compositor_serve"), str(runtime), "60"], text=True,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        started = []
+        try:
+            self.assertIn("ready", read_lines_until(serve, "ready", 10))
+            started.append(subprocess.Popen(["labwc"], env={**env, "WAYLAND_DISPLAY": "wayland-desktop",
+                                                            "WLR_BACKENDS": "wayland", "WLR_RENDERER": "pixman"},
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            wait_for(lambda: (runtime / "wayland-1").is_socket(), 10)
+            desktop = {**env, "WAYLAND_DISPLAY": "wayland-1"}
+            client = subprocess.Popen(["stdbuf", "-oL", XKBCLI_WAYLAND], env=desktop, text=True,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            started.append(client)
+            started.append(subprocess.Popen(["python3", str(INPUT_SCRIPT)], env=desktop))
+            self.assertNotEqual(self.reader_once(serve, lambda reader: reader != "reader 0"), "reader 0")
+            # The program has the keyboard focus once it has a window: until then, what is typed goes nowhere.
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                serve.stdin.write("text 0 x\n")
+                serve.stdin.flush()
+                if any("keysyms" in line for line in read_lines_until(client, lambda line: "keysyms" in line, 0.5)):
+                    break
+            read_lines_until(client, "never", 1)
+            serve.stdin.write("text 0 Hi ğ😀\nkey 0 28\ntext 4 c\n")
+            serve.stdin.flush()
+            lines = [line for line in read_lines_until(client, "never", 10) if "keysyms" in line]
+            typed = [line.split("unicode [ ")[1].split(" ]")[0] for line in lines]
+            self.assertEqual(typed[:6], ["H", "i", " ", "ğ", "😀", "U+000D"], lines)
+            self.assertIn("mods [ Control ]", lines[6])
+        finally:
+            for process in reversed(started):
+                process.terminate()
+                process.wait(10)
+                if process.stdout:
+                    process.stdout.close()
+            serve.terminate()
+            serve.wait(10)
+            serve.stdin.close()
+            serve.stdout.close()
+
+
+    def test_a_reader_that_stops_reading_is_dropped_with_what_was_typed(self):
+        runtime = self.runtime_dir("run-stuck")
+        serve = subprocess.Popen([str(self.build / "compositor_serve"), str(runtime), "60"], text=True,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        stuck = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            self.assertIn("ready", read_lines_until(serve, "ready", 10))
+            stuck.connect(str(runtime / "pagurus-input"))
+            self.assertNotEqual(self.reader_once(serve, lambda reader: reader != "reader 0"), "reader 0")
+            # More than the compositor keeps for a reader, and more than the socket holds.
+            serve.stdin.write(f"text 0 {'a' * 4000}\n" * 600)
+            serve.stdin.flush()
+            self.assertEqual(self.reader_once(serve, lambda reader: reader == "reader 0"), "reader 0")
+        finally:
+            stuck.close()
+            serve.terminate()
+            serve.wait(10)
+            serve.stdin.close()
+            serve.stdout.close()
+
+    def test_the_compositor_starts_without_its_typing_socket(self):
+        runtime = self.runtime_dir("run-no-typing")
+        # Another compositor's lock on the typing socket.
+        lock = open(runtime / "pagurus-input.lock", "w")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        serve = subprocess.Popen([str(self.build / "compositor_serve"), str(runtime), "60"], text=True,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        try:
+            self.assertIn("ready", read_lines_until(serve, "ready", 10))
+            self.assertEqual(self.reader_once(serve, lambda reader: True), "reader 0")
+        finally:
+            lock.close()
+            serve.terminate()
+            serve.wait(10)
+            serve.stdin.close()
+            serve.stdout.close()
+
+    def reader_once(self, serve, wanted):
+        """The compositor's reader once wanted accepts it, or the last one it had within 10 seconds."""
+        deadline = time.monotonic() + 10
+        while True:
+            serve.stdin.write("reader\n")
+            serve.stdin.flush()
+            reader = read_lines_until(serve, lambda line: line.startswith("reader "), 5)[-1]
+            if wanted(reader) or time.monotonic() > deadline:
+                return reader
+            time.sleep(0.1)
+
+def wait_for(condition, seconds):
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.1)
 
 
 if __name__ == "__main__":

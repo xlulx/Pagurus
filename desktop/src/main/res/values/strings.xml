@@ -2,4 +2,8 @@
 <resources>
     <string name="desktop_title">Desktop</string>
     <string name="desktop_failed">The desktop could not start on this device.</string>
+    <string name="desktop_menu_keyboard">Keyboard</string>
+    <string name="desktop_menu_scale">Scale</string>
+    <string name="desktop_menu_scale_auto">Auto</string>
+    <string name="desktop_menu_leave">Leave desktop</string>
 </resources>

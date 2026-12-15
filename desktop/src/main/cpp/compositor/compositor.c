@@ -19,12 +19,16 @@
 
 struct comp g_comp;
 
-enum msg_type { MSG_STOP, MSG_RESIZE, MSG_REDRAW, MSG_MOTION, MSG_BUTTON, MSG_AXIS, MSG_KEY, MSG_TOUCH };
+enum msg_type {
+    MSG_STOP, MSG_RESIZE, MSG_REDRAW, MSG_MOTION, MSG_BUTTON, MSG_AXIS, MSG_KEY, MSG_TOUCH, MSG_TYPE_TEXT, MSG_TYPE_KEY
+};
 
 /* Written whole by one write(2): smaller than PIPE_BUF. */
 struct msg {
     int32_t type, a, b, c;
     double x, y;
+    /* Owned by the message: freed once it is handled. */
+    char *data;
 };
 
 static atomic_int g_queue_fd = -1;
@@ -138,13 +142,21 @@ static int on_desktop_connect(int fd, uint32_t mask, void *data) {
 
 /* ---- the queue */
 
-static void queue(enum msg_type type, int32_t a, int32_t b, int32_t c, double x, double y) {
+static int queue_data(enum msg_type type, int32_t a, int32_t b, int32_t c, double x, double y, char *data) {
     int fd = atomic_load(&g_queue_fd);
-    if (fd < 0) return;
-    struct msg m = {.type = type, .a = a, .b = b, .c = c, .x = x, .y = y};
-    ssize_t n;
-    do n = write(fd, &m, sizeof(m));
-    while (n < 0 && errno == EINTR);
+    struct msg m = {.type = type, .a = a, .b = b, .c = c, .x = x, .y = y, .data = data};
+    ssize_t n = -1;
+    if (fd >= 0) {
+        do n = write(fd, &m, sizeof(m));
+        while (n < 0 && errno == EINTR);
+    }
+    if (n == (ssize_t)sizeof(m)) return 0;
+    free(data);
+    return -1;
+}
+
+static int queue(enum msg_type type, int32_t a, int32_t b, int32_t c, double x, double y) {
+    return queue_data(type, a, b, c, x, y, NULL);
 }
 
 void comp_stop(void) { queue(MSG_STOP, 0, 0, 0, 0, 0); }
@@ -155,6 +167,20 @@ void comp_pointer_button(uint32_t button, int pressed) { queue(MSG_BUTTON, (int3
 void comp_pointer_axis(int vertical120, int horizontal120) { queue(MSG_AXIS, vertical120, horizontal120, 0, 0, 0); }
 void comp_key(uint32_t key, int pressed) { queue(MSG_KEY, (int32_t)key, pressed, 0, 0, 0); }
 void comp_touch(enum comp_touch_action action, int id, double x, double y) { queue(MSG_TOUCH, action, id, 0, x, y); }
+uint32_t comp_typing_reader(void) { return input_reader(); }
+
+int comp_type_key(uint32_t reader, uint32_t modifiers, uint32_t key) {
+    return queue(MSG_TYPE_KEY, (int32_t)modifiers, (int32_t)key, (int32_t)reader, 0, 0);
+}
+
+int comp_type_text(uint32_t reader, uint32_t modifiers, const char *utf8, size_t length) {
+    if (length == 0) return 0;
+    if (length > INT32_MAX) return -1;
+    char *copy = malloc(length);
+    if (!copy) return -1;
+    memcpy(copy, utf8, length);
+    return queue_data(MSG_TYPE_TEXT, (int32_t)modifiers, (int32_t)length, (int32_t)reader, 0, 0, copy);
+}
 
 static int on_queue(int fd, uint32_t mask, void *data) {
     struct msg m;
@@ -171,17 +197,29 @@ static int on_queue(int fd, uint32_t mask, void *data) {
         case MSG_AXIS: seat_pointer_axis(m.a, m.b); break;
         case MSG_KEY: seat_key((uint32_t)m.a, m.b); break;
         case MSG_TOUCH: seat_touch((enum comp_touch_action)m.a, m.b, m.x, m.y); break;
+        case MSG_TYPE_TEXT: input_type_text((uint32_t)m.c, (uint32_t)m.a, m.data, (size_t)m.b); break;
+        case MSG_TYPE_KEY: input_type_key((uint32_t)m.c, (uint32_t)m.a, (uint32_t)m.b); break;
         }
+        free(m.data);
     }
     wl_display_flush_clients(g_comp.display);
     return 0;
+}
+
+/* Messages written before the queue closed: their data. */
+static void discard_queue(int fd) {
+    struct msg m;
+    ssize_t n;
+    while ((n = read(fd, &m, sizeof(m))) == (ssize_t)sizeof(m) || (n < 0 && errno == EINTR))
+        if (n > 0) free(m.data);
 }
 
 /* ---- start and stop */
 
 /* Held while the compositor runs: libwayland servers (a nested labwc) take the first name whose lock is free, and
  * would replace a socket without one. */
-static int g_lock_fds[2] = {-1, -1};
+#define LOCKS 3
+static int g_lock_fds[LOCKS] = {-1, -1, -1};
 
 static int lock_socket(const char *path) {
     char lock_path[sizeof(((struct sockaddr_un *)0)->sun_path) + 8];
@@ -192,7 +230,7 @@ static int lock_socket(const char *path) {
         if (fd >= 0) close(fd);
         return -1;
     }
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < LOCKS; i++) {
         if (g_lock_fds[i] < 0) {
             g_lock_fds[i] = fd;
             return 0;
@@ -203,7 +241,7 @@ static int lock_socket(const char *path) {
 }
 
 static void unlock_sockets(void) {
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < LOCKS; i++) {
         if (g_lock_fds[i] >= 0) close(g_lock_fds[i]);
         g_lock_fds[i] = -1;
     }
@@ -243,7 +281,7 @@ int comp_run(const struct comp_config *config) {
 
     const char *name = config->socket_name ? config->socket_name : "wayland-0";
     int queue_fds[2] = {-1, -1};
-    int listen_fd = -1, desktop_fd = -1;
+    int listen_fd = -1, desktop_fd = -1, input_fd = -1;
     struct wl_event_source *desktop_source = NULL;
     g_comp.display = wl_display_create();
     if (!g_comp.display) goto fail;
@@ -259,6 +297,15 @@ int comp_run(const struct comp_config *config) {
         desktop_source = wl_event_loop_add_fd(loop, desktop_fd, WL_EVENT_READABLE, on_desktop_connect, NULL);
         if (!desktop_source) goto fail;
     }
+    /* Typing is optional: without its socket the screen still starts. */
+    if (config->input_socket_name) {
+        input_fd = listen_socket(g_comp.runtime_dir, config->input_socket_name);
+        if (input_fd < 0 || input_init(loop, input_fd) != 0) {
+            comp_log("typing is not available");
+            if (input_fd >= 0) close(input_fd);
+        }
+        input_fd = -1;
+    }
     wl_display_init_shm(g_comp.display);
     wl_global_create(g_comp.display, &wl_output_interface, 4, NULL, bind_output);
     surface_globals_init(g_comp.display);
@@ -271,11 +318,13 @@ int comp_run(const struct comp_config *config) {
     wl_display_run(g_comp.display);
     atomic_store(&g_queue_fd, -1);
     g_stopping = 1;
+    discard_queue(queue_fds[0]);
 
     wl_display_destroy_clients(g_comp.display);
     if (queue_source) wl_event_source_remove(queue_source);
     if (desktop_source) wl_event_source_remove(desktop_source);
     if (desktop_fd >= 0) close(desktop_fd);
+    input_finish();
     unlock_sockets();
     seat_finish();
     wl_display_destroy(g_comp.display);
@@ -288,6 +337,8 @@ fail:
     comp_log("compositor did not start");
     if (listen_fd >= 0) close(listen_fd);
     if (desktop_fd >= 0) close(desktop_fd);
+    if (input_fd >= 0) close(input_fd);
+    input_finish();
     unlock_sockets();
     if (queue_fds[0] >= 0) close(queue_fds[0]);
     if (queue_fds[1] >= 0) close(queue_fds[1]);

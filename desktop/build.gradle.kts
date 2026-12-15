@@ -20,9 +20,15 @@ android {
             version = providers.gradleProperty("pagurus.cmakeVersion").get()
         }
     }
+
+    testOptions {
+        // Robolectric tests build the menu from the module's resources.
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {
     implementation(project(":runtime"))
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
 }

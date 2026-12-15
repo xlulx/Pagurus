@@ -25,12 +25,12 @@ object Compositor {
         val dir = DesktopBridge.runtimeDir(context.filesDir)
         prepareRuntimeDir(dir) { context.assets.open(KEYMAP) }
         System.loadLibrary("pagurus-desktop")
-        running = nativeStart(dir.path, DesktopBridge.DISPLAY, DesktopBridge.DESKTOP_DISPLAY, width, height, scale,
-            refreshMhz)
+        running = nativeStart(dir.path, DesktopBridge.DISPLAY, DesktopBridge.DESKTOP_DISPLAY, DesktopBridge.INPUT_SOCKET,
+            width, height, scale, refreshMhz)
         return running
     }
 
-    /** The socket and the keymap; only the app (and so Linux) can reach them. */
+    /** The sockets and the keymap; only the app (and so Linux) can reach them. */
     private fun prepareRuntimeDir(dir: File, keymap: () -> InputStream) {
         dir.mkdirs()
         Os.chmod(dir.path, PRIVATE_DIR)
@@ -61,12 +61,34 @@ object Compositor {
         if (running) nativeKey(evdevCode, pressed)
     }
 
+    /** The pagurus-input connected now, which types into the desktop: [NO_READER] when none is. */
+    val typingReader: Int
+        get() = if (running) nativeTypingReader() else NO_READER
+
+    /**
+     * Typed into the desktop by pagurus-input, in the order given, if [reader] is still the one connected. False when
+     * it is lost before the compositor has it: a full queue, say.
+     */
+    fun type(typed: Typed, reader: Int): Boolean {
+        if (!running || reader == NO_READER) return false
+        return when (typed) {
+            is Typed.Text -> utf8Pieces(typed.text, TEXT_PIECE_BYTES).all { nativeTypeText(reader, typed.modifiers, it) }
+            is Typed.Key -> nativeTypeKey(reader, typed.modifiers, typed.code)
+        }
+    }
+
+    const val NO_READER = 0
+
     private const val PRIVATE_DIR = 0b111_000_000
+
+    // Well within what the compositor holds for pagurus-input.
+    private const val TEXT_PIECE_BYTES = 16 * 1024
 
     private external fun nativeStart(
         runtimeDir: String,
         display: String,
         desktopDisplay: String,
+        inputSocket: String,
         width: Int,
         height: Int,
         scale: Int,
@@ -78,4 +100,7 @@ object Compositor {
     private external fun nativePointerButton(button: Int, pressed: Boolean)
     private external fun nativePointerAxis(vertical120: Int, horizontal120: Int)
     private external fun nativeKey(key: Int, pressed: Boolean)
+    private external fun nativeTypingReader(): Int
+    private external fun nativeTypeText(reader: Int, modifiers: Int, utf8: ByteArray): Boolean
+    private external fun nativeTypeKey(reader: Int, modifiers: Int, key: Int): Boolean
 }

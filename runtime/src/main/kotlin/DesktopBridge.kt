@@ -13,6 +13,9 @@ object DesktopBridge {
     /** For a nested desktop (pagurus-desktop): while one is connected, the output scale is 1. */
     const val DESKTOP_DISPLAY = "wayland-desktop"
 
+    /** For pagurus-input, which types what the app's on-screen keyboard sends into the desktop. */
+    const val INPUT_SOCKET = "pagurus-input"
+
     fun runtimeDir(filesDir: File): File = File(filesDir, "desktop/run")
 
     fun binds(runtimeDir: File?): List<String> = listOfNotNull(runtimeDir?.let { "${it.path}:$GUEST_RUNTIME_DIR" })

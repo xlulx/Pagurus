@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Runs the desktop compositor with a stub renderer, for real clients to connect to (test_compositor.py), and prints
 // the size of what it would draw when that changes. Usage: compositor_serve RUNTIME_DIR SECONDS [WIDTH HEIGHT SCALE]
-// (RUNTIME_DIR holds keymap.xkb; the output is 800x600 at scale 2 unless given).
+// (RUNTIME_DIR holds keymap.xkb; the output is 800x600 at scale 2 unless given). Lines on its input type into the
+// desktop: "text MODIFIERS TEXT" or "key MODIFIERS CODE".
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <stdio.h>
@@ -61,14 +62,36 @@ static void *stop_later(void *arg) {
     return NULL;
 }
 
+static void *type_input(void *arg) {
+    char line[4096];
+    while (fgets(line, sizeof(line), stdin)) {
+        line[strcspn(line, "\n")] = 0;
+        unsigned modifiers, code;
+        int at = 0;
+        uint32_t reader = comp_typing_reader();
+        if (sscanf(line, "text %u %n", &modifiers, &at) == 1 && at > 0)
+            comp_type_text(reader, modifiers, line + at, strlen(line + at));
+        else if (sscanf(line, "key %u %u", &modifiers, &code) == 2)
+            comp_type_key(reader, modifiers, code);
+        else if (strcmp(line, "reader") == 0) {
+            printf("reader %u\n", reader);
+            fflush(stdout);
+        }
+    }
+    return NULL;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3 && argc != 6) return 2;
-    pthread_t thread;
+    pthread_t thread, typing;
     pthread_create(&thread, NULL, stop_later, (void *)(long)atoi(argv[2]));
+    pthread_create(&typing, NULL, type_input, NULL);
+    pthread_detach(typing);
     struct comp_config config = {
         .runtime_dir = argv[1],
         .socket_name = "wayland-0",
         .desktop_socket_name = "wayland-desktop",
+        .input_socket_name = "pagurus-input",
         .renderer = &stub_renderer,
         .log = log_line,
         .width = argc == 6 ? atoi(argv[3]) : 800,

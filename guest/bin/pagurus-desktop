@@ -43,6 +43,7 @@ APP_DISPLAY=wayland-0
 # Names the running desktop's socket once its scale is set, until it ends.
 READY=pagurus-desktop.display
 OUTPUT=WL-1
+TYPING_TRIES=5
 
 config=${XDG_CONFIG_HOME:-$HOME/.config}
 data=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -501,10 +502,28 @@ run_desktop() {
 
 forget_ready() { [[ -z ${XDG_RUNTIME_DIR:-} ]] || rm -f "$XDG_RUNTIME_DIR/$READY"; }
 
+# labwc's startup command, whatever the autostart holds: typing from the app's
+# on-screen keyboard (pagurus-input), and the kept scale.
+started() {
+  keep_typing &
+  scale
+}
+
+# pagurus-input again when it ends, a few times, while labwc is there: the app
+# drops one that stops reading. When the app leaves the desktop, labwc goes too.
+keep_typing() {
+  local tries=0
+  while ((tries++ < TYPING_TRIES)); do
+    pagurus-input
+    sleep 1
+    [[ -S ${XDG_RUNTIME_DIR:-}/${WAYLAND_DISPLAY:-} ]] || return 0
+  done
+}
+
 # In the desktop's D-Bus session: labwc, until it ends or the input closes.
 session() {
   forget_ready
-  labwc -s "pagurus-desktop scale" </dev/null &
+  labwc -s "pagurus-desktop started" </dev/null &
   local labwc=$!
   # A background job's standard input is /dev/null; fd 3 keeps the real one.
   exec 3<&0
@@ -526,6 +545,7 @@ case ${1:-} in
   status) status ;;
   run) run_desktop ;;
   session) session ;;
+  started) started ;;
   "") die "open the desktop in the app's Desktop tab" ;;
   *) die "usage: pagurus-desktop install [--yes] | setup | reset | scale [--now] FACTOR|auto | status" ;;
 esac

@@ -2,6 +2,7 @@ package io.github.xlulx.pagurus.desktop
 
 import android.app.Activity
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.view.Display
@@ -19,9 +20,18 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
 
-/** The compositor's screen, full screen. Touch acts as a mouse with one button. */
+/**
+ * The compositor's screen, full screen. Touch acts as a mouse with one button. Back (the side swipe) opens the
+ * desktop's menu.
+ */
 class DesktopActivity : Activity(), SurfaceHolder.Callback {
     private var scale = 1
+    private var surfaceView: SurfaceView? = null
+    private var keyboard: DesktopKeyboard? = null
+    private var menu: DesktopMenu? = null
+
+    /** Where the desktop was last touched, in its pixels: what stays in sight above the keyboard. */
+    private var lastY = 0f
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,6 +43,7 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
             return
         }
         val view = SurfaceView(this)
+        surfaceView = view
         view.holder.addCallback(this)
         view.isFocusable = true
         view.isFocusableInTouchMode = true
@@ -44,12 +55,32 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         val frame = FrameLayout(this)
         frame.setBackgroundColor(Color.BLACK)
         frame.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        val keyboard = DesktopKeyboard(this, Compositor::type) { Compositor.typingReader }
+        this.keyboard = keyboard
+        frame.addView(keyboard, FrameLayout.LayoutParams(1, 1))
+        val menu = DesktopMenu(this, DesktopMenuActions(keyboard = keyboard::toggle, scale = { host?.setScale(it) },
+            leave = ::finish))
+        this.menu = menu
         frame.setOnApplyWindowInsetsListener { v, insets ->
             val safe = safeInsets(insets)
             v.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            v.post(::pan)
             insets
         }
-        setContentView(frame)
+        // The menu covers the whole screen, the safe area's padding aside.
+        val root = FrameLayout(this)
+        root.addView(frame)
+        root.addView(menu)
+        setContentView(root)
+        // The desktop slides up under the keyboard itself (pan) rather than Android moving the window. Before 11 only
+        // the visible frame tells where the keyboard is, and only when the window may pan: the keyboard's view is at
+        // the top, so it never has to.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        } else {
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN)
+            root.viewTreeObserver.addOnGlobalLayoutListener(::pan)
+        }
         view.requestFocus()
         fullScreen()
     }
@@ -66,6 +97,10 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            menu?.let { if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) toggleMenu(it) }
+            return menu != null || super.dispatchKeyEvent(event)
+        }
         if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) return super.dispatchKeyEvent(event)
         return when (DesktopInput.keyAction(event.scanCode, event.repeatCount, event.isSystem)) {
             DesktopInput.KeyAction.FORWARD -> {
@@ -77,8 +112,44 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    private fun onPointer(event: MotionEvent): Boolean =
-        if (event.isFromSource(InputDevice.SOURCE_MOUSE)) onMouse(event) else onTouch(event)
+    // Without pagurus-input (on the screen for terminal apps, say) typing would go nowhere.
+    private fun toggleMenu(menu: DesktopMenu) = if (menu.opened) {
+        menu.close()
+    } else {
+        menu.open(host, keyboard = Compositor.typingReader != Compositor.NO_READER || keyboard?.shown == true)
+    }
+
+    /** While the keyboard covers part of the desktop, slides it up to keep where it was last touched in sight. */
+    private fun pan() {
+        val view = surfaceView ?: return
+        val covered = if (keyboard?.shown == true) keyboardCover(view) else 0
+        view.translationY = -DesktopInput.keyboardPan(lastY, view.height, covered)
+    }
+
+    private fun keyboardCover(view: View): Int {
+        val at = IntArray(2)
+        val visibleBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val ime = view.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: return 0
+            if (ime <= 0) return 0
+            view.getLocationInWindow(at)
+            view.rootView.height - ime
+        } else {
+            val visible = Rect()
+            view.getWindowVisibleDisplayFrame(visible)
+            view.getLocationOnScreen(at)
+            visible.bottom
+        }
+        val top = at[1] - view.translationY.toInt()
+        return (top + view.height - visibleBottom).coerceIn(0, view.height)
+    }
+
+    private fun onPointer(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            lastY = event.y
+            keyboard?.desktopTouched()
+        }
+        return if (event.isFromSource(InputDevice.SOURCE_MOUSE)) onMouse(event) else onTouch(event)
+    }
 
     private fun onMouse(event: MotionEvent): Boolean {
         when (event.actionMasked) {
@@ -168,5 +239,11 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         }
+    }
+
+    companion object {
+        /** Set by the app: what the menu changes there. */
+        @Volatile
+        var host: DesktopHost? = null
     }
 }

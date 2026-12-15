@@ -1,20 +1,20 @@
 package io.github.xlulx.pagurus.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import io.github.xlulx.pagurus.DesktopEntry
 import io.github.xlulx.pagurus.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -192,6 +192,8 @@ class DesktopController(
     private enum class Work { IDLE, BUSY, REFRESH_PENDING }
 
     private var workState = Work.IDLE
+    private var pendingScale: PendingScale? = null
+    private var chosen: PendingScale? = null
     private var installation: DesktopStatus? = null
     private var revision = 0
 
@@ -221,6 +223,8 @@ class DesktopController(
     fun forgetStatus() {
         revision++
         if (workState == Work.REFRESH_PENDING) workState = Work.BUSY
+        pendingScale = null
+        chosen = null
         installation = null
         state = DesktopUiState()
         publish()
@@ -264,11 +268,21 @@ class DesktopController(
 
     fun stop() = session.stop()
 
-    fun scale(scale: Float?) = work {
+    /** The scale chosen last: one still to be applied, or else the kept one. */
+    val chosenScale: Float?
+        get() = chosen.let { if (it != null) it.scale else state.scale }
+
+    /** Chosen while other work runs, as from the desktop's menu: it follows that work, the latest choice only. */
+    fun scale(scale: Float?) {
+        chosen = PendingScale(scale)
+        if (workState == Work.IDLE) work { applyScale(scale) } else pendingScale = chosen
+    }
+
+    private suspend fun applyScale(scale: Float?) {
         val before = revision
         val now = if (session.run.value == DesktopRun.RUNNING) listOf("--now") else emptyList()
         val result = execute(listOf("scale") + now + desktopScaleArgument(scale))
-        if (revision != before) return@work
+        if (revision != before) return
         if (result.exit == 0) {
             state = state.copy(scale = scale, message = null)
         } else {
@@ -324,26 +338,71 @@ class DesktopController(
         publish()
         scope.launch {
             try {
-                try {
-                    block()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    state = state.copy(message = e.message ?: e.javaClass.simpleName)
-                }
-                while (workState == Work.REFRESH_PENDING) {
-                    workState = Work.BUSY
-                    readStatus()
+                var next: (suspend () -> Unit)? = block
+                while (next != null) {
+                    try {
+                        next()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        state = state.copy(message = e.message ?: e.javaClass.simpleName)
+                    }
+                    next = followingWork()
                 }
             } finally {
                 workState = Work.IDLE
+                pendingScale = null
+                chosen = null
                 publish()
             }
         }
     }
 
-    private companion object {
-        const val COMMAND_SECONDS = 15L
+    private fun followingWork(): (suspend () -> Unit)? {
+        if (workState == Work.REFRESH_PENDING) {
+            workState = Work.BUSY
+            return ::readStatus
+        }
+        val scale = pendingScale ?: return null
+        pendingScale = null
+        return { applyScale(scale.scale) }
+    }
+
+    private class PendingScale(val scale: Float?)
+
+    companion object {
+        private const val COMMAND_SECONDS = 15L
+
+        // The application context lives as long as the process.
+        @SuppressLint("StaticFieldLeak")
+        @Volatile private var instance: Pair<Context, DesktopController>? = null
+
+        /** One per process, as the desktop is: the desktop's own menu changes its scale too. */
+        fun get(context: Context): DesktopController {
+            val app = context.applicationContext
+            // Only tests have more than one application.
+            instance?.takeIf { it.first === app }?.let { return it.second }
+            return synchronized(this) {
+                instance?.takeIf { it.first === app }?.second ?: create(app).also { instance = app to it }
+            }
+        }
+
+        private fun create(context: Context): DesktopController {
+            val linux = LinuxController.get(context)
+            return DesktopController(
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+                command = { args, seconds -> runDesktopScript(linux, args, seconds) },
+                launch = { linux.environment.start(listOf(DESKTOP_SCRIPT, "run"), desktop = true) },
+                prepare = { DesktopEntry.startCompositor(context) },
+                show = { DesktopEntry.show(context) },
+                messages = DesktopMessages(
+                    failed = context.getString(R.string.desktop_start_failed),
+                    stopped = context.getString(R.string.desktop_ended),
+                    scaleFailed = context.getString(R.string.desktop_scale_failed),
+                    linuxBusy = context.getString(R.string.desktop_linux_busy),
+                ),
+            )
+        }
     }
 }
 
@@ -372,24 +431,7 @@ private fun runDesktopScript(linux: LinuxController, args: List<String>, timeout
 private const val READ_MS = 2_000L
 
 @Composable
-fun rememberDesktopController(linux: LinuxController): DesktopController {
+fun rememberDesktopController(): DesktopController {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val messages = DesktopMessages(
-        failed = stringResource(R.string.desktop_start_failed),
-        stopped = stringResource(R.string.desktop_ended),
-        scaleFailed = stringResource(R.string.desktop_scale_failed),
-        linuxBusy = stringResource(R.string.desktop_linux_busy),
-    )
-    return remember {
-        val app: Context = context.applicationContext
-        DesktopController(
-            scope = scope,
-            command = { args, seconds -> runDesktopScript(linux, args, seconds) },
-            launch = { linux.environment.start(listOf(DESKTOP_SCRIPT, "run"), desktop = true) },
-            prepare = { DesktopEntry.startCompositor(app) },
-            show = { DesktopEntry.show(context) },
-            messages = messages,
-        )
-    }
+    return remember { DesktopController.get(context) }
 }

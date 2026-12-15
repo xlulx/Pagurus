@@ -3,11 +3,12 @@
 """Adds Material Symbols (Rounded) icons to the app as vector drawables.
 
 Downloads each icon's Android drawable from google/material-design-icons at
-a fixed commit and writes it to app/src/main/res/drawable/ic_<name>.xml.
+a fixed commit and writes it to MODULE/src/main/res/drawable/ic_<name>.xml
+(MODULE: app unless --module is given).
 The drawables are Apache-2.0 (see THIRD_PARTY.md). Only the theme tint is
 removed: Compose tints icons itself.
 
-    tools/icons/material-symbols NAME[:fill] ...
+    tools/icons/material-symbols [--module MODULE] NAME[:fill] ...
 
 ":fill" takes the filled variant, e.g. stop:fill.
 """
@@ -20,7 +21,6 @@ import urllib.request
 COMMIT = "10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7"
 BASE = f"https://raw.githubusercontent.com/google/material-design-icons/{COMMIT}/symbols/android"
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OUT = os.path.join(ROOT, "app", "src", "main", "res", "drawable")
 NAME = re.compile(r"^[a-z0-9_]+$")
 
 
@@ -49,8 +49,11 @@ def parse(spec):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--module", default="app", choices=["app", "desktop", "terminal"])
     parser.add_argument("icons", nargs="+")
     args = parser.parse_args()
+    out = os.path.join(ROOT, args.module, "src", "main", "res", "drawable")
+    os.makedirs(out, exist_ok=True)
     for spec in args.icons:
         try:
             name, fill = parse(spec)
@@ -58,7 +61,7 @@ def main():
             sys.exit(str(e))
         with urllib.request.urlopen(source_url(name, fill)) as response:
             xml = response.read().decode("utf-8")
-        path = os.path.join(OUT, f"ic_{name}.xml")
+        path = os.path.join(out, f"ic_{name}.xml")
         with open(path, "w") as f:
             f.write(convert(xml, name, fill))
         print(os.path.relpath(path, ROOT))

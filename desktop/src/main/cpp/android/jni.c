@@ -43,6 +43,7 @@ static void free_config(struct comp_config *config) {
     free((char *)config->runtime_dir);
     free((char *)config->socket_name);
     free((char *)config->desktop_socket_name);
+    free((char *)config->input_socket_name);
     free(config);
 }
 
@@ -55,8 +56,8 @@ static void *run(void *arg) {
 }
 
 JNIEXPORT jboolean JNICALL JNI_METHOD(nativeStart)(JNIEnv *env, jobject thiz, jstring runtime_dir, jstring display,
-                                                   jstring desktop_display, jint width, jint height, jint scale,
-                                                   jint refresh_mhz) {
+                                                   jstring desktop_display, jstring input_socket, jint width,
+                                                   jint height, jint scale, jint refresh_mhz) {
     static const struct comp_renderer *renderer;
     pthread_mutex_lock(&g_lock);
     while (g_state == 1) pthread_cond_wait(&g_changed, &g_lock);
@@ -73,14 +74,15 @@ JNIEXPORT jboolean JNICALL JNI_METHOD(nativeStart)(JNIEnv *env, jobject thiz, js
     }
     *config = (struct comp_config){
         .runtime_dir = copy_string(env, runtime_dir), .socket_name = copy_string(env, display),
-        .desktop_socket_name = copy_string(env, desktop_display), .renderer = renderer, .log = log_line,
+        .desktop_socket_name = copy_string(env, desktop_display), .input_socket_name = copy_string(env, input_socket),
+        .renderer = renderer, .log = log_line,
         .width = width, .height = height, .scale = scale, .refresh_mhz = refresh_mhz, .ready = on_ready};
     pthread_t thread;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
     g_state = 1;
-    if (!config->runtime_dir || !config->socket_name || !config->desktop_socket_name ||
+    if (!config->runtime_dir || !config->socket_name || !config->desktop_socket_name || !config->input_socket_name ||
         pthread_create(&thread, &attr, run, config) != 0) {
         g_state = 0;
         free_config(config);
@@ -119,4 +121,21 @@ JNIEXPORT void JNICALL JNI_METHOD(nativePointerAxis)(JNIEnv *env, jobject thiz, 
 
 JNIEXPORT void JNICALL JNI_METHOD(nativeKey)(JNIEnv *env, jobject thiz, jint key, jboolean pressed) {
     comp_key((uint32_t)key, pressed);
+}
+
+JNIEXPORT jint JNICALL JNI_METHOD(nativeTypingReader)(JNIEnv *env, jobject thiz) { return (jint)comp_typing_reader(); }
+
+JNIEXPORT jboolean JNICALL JNI_METHOD(nativeTypeText)(JNIEnv *env, jobject thiz, jint reader, jint modifiers,
+                                                      jbyteArray utf8) {
+    jsize length = (*env)->GetArrayLength(env, utf8);
+    jbyte *bytes = (*env)->GetByteArrayElements(env, utf8, NULL);
+    if (!bytes) return JNI_FALSE;
+    int queued = comp_type_text((uint32_t)reader, (uint32_t)modifiers, (const char *)bytes, (size_t)length) == 0;
+    (*env)->ReleaseByteArrayElements(env, utf8, bytes, JNI_ABORT);
+    return queued ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL JNI_METHOD(nativeTypeKey)(JNIEnv *env, jobject thiz, jint reader, jint modifiers,
+                                                     jint key) {
+    return comp_type_key((uint32_t)reader, (uint32_t)modifiers, (uint32_t)key) == 0 ? JNI_TRUE : JNI_FALSE;
 }

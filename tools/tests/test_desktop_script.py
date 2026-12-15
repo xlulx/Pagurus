@@ -5,6 +5,7 @@ import socket
 import struct
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -204,8 +205,50 @@ class DesktopScriptTest(unittest.TestCase):
         self.fake("labwc", 'printf "%s\n" "$@" >> "$LOG"')
         with self.session() as session:
             self.assertEqual(session.wait(timeout=10), 0)
-        self.assertEqual(self.logged(), "-s\npagurus-desktop scale\n")
+        self.assertEqual(self.logged(), "-s\npagurus-desktop started\n")
         self.assertEqual(autostart.read_text(), "mine\n")
+
+    def logged_lines_until(self, line, seconds=10):
+        deadline = time.monotonic() + seconds
+        while line not in self.logged().splitlines() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return self.logged().splitlines()
+
+    def test_startup_types_from_the_app_and_sets_the_scale(self):
+        self.fake("pagurus-input", 'echo "pagurus-input WAYLAND_DISPLAY=$WAYLAND_DISPLAY" >> "$LOG"')
+        self.run_script("scale", "2")
+        self.fake_mode("2252x1026")
+        result = self.run_script("started", runtime_dir=self.runtime_with_socket("wayland-1"), display="wayland-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        logged = self.logged_lines_until("pagurus-input WAYLAND_DISPLAY=wayland-1")
+        self.assertIn("pagurus-input WAYLAND_DISPLAY=wayland-1", logged)
+        self.assertIn("wlr-randr --output WL-1 --scale 2", logged)
+
+    def test_typing_starts_again_after_it_ends_while_labwc_is_there(self):
+        # Fails once, then ends well, as when the app drops it; labwc goes after the third.
+        self.fake("pagurus-input", 'echo typing >> "$LOG"; n=$(grep -c typing "$LOG")\n'
+                                   '((n >= 3)) && rm "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" && echo done >> "$LOG"\n'
+                                   '((n != 1))')
+        self.fake_mode("2252x1026")
+        self.run_script("started", runtime_dir=self.runtime_with_socket("wayland-1"), display="wayland-1")
+        logged = self.logged_lines_until("done")
+        time.sleep(1.5)
+        self.assertEqual(self.logged().splitlines().count("typing"), 3, logged)
+
+    def test_typing_is_started_a_few_times_only(self):
+        self.fake("pagurus-input", 'echo typing >> "$LOG"')
+        self.fake_mode("2252x1026")
+        self.run_script("started", runtime_dir=self.runtime_with_socket("wayland-1"), display="wayland-1")
+        time.sleep(6.5)
+        self.assertEqual(self.logged().splitlines().count("typing"), 5)
+
+    def test_typing_is_not_started_again_without_labwc(self):
+        self.fake("pagurus-input", 'echo typing >> "$LOG"; exit 1')
+        self.fake_mode("2252x1026")
+        self.run_script("started", runtime_dir=self.runtime_with_socket("wayland-1"), display="wayland-gone")
+        self.logged_lines_until("typing")
+        time.sleep(1.5)
+        self.assertEqual(self.logged().splitlines().count("typing"), 1)
 
     def test_a_given_scale_is_kept_for_the_next_start(self):
         result = self.run_script("scale", "2")
