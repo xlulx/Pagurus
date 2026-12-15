@@ -265,6 +265,23 @@ class DesktopControllerTest {
     }
 
     @Test
+    fun `the scale chosen last wins, even the kept one`() {
+        status = "installed 1"
+        val desktop = controller()
+        desktop.refresh()
+        reading = {
+            desktop.scale(2f)
+            assertEquals(2f, desktop.chosenScale)
+            desktop.scale(1f)
+            assertEquals(1f, desktop.chosenScale)
+        }
+        desktop.refresh()
+        assertEquals(listOf("scale", "1"), commands.last())
+        assertEquals(1f, desktop.state.scale)
+        assertEquals(1f, desktop.chosenScale)
+    }
+
+    @Test
     fun `a scale chosen while Linux files change is forgotten`() {
         val desktop = controller()
         reading = { desktop.scale(2f); desktop.forgetStatus() }

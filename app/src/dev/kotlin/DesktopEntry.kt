@@ -44,7 +44,7 @@ object DesktopEntry {
 
     private class ScaleHost(private val controller: DesktopController) : DesktopHost {
         override val scales: List<Float?> = DESKTOP_SCALES
-        override val scale: Float? get() = controller.state.scale
+        override val scale: Float? get() = controller.chosenScale
         override fun setScale(scale: Float?) = controller.scale(scale)
     }
 }

@@ -193,6 +193,7 @@ class DesktopController(
 
     private var workState = Work.IDLE
     private var pendingScale: PendingScale? = null
+    private var chosen: PendingScale? = null
     private var installation: DesktopStatus? = null
     private var revision = 0
 
@@ -223,6 +224,7 @@ class DesktopController(
         revision++
         if (workState == Work.REFRESH_PENDING) workState = Work.BUSY
         pendingScale = null
+        chosen = null
         installation = null
         state = DesktopUiState()
         publish()
@@ -266,9 +268,14 @@ class DesktopController(
 
     fun stop() = session.stop()
 
+    /** The scale chosen last: one still to be applied, or else the kept one. */
+    val chosenScale: Float?
+        get() = chosen?.scale ?: state.scale
+
     /** Chosen while other work runs, as from the desktop's menu: it follows that work, the latest choice only. */
     fun scale(scale: Float?) {
-        if (workState == Work.IDLE) work { applyScale(scale) } else pendingScale = PendingScale(scale)
+        chosen = PendingScale(scale)
+        if (workState == Work.IDLE) work { applyScale(scale) } else pendingScale = chosen
     }
 
     private suspend fun applyScale(scale: Float?) {
@@ -345,6 +352,7 @@ class DesktopController(
             } finally {
                 workState = Work.IDLE
                 pendingScale = null
+                chosen = null
                 publish()
             }
         }

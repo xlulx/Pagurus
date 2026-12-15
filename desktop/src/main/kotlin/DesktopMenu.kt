@@ -18,7 +18,7 @@ interface DesktopHost {
     /** null is Auto: one that fits the screen. */
     val scales: List<Float?>
 
-    /** The kept one. */
+    /** The one chosen last, kept or still to be applied. */
     val scale: Float?
 
     fun setScale(scale: Float?)
