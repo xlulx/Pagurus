@@ -31,7 +31,11 @@ class LinuxEnvironment(
         val rootfs = installer.rootfsDir
         GuestDns.watch(context.applicationContext) { choice ->
             // While Linux is busy it is written at the next start instead.
-            runCatching { gate.use { if (installer.installed() != null) GuestFiles.writeResolvConf(rootfs, choice.servers) } }
+            runCatching {
+                gate.use {
+                    installer.installed() != null && run { GuestFiles.writeResolvConf(rootfs, choice.servers); true }
+                }
+            }.getOrDefault(false)
         }
     }
     private val fastPathCheck = FastPathCheck(File(baseDir, "fastpath.properties"))

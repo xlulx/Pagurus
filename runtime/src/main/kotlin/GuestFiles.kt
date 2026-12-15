@@ -7,7 +7,7 @@ object GuestFiles {
     val FALLBACK_DNS = listOf("1.1.1.1", "8.8.8.8")
 
     fun resolvConf(servers: List<String>): String {
-        val usable = servers.map { it.trim().substringBefore('%') }.filter { it.isNotEmpty() }.distinct()
+        val usable = servers.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         return (usable.ifEmpty { FALLBACK_DNS }).joinToString("") { "nameserver $it\n" } + "options timeout:2\n"
     }
 
