@@ -24,15 +24,12 @@ class OutboxTest {
     private var unreadable: String? = null
     private val deliveredFiles = mutableListOf<String>()
     private val dir: File = Files.createTempDirectory("staged").toFile()
-    private var reads = 0
-    private var deliveredStaged = emptyList<Staged>()
 
     private val outbox = Outbox(
         background = { copying += it },
         main = { it() },
         stage = { file ->
             if (file.name == unreadable) throw IOException("gone")
-            reads++
             Staged(file, File(dir, file.name).apply { writeText(file.name) })
         },
         readFailed = { file, e -> "${file.name}: ${e.message}" },
@@ -48,7 +45,6 @@ class OutboxTest {
                 if (it) {
                     delivered += message
                     deliveredFiles += files.map { file -> file.name }
-                    deliveredStaged = files
                 }
             }
         }
@@ -169,54 +165,21 @@ class OutboxTest {
         assertEquals(listOf("could not copy"), told)
     }
 
-    private fun kept(name: String) = file(name).copy(staged = File(dir, "kept-$name").apply { writeText(name) })
-
     @Test
-    fun `a file that came back is sent again with the bytes read the first time`() {
-        outbox.returned("a", "look", listOf(kept("notes.txt")), "could not copy")
+    fun `a retry rereads the selection and keeps the draft if access was revoked`() {
+        val selection = file("notes.txt")
+        outbox.returned("a", "look", listOf(selection), "could not copy")
+        unreadable = selection.name
         send()
         copied()
-        assertEquals(0, reads)
-        assertEquals(listOf(File(dir, "kept-notes.txt")), deliveredStaged.map { it.file })
-        assertTrue(outbox.attachments("a").isEmpty())
-    }
-
-    @Test
-    fun `a file that came back stays read while its conversation does not take it`() {
-        outbox.returned("a", "look", listOf(kept("notes.txt")), "could not copy")
-        outbox.attach("a", listOf(file("photo.png")))
-        takes = false
+        assertEquals("notes.txt: gone", told.last())
+        assertTrue(delivered.isEmpty())
+        assertEquals("look", outbox.draft("a"))
+        assertEquals(listOf(selection), outbox.attachments("a"))
+        unreadable = null
         send()
         copied()
-        while (copying.isNotEmpty()) copied()
-        assertEquals(listOf("kept-notes.txt"), staged())
-        assertEquals(listOf("notes.txt", "photo.png"), outbox.attachments("a").map { it.name })
-    }
-
-    @Test
-    fun `a file that came back is deleted once removed, or with its conversation`() {
-        outbox.returned("a", "look", listOf(kept("notes.txt"), kept("photo.png")), "could not copy")
-        outbox.removeAttachment("a", 0)
-        copied()
-        assertEquals(listOf("kept-photo.png"), staged())
-        outbox.forget("a")
-        copied()
-        assertEquals(emptyList<String>(), staged())
-        outbox.returned("a", "look", listOf(kept("late.txt")), "could not copy")
-        copied()
-        assertEquals(emptyList<String>(), staged())
-    }
-
-    @Test
-    fun `a file that came back to a conversation deleted while it is sent again is deleted after`() {
-        outbox.returned("a", "look", listOf(kept("notes.txt")), "could not copy")
-        send()
-        outbox.forget("a")
-        assertEquals(listOf("kept-notes.txt"), staged())
-        takes = false
-        copied()
-        while (copying.isNotEmpty()) copied()
-        assertEquals(emptyList<String>(), staged())
+        assertEquals(listOf("notes.txt"), deliveredFiles)
     }
 
     @Test

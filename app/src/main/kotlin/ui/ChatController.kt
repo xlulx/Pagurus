@@ -69,8 +69,7 @@ data class ChatActions(
     val saveFile: (String) -> Unit = {},
 )
 
-/** [staged]: its bytes, if it was read for a message that then came back: a retry sends those. */
-data class PendingAttachment(val uri: Uri, val name: String, val staged: File? = null)
+data class PendingAttachment(val uri: Uri, val name: String)
 
 data class ConversationList(
     val items: List<SessionSummary> = emptyList(),
@@ -243,9 +242,8 @@ class ChatController private constructor(private val context: Context) {
         context.getString(R.string.chat_attach_failed, file.name, e.message ?: e.javaClass.simpleName)
 
     /**
-     * A message and its files, copied into Linux only once its conversation runs for it: a message that does not go
-     * leaves nothing there, so nothing is ever removed. Their own folder keeps their names free. If it cannot go, the
-     * message goes back to [key]'s composer as [text] with its files.
+     * Each attempt owns its cache files. A retry reads the selected documents again.
+     * Guest copies may already be in use, so they stay in the conversation folder.
      */
     private inner class Outgoing(
         private val key: String,
@@ -271,17 +269,11 @@ class ChatController private constructor(private val context: Context) {
             }
         }
 
-        @Volatile
-        private var givenBack = false
-
         override fun notSent(reason: String) {
-            givenBack = true
-            main.post { outbox.returned(key, text, files.map { it.source.copy(staged = it.file) }, reason) }
+            main.post { outbox.returned(key, text, files.map { it.source }, reason) }
         }
 
-        override fun close() {
-            if (!givenBack) files.forEach { it.close() }
-        }
+        override fun close() = files.forEach { it.close() }
     }
 
     /** Copied out of the rootfs, so other apps get that file and nothing else of the Linux environment. */
