@@ -29,17 +29,30 @@ def run(*args, env=None, timeout=300):
 
 
 def read_lines_until(proc, wanted, seconds):
-    """Lines proc prints until one equals wanted or the time runs out."""
+    """Lines proc prints until one equals wanted or the time runs out.
+
+    Reads proc's output pipe directly: select() does not see what Python's own buffer already holds. What follows
+    the wanted line is kept for the next call."""
     lines, deadline = [], time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        ready, _, _ = select.select([proc.stdout], [], [], 0.2)
-        if ready:
-            line = proc.stdout.readline()
-            if not line:
-                break
-            lines.append(line.strip())
+    fd = proc.stdout.fileno()
+    pending = getattr(proc, "unread", b"")
+    while True:
+        while b"\n" in pending:
+            line, pending = pending.split(b"\n", 1)
+            lines.append(line.decode().strip())
             if lines[-1] == wanted:
+                proc.unread = pending
+                return lines
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        ready, _, _ = select.select([fd], [], [], min(left, 0.2))
+        if ready:
+            chunk = os.read(fd, 4096)
+            if not chunk:
                 break
+            pending += chunk
+    proc.unread = pending
     return lines
 
 
@@ -92,6 +105,7 @@ class CompositorTest(unittest.TestCase):
                 labwc.wait(10)
             serve.terminate()
             serve.wait(10)
+            serve.stdout.close()
 
     @unittest.skipUnless(shutil.which("labwc") and Path(XKBCLI_WAYLAND).exists(), "needs labwc and xkbcli")
     def test_typing_reaches_a_program_in_labwc(self):
