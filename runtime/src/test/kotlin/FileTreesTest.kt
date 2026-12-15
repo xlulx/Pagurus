@@ -29,6 +29,23 @@ class FileTreesTest {
     }
 
     @Test
+    fun `neither a folder moved away before deletion nor its replacement is emptied`() {
+        val folder = tmp.newFolder("work")
+        File(folder, "keep").writeText("keep")
+        val moved = File(tmp.root, "moved")
+        assertThrows(IOException::class.java) {
+            FileTrees.withDeletion(folder) { delete ->
+                assertTrue(folder.renameTo(moved))
+                assertTrue(folder.mkdir())
+                File(folder, "new").writeText("new")
+                delete()
+            }
+        }
+        assertTrue(File(moved, "keep").isFile)
+        assertTrue(File(folder, "new").isFile)
+    }
+
+    @Test
     fun `user deletion reports the restricted folder and leaves its mode alone`() {
         val tree = tmp.newFolder("tree")
         val restricted = File(tree, "restricted").apply { mkdir() }

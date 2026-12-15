@@ -1,5 +1,6 @@
 package io.github.xlulx.pagurus.runtime
 
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -8,7 +9,8 @@ import java.time.LocalDate
 /**
  * The agent's sign-in stays out of backups, which may end up in shared storage or a cloud. A restore deletes nothing,
  * and tar keeps it inside the home folder: it skips names with "..", and links in the archive cannot lead later members
- * out.
+ * out. A restore copies the whole backup outside Linux and checks the copy before it writes anything, so one that
+ * breaks off or is damaged changes nothing; it then extracts the copy, which is what was checked.
  */
 object HomeBackup {
     const val MIME_TYPE = "application/gzip"
@@ -16,6 +18,12 @@ object HomeBackup {
     val BACKUP_COMMAND = listOf(
         "/bin/sh", "-c",
         "cd \"\$HOME\" && exec tar --create --gzip --file=- --exclude=.claude/.credentials.json --warning=no-file-changed .",
+    )
+
+    /** Each reads the copy whole, before anything is extracted: tar can stop before gzip checks the stream's end. */
+    val CHECK_COMMANDS = listOf(
+        listOf("/bin/sh", "-c", "exec gzip --test"),
+        listOf("/bin/sh", "-c", "exec tar --list --gzip --file=- >/dev/null"),
     )
 
     val RESTORE_COMMAND = listOf(
@@ -35,7 +43,39 @@ object HomeBackup {
         return bytes
     }
 
-    fun restore(process: Process, input: InputStream, progress: (Long) -> Unit = {}): Long {
+    /**
+     * [copy] is outside Linux and removed afterwards; it stops growing while [free] space is below [SPACE_KEPT].
+     * [start] runs a command in Linux; [ready] is called once the copy has passed its checks, before it is extracted.
+     * Returns the bytes read.
+     */
+    fun restore(
+        input: InputStream,
+        copy: File,
+        start: (List<String>) -> Process,
+        free: () -> Long = { copy.absoluteFile.parentFile!!.usableSpace },
+        ready: () -> Unit = {},
+        checking: (Long) -> Unit = {},
+        progress: (Long) -> Unit = {},
+    ): Long = try {
+        val read = try {
+            copy.outputStream().use { output ->
+                copy(input, output) {
+                    if (free() < SPACE_KEPT) throw IOException("Not enough free space to copy the backup.")
+                    checking(it)
+                }
+            }
+        } catch (e: SourceException) {
+            throw e.cause
+        }
+        for (command in CHECK_COMMANDS) copy.inputStream().use { feed(start(command), it) }
+        ready()
+        copy.inputStream().use { feed(start(RESTORE_COMMAND), it, progress) }
+        read
+    } finally {
+        copy.delete()
+    }
+
+    internal fun feed(process: Process, input: InputStream, progress: (Long) -> Unit = {}): Long {
         val errors = Drain(process.errorStream, "restore-errors")
         val output = Drain(process.inputStream, "restore-output")
         val bytes = try {
@@ -103,5 +143,6 @@ object HomeBackup {
     }
 
     private const val MAX_KEPT = 4096
+    private const val SPACE_KEPT = 64L shl 20
     private const val JOIN_MILLIS = 10_000L
 }

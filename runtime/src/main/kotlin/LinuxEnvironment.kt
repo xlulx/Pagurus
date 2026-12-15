@@ -143,7 +143,9 @@ class LinuxEnvironment(
         }
     }
 
-    private val leftovers: List<File> get() = listOf(File(context.cacheDir, DOWNLOADS)) + installer.leftovers()
+    // The restore's copy is left only if the app was stopped during one.
+    private val leftovers: List<File>
+        get() = listOf(File(context.cacheDir, DOWNLOADS), File(context.cacheDir, RESTORE_COPY)) + installer.leftovers()
 
     fun diskUsage(): DiskUsage = DiskUsage.measure(installer.rootfsDir, leftovers, context.filesDir)
 
@@ -178,17 +180,17 @@ class LinuxEnvironment(
     }
 
     /**
-     * Opened once sessions have stopped, so none changes it while it is read. [inLinux] gives the file behind a backup
-     * kept in Linux itself, read directly because its provider refuses everyone during maintenance.
+     * Linux stays open while the backup is copied and checked, so a source that is slow or never ends cannot keep it
+     * closed; [maintain] closes it only to extract the checked copy. [inLinux] gives the file behind a backup kept in
+     * Linux itself, read directly.
      */
     fun restoreHome(
         uri: Uri,
         maintain: () -> LinuxGate.Maintenance,
         inLinux: (Uri) -> File? = { null },
+        checking: (Long) -> Unit = {},
         progress: (Long) -> Unit,
     ): Long {
-        val during = maintain()
-        // A source that stops sending must not keep Linux closed.
         val opening = CancellationSignal()
         val input = StalledInput(RESTORE_IDLE_MS, cancelOpen = opening::cancel) {
             inLinux(uri)?.inputStream()
@@ -197,7 +199,10 @@ class LinuxEnvironment(
         }
         return input.use {
             it.awaitStart()
-            HomeBackup.restore(start(HomeBackup.RESTORE_COMMAND, mergeErrors = false, during), it, progress)
+            val copy = File(context.cacheDir, RESTORE_COPY)
+            var during: LinuxGate.Maintenance? = null
+            val run = { command: List<String> -> start(command, mergeErrors = false, during) }
+            HomeBackup.restore(it, copy, run, ready = { during = maintain() }, checking = checking, progress = progress)
         }
     }
 
@@ -370,6 +375,7 @@ class LinuxEnvironment(
         }
 
         private const val DOWNLOADS = "downloads"
+        private const val RESTORE_COPY = "restore.tar.gz"
 
         private val GUEST_TOOLS = listOf("pagurus-bench", "pagurus-desktop", "pagurus-selftest")
 

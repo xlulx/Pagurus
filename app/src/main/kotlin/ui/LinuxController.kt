@@ -42,7 +42,8 @@ sealed interface Busy {
     data object Removing : Busy
     data object Cleaning : Busy
     data class BackingUp(val bytes: Long) : Busy
-    data class Restoring(val bytes: Long) : Busy
+    /** [checking]: the backup is read once to check it before anything is written. */
+    data class Restoring(val bytes: Long, val checking: Boolean = false) : Busy
 }
 
 /** The defaults do nothing, for previews and tests. */
@@ -201,8 +202,11 @@ class LinuxController(
 
     fun restore() = pickBackup()
 
-    internal fun restoreFrom(uri: Uri) = work(Busy.Restoring(0), backup = true) {
-        val bytes = environment.restoreHome(uri, ::maintain, backupInLinux) { state = state.copy(busy = Busy.Restoring(it)) }
+    internal fun restoreFrom(uri: Uri) = work(Busy.Restoring(0, checking = true), backup = true) {
+        val bytes = environment.restoreHome(
+            uri, ::maintain, backupInLinux,
+            checking = { state = state.copy(busy = Busy.Restoring(it, checking = true)) },
+        ) { state = state.copy(busy = Busy.Restoring(it)) }
         "Restored: ${megabytes(bytes)} MB."
     }
 

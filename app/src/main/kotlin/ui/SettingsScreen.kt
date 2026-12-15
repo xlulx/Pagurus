@@ -626,7 +626,8 @@ private fun busyText(busy: Busy): String = when (busy) {
     Busy.Removing -> stringResource(R.string.env_removing)
     Busy.Cleaning -> stringResource(R.string.env_cleaning)
     is Busy.BackingUp -> stringResource(R.string.env_backing_up, busy.bytes / MB)
-    is Busy.Restoring -> stringResource(R.string.env_restoring, busy.bytes / MB)
+    is Busy.Restoring ->
+        stringResource(if (busy.checking) R.string.env_checking_backup else R.string.env_restoring, busy.bytes / MB)
 }
 
 @Preview(widthDp = 400, heightDp = 900)
