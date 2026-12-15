@@ -8,20 +8,65 @@ import java.time.LocalDate
 /**
  * The agent's sign-in stays out of backups, which may end up in shared storage or a cloud. A restore deletes nothing,
  * and tar keeps it inside the home folder: it skips names with "..", and links in the archive cannot lead later members
- * out.
+ * out. It extracts into a folder beside the home first and moves the files in only once the whole backup has been
+ * read, so a backup that breaks off changes nothing.
  */
 object HomeBackup {
     const val MIME_TYPE = "application/gzip"
 
+    private const val STAGE = ".pagurus-restore.*"
+
     val BACKUP_COMMAND = listOf(
         "/bin/sh", "-c",
-        "cd \"\$HOME\" && exec tar --create --gzip --file=- --exclude=.claude/.credentials.json --warning=no-file-changed .",
+        "cd \"\$HOME\" && exec tar --create --gzip --file=- --exclude=.claude/.credentials.json --exclude='$STAGE' --warning=no-file-changed .",
     )
 
-    val RESTORE_COMMAND = listOf(
-        "/bin/sh", "-c",
-        "cd \"\$HOME\" && exec tar --extract --gzip --file=- --no-same-owner",
-    )
+    /** Moves each file over the one of the same name; a file is not put where a folder is, as tar would not. */
+    private val MERGE = """
+use strict;
+sub names { my ${'$'}d = shift; opendir(my ${'$'}h, ${'$'}d) or die "${'$'}d: ${'$'}!\n"; my @n = grep { ${'$'}_ ne "." && ${'$'}_ ne ".." } readdir ${'$'}h; closedir ${'$'}h; @n }
+sub dir { -d ${'$'}_[0] && !-l ${'$'}_[0] }
+sub check {
+    my (${'$'}from, ${'$'}to) = @_;
+    die "${'$'}to: not writable\n" unless -w ${'$'}to;
+    for my ${'$'}n (names(${'$'}from)) {
+        next unless dir("${'$'}to/${'$'}n");
+        die "${'$'}to/${'$'}n: a directory is in the way\n" unless dir("${'$'}from/${'$'}n");
+        check("${'$'}from/${'$'}n", "${'$'}to/${'$'}n");
+    }
+}
+sub merge {
+    my (${'$'}from, ${'$'}to) = @_;
+    chmod((lstat ${'$'}from)[2] & 07777 | 0700, ${'$'}from);
+    for my ${'$'}n (names(${'$'}from)) {
+        my (${'$'}f, ${'$'}t) = ("${'$'}from/${'$'}n", "${'$'}to/${'$'}n");
+        if (dir(${'$'}f) && dir(${'$'}t)) {
+            merge(${'$'}f, ${'$'}t);
+            my @st = lstat ${'$'}f;
+            chmod(${'$'}st[2] & 07777, ${'$'}t);
+            utime(${'$'}st[8], ${'$'}st[9], ${'$'}t);
+        } else {
+            unlink ${'$'}t if dir(${'$'}f) && (-l ${'$'}t || -e ${'$'}t);
+            rename(${'$'}f, ${'$'}t) or die "${'$'}t: ${'$'}!\n";
+        }
+    }
+}
+check(${'$'}ARGV[0], ".");
+merge(${'$'}ARGV[0], ".");
+""".trimIndent()
+
+    private val RESTORE_SCRIPT = """
+cd "${'$'}HOME" || exit 1
+# Left by a restore that was killed.
+chmod -R u+w .pagurus-restore.* 2>/dev/null; rm -rf .pagurus-restore.*
+stage=${'$'}(mktemp -d .pagurus-restore.XXXXXX) || exit 1
+trap 'chmod -R u+w "${'$'}stage" 2>/dev/null; rm -rf "${'$'}stage"' EXIT
+trap 'exit 1' HUP INT TERM
+tar --extract --gzip --file=- --no-same-owner --directory="${'$'}stage" || exit 1
+perl -e "${'$'}1" "${'$'}stage"
+""".trimIndent()
+
+    val RESTORE_COMMAND = listOf("/bin/sh", "-c", RESTORE_SCRIPT, "sh", MERGE)
 
     fun fileName(date: LocalDate): String = "pagurus-home-$date.tar.gz"
 

@@ -104,12 +104,17 @@ object FileTrees {
         }
         pinDirectory(path, repair = false).use { directory ->
             val key = Files.readAttributes(directory.path, BasicFileAttributes::class.java).fileKey()
-            delete {
-                deleteContents(directory.path, repair = false, name = file.name)
+            fun stillThere() {
                 val current = entryAttributes(file)
                 if (current != null && (!current.isDirectory || current.fileKey() != key)) {
                     throw IOException("Directory changed while deleting ${file.name}")
                 }
+            }
+            delete {
+                // Checked first too: one moved away and replaced is not emptied before the change is noticed.
+                stillThere()
+                deleteContents(directory.path, repair = false, name = file.name)
+                stillThere()
                 Files.deleteIfExists(path)
             }
         }

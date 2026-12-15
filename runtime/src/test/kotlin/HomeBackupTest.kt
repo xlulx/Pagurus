@@ -79,6 +79,66 @@ class HomeBackupTest {
     }
 
     @Test
+    fun `folders are merged, and a link is replaced rather than followed`() {
+        val home = tmp.newFolder("home")
+        write(File(home, "project/a"), "a from the backup")
+        write(File(home, "data/x"), "x")
+        val archive = backUp(home)
+        write(File(home, "project/a"), "a changed")
+        write(File(home, "project/b"), "b made since")
+        File(home, "data").deleteRecursively()
+        val elsewhere = tmp.newFolder("elsewhere")
+        Files.createSymbolicLink(File(home, "data").toPath(), elsewhere.toPath())
+
+        restore(archive, home)
+
+        assertEquals("a from the backup", File(home, "project/a").readText())
+        assertEquals("b made since", File(home, "project/b").readText())
+        assertFalse(Files.isSymbolicLink(File(home, "data").toPath()))
+        assertEquals("x", File(home, "data/x").readText())
+        assertEquals(0, elsewhere.list()!!.size)
+        assertEquals(listOf("data", "project"), home.list()!!.sorted())
+    }
+
+    @Test
+    fun `a file is not put where a folder is, and then nothing changes`() {
+        val home = tmp.newFolder("home")
+        write(File(home, "notes"), "from the backup")
+        write(File(home, "thing"), "a file")
+        val archive = backUp(home)
+        write(File(home, "notes"), "changed since")
+        File(home, "thing").delete()
+        write(File(home, "thing/inside"), "a folder now")
+
+        try {
+            restore(archive, home)
+            fail()
+        } catch (e: IOException) {
+            assertTrue(e.message!!, e.message!!.contains("a directory is in the way"))
+        }
+        assertEquals("changed since", File(home, "notes").readText())
+        assertEquals(listOf("notes", "thing"), home.list()!!.sorted())
+    }
+
+    @Test
+    fun `read-only folders in the backup are restored`() {
+        val home = tmp.newFolder("home")
+        val locked = File(home, "locked").apply { mkdirs() }
+        write(File(locked, "file"), "kept")
+        Files.setPosixFilePermissions(locked.toPath(), PosixFilePermissions.fromString("r-xr-xr-x"))
+        val archive = backUp(home)
+        val other = tmp.newFolder("other")
+
+        restore(archive, other)
+
+        assertEquals("kept", File(other, "locked/file").readText())
+        assertEquals("r-xr-xr-x", PosixFilePermissions.toString(Files.getPosixFilePermissions(File(other, "locked").toPath())))
+        assertEquals(listOf("locked"), other.list()!!.sorted())
+        Files.setPosixFilePermissions(locked.toPath(), PosixFilePermissions.fromString("rwxr-xr-x"))
+        Files.setPosixFilePermissions(File(other, "locked").toPath(), PosixFilePermissions.fromString("rwxr-xr-x"))
+    }
+
+    @Test
     fun `nothing in an archive lands outside the home folder`() {
         val home = File(tmp.newFolder("base"), "home").apply { mkdirs() }
         val bytes = ByteArrayOutputStream()
@@ -114,7 +174,10 @@ class HomeBackupTest {
     @Test
     fun `a backup that breaks off stops the restore with its own reason, once tar has ended`() {
         val home = tmp.newFolder("home")
-        val archive = backUp(tmp.newFolder("source").also { write(File(it, "notes"), "x".repeat(200_000)) })
+        val archive = backUp(tmp.newFolder("source").also {
+            write(File(it, "notes"), "x")
+            write(File(it, "random"), java.util.Random(1).let { r -> (1..400_000).map { 'a' + r.nextInt(26) }.joinToString("") })
+        })
         val process = start(HomeBackup.RESTORE_COMMAND, home)
         val breaking = object : java.io.InputStream() {
             var given = 0
@@ -133,6 +196,7 @@ class HomeBackupTest {
             assertEquals("The backup stopped arriving for 60 s.", e.message)
         }
         assertFalse(process.isAlive)
+        assertEquals("nothing is extracted from a backup that breaks off", 0, home.list()!!.size)
     }
 
     @Test
