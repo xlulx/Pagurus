@@ -27,6 +27,7 @@ class DesktopPaneTest {
     private val actions = DesktopActions(
         install = { calls += "install" },
         open = { calls += "open" },
+        openCompositor = { calls += "screen" },
         stop = { calls += "stop" },
         scale = { calls += "scale $it" },
         reset = { calls += "reset" },
@@ -44,11 +45,12 @@ class DesktopPaneTest {
     }
 
     @Test
-    fun `not installed offers only the install`() {
+    fun `without desktop packages the compositor can open on its own`() {
         show(DesktopUiState(DesktopStatus.NOT_INSTALLED))
         compose.onNodeWithText("Desktop settings").assertDoesNotExist()
         compose.onNodeWithText("Install desktop").performClick()
-        assertEquals(listOf("install"), calls)
+        compose.onNodeWithText("Open Wayland screen for terminal apps").performScrollTo().performClick()
+        assertEquals(listOf("install", "screen"), calls)
     }
 
     @Test

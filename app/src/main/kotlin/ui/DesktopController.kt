@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.xlulx.pagurus.DesktopEntry
 import io.github.xlulx.pagurus.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -181,25 +182,22 @@ class DesktopController(
     val actions = DesktopActions(
         install = { install() },
         open = ::open,
+        openCompositor = { openScreen(standalone = true) },
         refresh = ::refresh,
         stop = ::stop,
         scale = ::scale,
         reset = ::reset,
     )
 
-    private var installed: Boolean? = null
-    private var unreadable = false
-    private var refreshAfter = false
+    private enum class Work { IDLE, BUSY, REFRESH_PENDING }
 
-    /** Counts forgotten statuses: one read before is not offered. */
-    private var statusRead = 0
-    private var run = session.run.value
-    private var working = false
+    private var workState = Work.IDLE
+    private var installation: DesktopStatus? = null
+    private var revision = 0
 
     init {
         scope.launch {
-            session.run.collect { now ->
-                run = now
+            session.run.collect {
                 publish()
             }
         }
@@ -216,26 +214,39 @@ class DesktopController(
 
     fun refresh() {
         // Asked for while other work runs, as on coming back to the tab: it follows that work.
-        if (working) refreshAfter = true else work { readStatus() }
+        if (workState == Work.IDLE) work { readStatus() } else workState = Work.REFRESH_PENDING
     }
 
     /** While Linux files change: what was read may be gone, so nothing is offered until it is read again. */
     fun forgetStatus() {
-        statusRead++
-        installed = null
-        unreadable = false
+        revision++
+        if (workState == Work.REFRESH_PENDING) workState = Work.BUSY
+        installation = null
+        state = DesktopUiState()
         publish()
     }
 
-    fun open() = work {
+    fun open() = openScreen(standalone = false)
+
+    private fun openScreen(standalone: Boolean) {
+        val stops = session.stops
+        work { startScreen(standalone, stops) }
+    }
+
+    private suspend fun startScreen(standalone: Boolean, stops: Long) {
         if (session.run.value == DesktopRun.RUNNING) {
             show()
-            return@work
+            return
         }
-        val stops = session.stops
         if (!withContext(io) { prepare() }) {
             state = state.copy(message = messages.failed)
-            return@work
+            return
+        }
+        if (session.stops != stops) return
+        if (standalone) {
+            state = state.copy(message = null)
+            show()
+            return
         }
         // Before it starts: it can end, with its reason, before start() returns.
         state = state.copy(message = null)
@@ -243,78 +254,90 @@ class DesktopController(
         when (withContext(io) { session.start(stops, launch) }) {
             DesktopSession.Start.BLOCKED -> {
                 state = state.copy(message = messages.linuxBusy)
-                return@work
+                return
             }
-            DesktopSession.Start.STOPPED_SINCE -> return@work
+            DesktopSession.Start.STOPPED_SINCE -> return
             DesktopSession.Start.STARTED, DesktopSession.Start.ALREADY_RUNNING -> Unit
         }
-        show()
+        if (session.stops == stops) show()
     }
 
     fun stop() = session.stop()
 
     fun scale(scale: Float?) = work {
-        state = state.copy(scale = scale)
+        val before = revision
         val now = if (session.run.value == DesktopRun.RUNNING) listOf("--now") else emptyList()
-        val result = withContext(io) { command(listOf("scale") + now + desktopScaleArgument(scale), COMMAND_SECONDS) }
-        state = state.copy(message = if (result.exit == 0) null else result.output.trim().ifEmpty { messages.scaleFailed })
+        val result = execute(listOf("scale") + now + desktopScaleArgument(scale))
+        if (revision != before) return@work
+        if (result.exit == 0) {
+            state = state.copy(scale = scale, message = null)
+        } else {
+            // Saving can succeed even when applying the scale to labwc fails.
+            readStatus()
+            if (revision == before) state = state.copy(message = result.output.trim().ifEmpty { messages.scaleFailed })
+        }
+    }
+
+    private suspend fun execute(args: List<String>): DesktopCommandResult = try {
+        withContext(io) { command(args, COMMAND_SECONDS) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        DesktopCommandResult(null, e.message.orEmpty())
     }
 
     fun reset() = work {
-        val result = withContext(io) { command(listOf("reset"), COMMAND_SECONDS) }
-        state = state.copy(message = result.output.trim().ifEmpty { null })
+        val before = revision
+        val result = execute(listOf("reset"))
+        if (revision == before) state = state.copy(message = result.output.trim().ifEmpty { null })
     }
 
     private suspend fun readStatus() {
-        val read = statusRead
-        val result = try {
-            withContext(io) { command(listOf("status"), COMMAND_SECONDS) }
-        } catch (e: IllegalStateException) {
-            // Linux is not installed.
-            DesktopCommandResult(null, e.message.orEmpty())
+        val before = revision
+        val result = execute(listOf("status"))
+        if (revision != before) return
+        val parsed = if (result.exit == 0) parseDesktopStatus(result.output) else null
+        val recovered = installation == DesktopStatus.UNREADABLE
+        installation = when (parsed?.first) {
+            true -> DesktopStatus.INSTALLED
+            false -> DesktopStatus.NOT_INSTALLED
+            null -> DesktopStatus.UNREADABLE
         }
-        if (read != statusRead) return
-        val parsed = parseDesktopStatus(result.output)
-        val wasUnreadable = unreadable
-        installed = parsed?.first
-        unreadable = parsed == null
         state = if (parsed != null) {
-            // Its own message goes with it; any other, such as why the desktop ended, stays.
-            state.copy(scale = parsed.second, message = if (wasUnreadable) null else state.message)
+            state.copy(scale = parsed.second, message = if (recovered) null else state.message)
         } else {
             state.copy(message = result.output.trim().lines().lastOrNull()?.ifBlank { null })
         }
     }
 
     private fun publish() {
+        val run = session.run.value
         state = state.copy(
-            status = when {
-                run != DesktopRun.STOPPED -> DesktopStatus.RUNNING
-                installed == true -> DesktopStatus.INSTALLED
-                installed == false -> DesktopStatus.NOT_INSTALLED
-                unreadable -> DesktopStatus.UNREADABLE
-                else -> null
-            },
-            busy = working || run == DesktopRun.STOPPING,
+            status = if (run == DesktopRun.STOPPED) installation else DesktopStatus.RUNNING,
+            busy = workState != Work.IDLE || run == DesktopRun.STOPPING,
         )
     }
 
     private fun work(block: suspend () -> Unit) {
-        if (working) return
-        working = true
+        if (workState != Work.IDLE) return
+        workState = Work.BUSY
         publish()
         scope.launch {
             try {
-                block()
-            } catch (e: Exception) {
-                state = state.copy(message = e.message ?: e.javaClass.simpleName)
-            } finally {
-                working = false
-                publish()
-                if (refreshAfter) {
-                    refreshAfter = false
-                    refresh()
+                try {
+                    block()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    state = state.copy(message = e.message ?: e.javaClass.simpleName)
                 }
+                while (workState == Work.REFRESH_PENDING) {
+                    workState = Work.BUSY
+                    readStatus()
+                }
+            } finally {
+                workState = Work.IDLE
+                publish()
             }
         }
     }
@@ -331,14 +354,19 @@ private const val DESKTOP_SCRIPT = "/usr/local/bin/pagurus-desktop"
 private fun runDesktopScript(linux: LinuxController, args: List<String>, timeoutSeconds: Long): DesktopCommandResult {
     val process = linux.environment.start(listOf(DESKTOP_SCRIPT) + args, desktop = true)
     process.outputStream.close()
-    val output = StringBuilder()
+    var output = ""
     val reader = thread(isDaemon = true, name = "pagurus-desktop") {
-        output.append(process.inputStream.bufferedReader().readText())
+        try {
+            output = process.inputStream.bufferedReader().use { it.readText() }
+        } catch (_: IOException) {
+            // The process may have been stopped on timeout.
+        }
     }
     val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
     if (!finished) process.destroyForcibly()
     reader.join(READ_MS)
-    return DesktopCommandResult(if (finished) process.exitValue() else null, output.toString())
+    if (reader.isAlive) return DesktopCommandResult(null, "")
+    return DesktopCommandResult(if (finished) process.exitValue() else null, output)
 }
 
 private const val READ_MS = 2_000L

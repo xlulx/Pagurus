@@ -45,6 +45,7 @@ class DesktopActions(
     val install: () -> Unit = {},
     val open: () -> Unit = {},
     val refresh: () -> Unit = {},
+    val openCompositor: () -> Unit = {},
     val stop: () -> Unit = {},
     val scale: (Float?) -> Unit = {},
     val reset: () -> Unit = {},
@@ -89,6 +90,11 @@ private fun Launch(state: DesktopUiState, actions: DesktopActions, modifier: Mod
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        if (state.status != DesktopStatus.RUNNING) {
+            TextButton(onClick = actions.openCompositor, enabled = !state.busy) {
+                Text(stringResource(R.string.desktop_open_compositor))
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             val installed = state.status != DesktopStatus.NOT_INSTALLED
             val unreadable = state.status == DesktopStatus.UNREADABLE

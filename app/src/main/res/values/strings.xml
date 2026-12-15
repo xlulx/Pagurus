@@ -90,6 +90,7 @@
     <string name="desktop_stopped">Ready. Not running.</string>
     <string name="desktop_running">Running.</string>
     <string name="desktop_install">Install desktop</string>
+    <string name="desktop_open_compositor">Open Wayland screen for terminal apps</string>
     <string name="desktop_open">Open desktop</string>
     <string name="desktop_stop">Stop</string>
     <string name="desktop_settings">Desktop settings</string>

@@ -28,6 +28,7 @@ import kotlin.concurrent.thread
 class DesktopControllerTest {
     private val commands = mutableListOf<List<String>>()
     private var status = "installed auto"
+    private var statusExit: Int? = 0
     private var prepared = true
     private var preparing: () -> Unit = {}
     private var reading: () -> Unit = {}
@@ -42,7 +43,7 @@ class DesktopControllerTest {
         command = { args, _ ->
             commands += args
             when (args.first()) {
-                "status" -> DesktopCommandResult(0, "$status\n").also { reading() }
+                "status" -> DesktopCommandResult(statusExit, "$status\n").also { reading() }
                 "reset" -> DesktopCommandResult(0, "Defaults again.\n")
                 "scale" -> if (args.last() == "3") DesktopCommandResult(null, "") else DesktopCommandResult(0, "")
                 else -> DesktopCommandResult(0, "")
@@ -79,6 +80,34 @@ class DesktopControllerTest {
         assertEquals(DesktopStatus.NOT_INSTALLED, desktop.state.status)
         assertEquals(2f, desktop.state.scale)
         assertFalse(desktop.state.busy)
+    }
+
+    @Test
+    fun `a timed out status cannot publish partial output`() {
+        val desktop = controller()
+        statusExit = null
+        desktop.refresh()
+        assertEquals(DesktopStatus.UNREADABLE, desktop.state.status)
+        assertFalse(desktop.state.busy)
+        statusExit = 0
+        desktop.refresh()
+        assertEquals(DesktopStatus.INSTALLED, desktop.state.status)
+    }
+
+    @Test
+    fun `a failed scale reads back the saved value and keeps the error`() {
+        val desktop = controller()
+        status = "installed 1.5"
+        desktop.scale(3f)
+        assertEquals(1.5f, desktop.state.scale)
+        assertEquals("no scale", desktop.state.message)
+    }
+
+    @Test
+    fun `the compositor can open without launching labwc`() {
+        val desktop = controller()
+        desktop.actions.openCompositor()
+        assertEquals(listOf(0, 1, 0), listOf(launches, shows, starts))
     }
 
     @Test
