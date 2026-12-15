@@ -51,6 +51,8 @@ wallpaper=$data/pagurus/wallpaper.png
 menu_icon=$data/pagurus/menu.svg
 theme=$data/themes/Pagurus/labwc
 kept_scale=$config/pagurus/desktop-scale
+# Exists while an install runs, and after one that did not finish.
+unfinished=$data/pagurus/desktop-install-unfinished
 
 die() { printf 'pagurus-desktop: %s\n' "$1" >&2; exit 1; }
 
@@ -73,13 +75,16 @@ install_packages() {
   fi
   local as_root=()
   ((EUID == 0)) || as_root=(sudo)
-  # dpkg --configure -a first: the app stops an install on Exit, which can leave packages half set up.
+  # An install that was stopped or cut off can leave packages half set up.
+  local repair=(true)
+  [[ ! -e $unfinished ]] || repair=("${as_root[@]}" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a)
+  mkdir -p "${unfinished%/*}" && : >"$unfinished" || die "the packages could not be installed"
   if ((progress)); then
     # For the app, with no terminal to ask in.
     echo "progress 0"
     local log status
     log=$(mktemp) || die "the packages could not be installed"
-    { "${as_root[@]}" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a &&
+    { "${repair[@]}" &&
       "${as_root[@]}" apt-get update -q &&
       "${as_root[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
         -o APT::Status-Fd=1 "${missing[@]}"; } 2>&1 | tee "$log" | progress_lines
@@ -92,14 +97,30 @@ install_packages() {
     rm -f "$log"
     ((status == 0)) || die "the packages could not be installed"
   else
-    "${as_root[@]}" dpkg --configure -a && "${as_root[@]}" apt-get update &&
+    "${repair[@]}" && "${as_root[@]}" apt-get update &&
       "${as_root[@]}" apt-get install -y --no-install-recommends "${missing[@]}" ||
       die "the packages could not be installed"
   fi
+  rm -f "$unfinished"
 }
 
-# apt's status lines as "progress PERCENT": downloading is the first half,
-# installing the second. A package's name may hold a colon (its architecture).
+# The app stops an install by closing its standard input, as proot ignores
+# SIGTERM: the install runs in its own process group, ended as one.
+stoppable() {
+  local child watcher status=0
+  exec 3<&0
+  set -m
+  "$@" </dev/null 3<&- &
+  child=$!
+  set +m
+  { while read -r -u 3 _; do :; done; kill -TERM -- -"$child" 2>/dev/null; } &
+  watcher=$!
+  exec 3<&-
+  wait "$child" || status=$?
+  kill "$watcher" 2>/dev/null
+  return "$status"
+}
+
 progress_lines() {
   awk -F: '
     $1 == "dlstatus" { printf "progress %d\n", $3 / 2; fflush(); next }
@@ -520,9 +541,17 @@ install_desktop() {
       *) die "usage: pagurus-desktop install [--yes] [--progress]" ;;
     esac
   done
-  install_packages "$yes" "$progress"
+  if ((progress)); then
+    stoppable install_steps "$yes" 1
+  else
+    install_steps "$yes" 0
+  fi
+}
+
+install_steps() {
+  install_packages "$1" "$2"
   setup
-  ((progress)) && echo "progress 100"
+  (($2)) && echo "progress 100"
   echo "The desktop is installed. Open it in the Desktop tab."
 }
 
