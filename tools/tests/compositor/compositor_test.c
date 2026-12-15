@@ -11,6 +11,8 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
@@ -86,6 +88,7 @@ static void *run_compositor(void *arg) {
         .runtime_dir = g_runtime,
         .socket_name = "wayland-test",
         .desktop_socket_name = "wayland-test-desktop",
+        .input_socket_name = "test-input",
         .renderer = &stub_renderer,
         .log = log_line,
         .width = 800,
@@ -342,6 +345,31 @@ static struct wl_buffer *make_buffer(int width, int height, uint32_t pixel) {
     return buffer;
 }
 
+static int connect_input(void) {
+    struct sockaddr_un addr = {.sun_family = AF_UNIX};
+    if (snprintf(addr.sun_path, sizeof(addr.sun_path), "%.90s/test-input", g_runtime) >= (int)sizeof(addr.sun_path))
+        return -1;
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd >= 0 && connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+/* What the input socket's reader got, waiting for want bytes (or until nothing comes); -1 on end of input. */
+static ssize_t read_input(int fd, char *buffer, size_t want) {
+    size_t got = 0;
+    for (int i = 0; i < 400 && got < want; i++) {
+        wl_display_roundtrip(dpy);
+        ssize_t n = recv(fd, buffer + got, want - got, MSG_DONTWAIT);
+        if (n == 0) return got ? (ssize_t)got : -1;
+        if (n > 0) got += (size_t)n;
+        else usleep(5000);
+    }
+    return (ssize_t)got;
+}
+
 static int draws(void) {
     pthread_mutex_lock(&g_lock);
     int n = g_draws;
@@ -531,6 +559,33 @@ int main(int argc, char **argv) {
         CHECK(out.scale == 2 && configure.width == 400 && configure.height == 300,
               "desktop client gone: scale %d, configure %dx%d", out.scale, configure.width, configure.height);
     }
+
+    /* Typing goes to the input socket's reader, the latest one connected, in order. */
+    comp_type_text(0, "lost", 4);
+    int old_reader = connect_input();
+    CHECK(old_reader >= 0, "cannot connect to the input socket");
+    char typed[64];
+    static const char want[] = "T\x0a\0\0\0\x04\0\0\0\xc4\x9f\xf0\x9f\x98\x80"
+                               "K\x08\0\0\0\x01\0\0\0\x1c\0\0\0";
+    for (int i = 0; i < 100; i++) {
+        wl_display_roundtrip(dpy);
+        usleep(2000);
+    }
+    comp_type_text(4, "\xc4\x9f\xf0\x9f\x98\x80", 6);
+    comp_type_key(1, 28);
+    ssize_t n = read_input(old_reader, typed, sizeof(want) - 1);
+    CHECK(n == (ssize_t)sizeof(want) - 1 && memcmp(typed, want, sizeof(want) - 1) == 0, "input: read %zd bytes", n);
+    int new_reader = connect_input();
+    for (int i = 0; i < 100; i++) {
+        wl_display_roundtrip(dpy);
+        usleep(2000);
+    }
+    CHECK(read_input(old_reader, typed, 1) == -1, "input: the first reader was not closed");
+    comp_type_key(0, 14);
+    n = read_input(new_reader, typed, 13);
+    CHECK(n == 13 && typed[0] == 'K' && typed[9] == 14, "input: second reader read %zd bytes", n);
+    close(old_reader);
+    close(new_reader);
 
     /* A resize reaches outputs and toplevels. */
     int configures = configure.count, before = draws();

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Tests for the desktop compositor (desktop/src/main/cpp/compositor) on the host, with a stub renderer and a
-Wayland client: globals, windows, buffers, frame callbacks, keyboard, pointer, touch, viewports and resizing; and
-with labwc nested in it, when labwc is installed.
+Wayland client: globals, windows, buffers, frame callbacks, keyboard, pointer, touch, viewports, resizing and the
+input socket; and with labwc nested in it, when labwc is installed, typing through pagurus-input.
 
 Run: python3 -m unittest discover -s tools/tests
 """
@@ -16,6 +16,9 @@ from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
 KEYMAP = TESTS.parent.parent / "desktop" / "src" / "main" / "assets" / "keymap.xkb"
+INPUT_SCRIPT = TESTS.parent.parent / "guest" / "bin" / "pagurus-input"
+# Prints each key a Wayland window gets: what it types and the modifiers held.
+XKBCLI_WAYLAND = "/usr/libexec/xkbcommon/xkbcli-interactive-wayland"
 
 
 def run(*args, env=None, timeout=300):
@@ -89,6 +92,52 @@ class CompositorTest(unittest.TestCase):
                 labwc.wait(10)
             serve.terminate()
             serve.wait(10)
+
+    @unittest.skipUnless(shutil.which("labwc") and Path(XKBCLI_WAYLAND).exists(), "needs labwc and xkbcli")
+    def test_typing_reaches_a_program_in_labwc(self):
+        runtime = self.runtime_dir("run-typing")
+        shutil.copy(KEYMAP, runtime / "keymap.xkb")
+        home = Path(self.tmp.name) / "home-typing"
+        home.mkdir()
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home), "XDG_RUNTIME_DIR": str(runtime)}
+        serve = subprocess.Popen([str(self.build / "compositor_serve"), str(runtime), "60"], text=True,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        started = []
+        try:
+            self.assertIn("ready", read_lines_until(serve, "ready", 10))
+            started.append(subprocess.Popen(["labwc"], env={**env, "WAYLAND_DISPLAY": "wayland-desktop",
+                                                            "WLR_BACKENDS": "wayland", "WLR_RENDERER": "pixman"},
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            wait_for(lambda: (runtime / "wayland-1").is_socket(), 10)
+            desktop = {**env, "WAYLAND_DISPLAY": "wayland-1"}
+            client = subprocess.Popen(["stdbuf", "-oL", XKBCLI_WAYLAND], env=desktop, text=True,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            started.append(client)
+            started.append(subprocess.Popen(["python3", str(INPUT_SCRIPT)], env=desktop))
+            # The program has the keyboard focus once it has a window.
+            time.sleep(2)
+            serve.stdin.write("text 0 Hi ğ😀\nkey 0 28\ntext 4 c\n")
+            serve.stdin.flush()
+            lines = [line for line in read_lines_until(client, "never", 10) if "keysyms" in line]
+            typed = [line.split("unicode [ ")[1].split(" ]")[0] for line in lines]
+            self.assertEqual(typed[:6], ["H", "i", " ", "ğ", "😀", "U+000D"], lines)
+            self.assertIn("mods [ Control ]", lines[6])
+        finally:
+            for process in reversed(started):
+                process.terminate()
+                process.wait(10)
+                if process.stdout:
+                    process.stdout.close()
+            serve.terminate()
+            serve.wait(10)
+            serve.stdin.close()
+            serve.stdout.close()
+
+
+def wait_for(condition, seconds):
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.1)
 
 
 if __name__ == "__main__":

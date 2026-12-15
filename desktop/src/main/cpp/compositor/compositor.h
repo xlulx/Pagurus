@@ -3,6 +3,7 @@
 // the renderer (renderer.h).
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "renderer.h"
@@ -15,6 +16,8 @@ struct comp_config {
     /* NULL, or a second socket for nested desktops. While a client of it is connected the output scale is 1:
      * wlroots' Wayland backend ignores the output scale, so it gets the size in pixels and scales by itself. */
     const char *desktop_socket_name;
+    /* NULL, or a socket for the program that types what comp_type_text and comp_type_key send into a desktop. */
+    const char *input_socket_name;
     const struct comp_renderer *renderer;
     /* NULL: no log. Called on the compositor thread. */
     void (*log)(const char *message);
@@ -44,3 +47,8 @@ void comp_key(uint32_t key, int pressed);
 
 enum comp_touch_action { COMP_TOUCH_DOWN, COMP_TOUCH_MOTION, COMP_TOUCH_UP, COMP_TOUCH_CANCEL };
 void comp_touch(enum comp_touch_action action, int id, double x, double y);
+
+/* Typed into the desktop by the program on the input socket, in order. modifiers: 1 Shift, 4 Control, 8 Alt. */
+void comp_type_text(uint32_t modifiers, const char *utf8, size_t length);
+/* key: a Linux KEY_* code, pressed and released. */
+void comp_type_key(uint32_t modifiers, uint32_t key);

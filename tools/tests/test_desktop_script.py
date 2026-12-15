@@ -204,8 +204,18 @@ class DesktopScriptTest(unittest.TestCase):
         self.fake("labwc", 'printf "%s\n" "$@" >> "$LOG"')
         with self.session() as session:
             self.assertEqual(session.wait(timeout=10), 0)
-        self.assertEqual(self.logged(), "-s\npagurus-desktop scale\n")
+        self.assertEqual(self.logged(), "-s\npagurus-desktop started\n")
         self.assertEqual(autostart.read_text(), "mine\n")
+
+    def test_startup_types_from_the_app_and_sets_the_scale(self):
+        self.fake("pagurus-input", 'echo "pagurus-input WAYLAND_DISPLAY=$WAYLAND_DISPLAY" >> "$LOG"')
+        self.run_script("scale", "2")
+        self.fake_mode("2252x1026")
+        result = self.run_script("started", runtime_dir=self.runtime_with_socket("wayland-1"), display="wayland-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        logged = self.logged().splitlines()
+        self.assertIn("pagurus-input WAYLAND_DISPLAY=wayland-1", logged)
+        self.assertIn("wlr-randr --output WL-1 --scale 2", logged)
 
     def test_a_given_scale_is_kept_for_the_next_start(self):
         result = self.run_script("scale", "2")

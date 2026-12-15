@@ -377,7 +377,7 @@ class LinuxEnvironment(
         private const val DOWNLOADS = "downloads"
         private const val RESTORE_COPY = "restore.tar.gz"
 
-        private val GUEST_TOOLS = listOf("pagurus-bench", "pagurus-desktop", "pagurus-selftest")
+        private val GUEST_TOOLS = listOf("pagurus-bench", "pagurus-desktop", "pagurus-input", "pagurus-selftest")
 
         private const val CHECK_SECONDS = 30L
 

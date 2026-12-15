@@ -25,12 +25,12 @@ object Compositor {
         val dir = DesktopBridge.runtimeDir(context.filesDir)
         prepareRuntimeDir(dir) { context.assets.open(KEYMAP) }
         System.loadLibrary("pagurus-desktop")
-        running = nativeStart(dir.path, DesktopBridge.DISPLAY, DesktopBridge.DESKTOP_DISPLAY, width, height, scale,
-            refreshMhz)
+        running = nativeStart(dir.path, DesktopBridge.DISPLAY, DesktopBridge.DESKTOP_DISPLAY, DesktopBridge.INPUT_SOCKET,
+            width, height, scale, refreshMhz)
         return running
     }
 
-    /** The socket and the keymap; only the app (and so Linux) can reach them. */
+    /** The sockets and the keymap; only the app (and so Linux) can reach them. */
     private fun prepareRuntimeDir(dir: File, keymap: () -> InputStream) {
         dir.mkdirs()
         Os.chmod(dir.path, PRIVATE_DIR)
@@ -61,12 +61,22 @@ object Compositor {
         if (running) nativeKey(evdevCode, pressed)
     }
 
+    /** Typed into the desktop by pagurus-input, in the order given. */
+    fun type(typed: Typed) {
+        if (!running) return
+        when (typed) {
+            is Typed.Text -> nativeTypeText(typed.modifiers, typed.text.toByteArray(Charsets.UTF_8))
+            is Typed.Key -> nativeTypeKey(typed.modifiers, typed.code)
+        }
+    }
+
     private const val PRIVATE_DIR = 0b111_000_000
 
     private external fun nativeStart(
         runtimeDir: String,
         display: String,
         desktopDisplay: String,
+        inputSocket: String,
         width: Int,
         height: Int,
         scale: Int,
@@ -78,4 +88,6 @@ object Compositor {
     private external fun nativePointerButton(button: Int, pressed: Boolean)
     private external fun nativePointerAxis(vertical120: Int, horizontal120: Int)
     private external fun nativeKey(key: Int, pressed: Boolean)
+    private external fun nativeTypeText(modifiers: Int, utf8: ByteArray)
+    private external fun nativeTypeKey(modifiers: Int, key: Int)
 }

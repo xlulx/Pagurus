@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""pagurus-input: types what the app's on-screen keyboard sends into the desktop.
+
+Started by the desktop (pagurus-desktop). It reads the app's messages from the
+socket APP_SOCKET in XDG_RUNTIME_DIR and types them into the desktop it runs in
+(WAYLAND_DISPLAY) as a virtual keyboard, any character included: each one gets
+a key in a keymap made for it. It ends when either side closes.
+
+A message is a kind byte, a little-endian 32-bit length and that many bytes:
+  T  modifiers (u32) then UTF-8 text: the text, typed with those modifiers held
+  K  modifiers (u32) then a Linux key code (u32): that key, pressed and released
+Modifiers: 1 Shift, 4 Control, 8 Alt.
+"""
+import array
+import os
+import selectors
+import socket
+import struct
+import sys
+import time
+
+APP_SOCKET = "pagurus-input"
+
+SHIFT, CONTROL, ALT = 1, 4, 8
+
+# Keys the app sends by Linux key code, and the keysym each types.
+KEYS = {
+    1: "Escape", 14: "BackSpace", 15: "Tab", 28: "Return", 57: "space",
+    102: "Home", 103: "Up", 104: "Prior", 105: "Left", 106: "Right", 107: "End", 108: "Down", 109: "Next",
+    110: "Insert", 111: "Delete",
+    59: "F1", 60: "F2", 61: "F3", 62: "F4", 63: "F5", 64: "F6", 65: "F7", 66: "F8", 67: "F9", 68: "F10",
+    87: "F11", 88: "F12",
+}
+MODIFIER_KEYS = {SHIFT: (42, "Shift_L", "Shift"), CONTROL: (29, "Control_L", "Control"), ALT: (56, "Alt_L", "Mod1")}
+# Characters get Linux key codes FIRST_CHAR_KEY up to LAST_CHAR_KEY: X11 clients read only xkb key codes
+# up to 255, which is Linux 247.
+FIRST_CHAR_KEY, LAST_CHAR_KEY = 192, 247
+CONTROL_CHARACTERS = {"\n": 28, "\r": 28, "\t": 15, "\b": 14}
+
+KEYMAP_FORMAT_XKB_V1 = 1
+KEY_RELEASED, KEY_PRESSED = 0, 1
+
+
+def keysym_name(character):
+    """xkbcommon's name for the keysym that types this character."""
+    return f"U{ord(character):04X}"
+
+
+def keymap(characters):
+    """An XKB keymap with KEYS, the modifiers, and characters on the character keys, in order."""
+    keys = dict(KEYS)
+    for code, name, _ in MODIFIER_KEYS.values():
+        keys[code] = name
+    for index, character in enumerate(characters):
+        keys[FIRST_CHAR_KEY + index] = keysym_name(character)
+    codes = sorted(keys)
+    lines = ["xkb_keymap {", 'xkb_keycodes "pagurus" {', "minimum = 8;", "maximum = 255;"]
+    lines += [f"<K{code}> = {code + 8};" for code in codes]
+    lines += ["};", 'xkb_types "pagurus" { include "complete" };',
+              'xkb_compatibility "pagurus" { include "complete" };', 'xkb_symbols "pagurus" {']
+    lines += [f"key <K{code}> {{ [ {keys[code]} ] }};" for code in codes]
+    lines += [f"modifier_map {modifier} {{ <K{code}> }};" for code, _, modifier in MODIFIER_KEYS.values()]
+    lines += ["};", "};", ""]
+    return "\n".join(lines).encode()
+
+
+def read_messages(buffer):
+    """The whole messages at the start of buffer, and what is left of it."""
+    messages = []
+    while len(buffer) >= 5:
+        kind = buffer[0:1]
+        (length,) = struct.unpack_from("<I", buffer, 1)
+        if len(buffer) < 5 + length:
+            break
+        messages.append((kind, buffer[5:5 + length]))
+        buffer = buffer[5 + length:]
+    return messages, buffer
+
+
+def strokes(kind, payload):
+    """What a message types: (modifiers, key code) for a key, (modifiers, character) for each character."""
+    if len(payload) < 4:
+        raise ValueError("message too short")
+    (modifiers,) = struct.unpack_from("<I", payload)
+    if kind == b"K":
+        if len(payload) != 8:
+            raise ValueError("bad key message")
+        (code,) = struct.unpack_from("<I", payload, 4)
+        if code not in KEYS:
+            raise ValueError(f"unknown key {code}")
+        return [(modifiers, code)]
+    if kind == b"T":
+        text = payload[4:].decode("utf-8")
+        return [(modifiers, CONTROL_CHARACTERS.get(character, character)) for character in text]
+    raise ValueError(f"unknown message {kind!r}")
+
+
+class Wayland:
+    """Just enough of a Wayland client for a virtual keyboard."""
+
+    DISPLAY, REGISTRY = 1, 2
+
+    def __init__(self, path):
+        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.socket.connect(path)
+        self.next_id = 3
+        self.buffer = b""
+        self.globals = {}
+        self.send(self.DISPLAY, 1, struct.pack("<I", self.REGISTRY))
+
+    def new_id(self):
+        self.next_id += 1
+        return self.next_id - 1
+
+    def send(self, obj, opcode, payload, fds=()):
+        message = struct.pack("<IHH", obj, opcode, 8 + len(payload)) + payload
+        if fds:
+            self.socket.sendmsg([message], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds))])
+        else:
+            self.socket.sendall(message)
+
+    @staticmethod
+    def string(value):
+        data = value.encode() + b"\0"
+        return struct.pack("<I", len(data)) + data + b"\0" * (-len(data) % 4)
+
+    def roundtrip(self):
+        callback = self.new_id()
+        self.send(self.DISPLAY, 0, struct.pack("<I", callback))
+        while not self.dispatch(callback):
+            pass
+
+    def dispatch(self, until=None):
+        """Reads events; True once the callback until is done. Fails on a protocol error or a closed connection."""
+        data = self.socket.recv(65536)
+        if not data:
+            raise ConnectionError("the desktop closed the connection")
+        self.buffer += data
+        done = False
+        while len(self.buffer) >= 8:
+            obj, opcode_size = struct.unpack_from("<II", self.buffer)
+            size = opcode_size >> 16
+            if len(self.buffer) < size:
+                break
+            body, self.buffer = self.buffer[8:size], self.buffer[size:]
+            opcode = opcode_size & 0xFFFF
+            if obj == self.DISPLAY and opcode == 0:
+                _, code, length = struct.unpack_from("<III", body)
+                raise ConnectionError(f"Wayland error {code}: {body[12:12 + length - 1].decode(errors='replace')}")
+            if obj == self.REGISTRY and opcode == 0:
+                name, length = struct.unpack_from("<II", body)
+                interface = body[8:8 + length - 1].decode()
+                (version,) = struct.unpack_from("<I", body, 8 + length + (-length % 4))
+                self.globals.setdefault(interface, (name, version))
+            if obj == until:
+                done = True
+        return done
+
+    def bind(self, interface, version):
+        if interface not in self.globals:
+            raise ConnectionError(f"the desktop has no {interface}")
+        name, offered = self.globals[interface]
+        obj = self.new_id()
+        self.send(self.REGISTRY, 0, struct.pack("<I", name) + self.string(interface) +
+                  struct.pack("<II", min(version, offered), obj))
+        return obj
+
+
+class Keyboard:
+    """A virtual keyboard whose keymap has keys for the characters it last typed."""
+
+    def __init__(self, wayland):
+        self.wayland = wayland
+        wayland.roundtrip()
+        seat = wayland.bind("wl_seat", 1)
+        manager = wayland.bind("zwp_virtual_keyboard_manager_v1", 1)
+        self.keyboard = wayland.new_id()
+        wayland.send(manager, 0, struct.pack("<II", seat, self.keyboard))
+        self.characters = []
+        self.upload([])
+        wayland.roundtrip()
+
+    def upload(self, characters):
+        data = keymap(characters)
+        fd = os.memfd_create("pagurus-keymap", os.MFD_CLOEXEC)
+        try:
+            os.write(fd, data)
+            self.wayland.send(self.keyboard, 0, struct.pack("<II", KEYMAP_FORMAT_XKB_V1, len(data)), [fd])
+        finally:
+            os.close(fd)
+        self.characters = list(characters)
+
+    def code_of(self, stroke):
+        """The key code for a key code or a character, uploading a keymap with that character first if needed."""
+        if isinstance(stroke, int):
+            return stroke
+        if stroke not in self.characters:
+            if len(self.characters) == LAST_CHAR_KEY - FIRST_CHAR_KEY + 1:
+                self.upload([stroke])
+            else:
+                self.upload(self.characters + [stroke])
+        return FIRST_CHAR_KEY + self.characters.index(stroke)
+
+    def type(self, strokes):
+        for modifiers, stroke in strokes:
+            code = self.code_of(stroke)
+            if modifiers:
+                self.modifiers(modifiers)
+            self.key(code, KEY_PRESSED)
+            self.key(code, KEY_RELEASED)
+            if modifiers:
+                self.modifiers(0)
+
+    def key(self, code, state):
+        now = time.monotonic_ns() // 1_000_000 & 0xFFFFFFFF
+        self.wayland.send(self.keyboard, 1, struct.pack("<III", now, code, state))
+
+    def modifiers(self, mask):
+        self.wayland.send(self.keyboard, 2, struct.pack("<IIII", mask & (SHIFT | CONTROL | ALT), 0, 0, 0))
+
+
+def main():
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    display = os.environ.get("WAYLAND_DISPLAY")
+    if not runtime or not display:
+        sys.exit("pagurus-input: not in a desktop")
+    app = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        app.connect(os.path.join(runtime, APP_SOCKET))
+        wayland = Wayland(display if display.startswith("/") else os.path.join(runtime, display))
+        keyboard = Keyboard(wayland)
+    except OSError as e:
+        sys.exit(f"pagurus-input: {e}")
+    selector = selectors.DefaultSelector()
+    selector.register(app, selectors.EVENT_READ, "app")
+    selector.register(wayland.socket, selectors.EVENT_READ, "wayland")
+    pending = b""
+    try:
+        while True:
+            for key, _ in selector.select():
+                if key.data == "wayland":
+                    wayland.dispatch()
+                    continue
+                data = app.recv(65536)
+                if not data:
+                    return
+                messages, pending = read_messages(pending + data)
+                for kind, payload in messages:
+                    try:
+                        keyboard.type(strokes(kind, payload))
+                    except ValueError as e:
+                        print(f"pagurus-input: {e}", file=sys.stderr)
+    except OSError as e:
+        sys.exit(f"pagurus-input: {e}")
+
+
+if __name__ == "__main__":
+    main()
