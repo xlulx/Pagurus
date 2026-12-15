@@ -185,12 +185,7 @@ data class ChatState(
             }
         }
         is AgentEvent.Exited -> {
-            val ended = finishStreaming().allDelivered().copy(
-                working = preparing.isNotEmpty(),
-                turnRunning = false,
-                permissions = emptyList(),
-                running = false,
-            )
+            val ended = processEnded()
             if (event.code == 0) ended else ended.add(ChatItem.Notice(ended.key(), exitText(event), isError = true))
         }
         is AgentEvent.ControlResponse -> if (event.error == null) this else add(ChatItem.Notice(key(), event.error, isError = true))
@@ -317,6 +312,13 @@ data class ChatState(
             }
         }
     }
+
+    internal fun processEnded(): ChatState = finishStreaming().allDelivered().copy(
+        working = preparing.isNotEmpty(),
+        turnRunning = false,
+        permissions = emptyList(),
+        running = false,
+    )
 
     private fun allDelivered(): ChatState =
         copy(items = items.map {

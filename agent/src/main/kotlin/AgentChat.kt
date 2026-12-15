@@ -177,7 +177,14 @@ class AgentChat(
 
     /** On failure the message [key] leaves the conversation, and [failed] gets the reason. */
     private fun start(held: AutoCloseable?, key: String, failed: (String) -> Unit): AgentConnection? {
-        val myGeneration = synchronized(lock) { ++generation }
+        val myGeneration = synchronized(lock) {
+            // The writer can observe process death before the reader delivers Exited.
+            if (session != null) {
+                state = state.processEnded()
+                session = null
+            }
+            ++generation
+        }
         restartForEffort = false
         val starting = if (held == null) shell else GuestShell.Holding(shell, held)
         return try {
