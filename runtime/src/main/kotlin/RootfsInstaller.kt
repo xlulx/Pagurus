@@ -156,7 +156,8 @@ class RootfsInstaller internal constructor(
             val target = Files.readSymbolicLink(link)
             // Only relative paths wholly inside another preserved directory survive the swap.
             var current = root
-            if (target.isAbsolute || folders.none { target.normalize().startsWith(it.path) }) {
+            val keptHome = folders.any { it.path != HardLinks.FOLDER && target.normalize().startsWith(it.path) }
+            if (folder.path == HardLinks.FOLDER || target.isAbsolute || !keptHome) {
                 throw IOException("cannot preserve /${folder.path} and its target")
             }
             for (name in target) {

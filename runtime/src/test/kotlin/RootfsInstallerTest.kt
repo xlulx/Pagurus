@@ -225,6 +225,20 @@ class RootfsInstallerTest {
     }
 
     @Test
+    fun `an update refuses a home link into the hard link store and restores the old rootfs`() {
+        val (first, sha) = archive()
+        installer.install(first, sha, "1")
+        val root = installer.rootfsDir
+        val stored = File(root, ".l2s/users/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
+        val home = File(root, "home").toPath()
+        Files.createSymbolicLink(home, home.fileSystem.getPath(".l2s/users"))
+        assertThrows(IOException::class.java) { installer.install(first, sha, "2") }
+        assertEquals(".l2s/users", Files.readSymbolicLink(home).toString())
+        assertEquals("mine", stored.readText())
+        assertEquals("1", installer.installed()?.version)
+    }
+
+    @Test
     fun `a failed move restores a relative home link before the marker`() {
         val (first, sha) = archive()
         installer.install(first, sha, "1")
