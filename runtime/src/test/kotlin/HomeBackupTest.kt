@@ -38,8 +38,10 @@ class HomeBackupTest {
 
     private val started = mutableListOf<List<String>>()
 
-    private fun restore(archive: ByteArray, home: File, open: () -> InputStream = { ByteArrayInputStream(archive) }) =
-        HomeBackup.restore(open, { started += it; start(it, home) })
+    private val copy by lazy { File(tmp.root, "copy") }
+
+    private fun restore(archive: ByteArray, home: File, input: InputStream = ByteArrayInputStream(archive)) =
+        HomeBackup.restore(input, copy, { started += it; start(it, home) })
 
     private fun breaking(archive: ByteArray, upTo: Int) = object : InputStream() {
         var given = 0
@@ -67,7 +69,7 @@ class HomeBackupTest {
         val other = tmp.newFolder("other")
         val checking = mutableListOf<Long>()
         val progress = mutableListOf<Long>()
-        val read = HomeBackup.restore({ ByteArrayInputStream(archive) }, { start(it, other) }, { checking += it }) {
+        val read = HomeBackup.restore(ByteArrayInputStream(archive), copy, { start(it, other) }, { checking += it }) {
             progress += it
         }
 
@@ -176,7 +178,7 @@ class HomeBackupTest {
             write(File(it, "random"), java.util.Random(1).let { r -> (1..400_000).map { 'a' + r.nextInt(26) }.joinToString("") })
         })
         try {
-            restore(archive, home) { breaking(archive, archive.size / 2) }
+            restore(archive, home, breaking(archive, archive.size / 2))
             fail()
         } catch (e: IOException) {
             assertEquals("The backup stopped arriving for 60 s.", e.message)
@@ -193,13 +195,14 @@ class HomeBackupTest {
         write(File(home, "notes"), "changed since")
 
         try {
-            restore(archive, home) { breaking(archive, archive.size) }
+            restore(archive, home, breaking(archive, archive.size))
             fail()
         } catch (e: IOException) {
             assertEquals("The backup stopped arriving for 60 s.", e.message)
         }
         assertEquals("changed since", File(home, "notes").readText())
         assertEquals(listOf(HomeBackup.CHECK_COMMAND), started)
+        assertFalse(copy.exists())
     }
 
     @Test
@@ -221,21 +224,26 @@ class HomeBackupTest {
     }
 
     @Test
-    fun `a backup that changed after it was checked is reported`() {
+    fun `the backup is read once, and the copy that was checked is what is extracted and then removed`() {
         val home = tmp.newFolder("home")
-        write(File(home, "notes"), "first")
-        val first = backUp(home)
-        write(File(home, "notes"), "second")
-        val second = backUp(home)
+        write(File(home, "notes"), "from the backup")
+        val archive = backUp(home)
         val other = tmp.newFolder("other")
-        val opened = mutableListOf(first, second)
-
-        try {
-            restore(first, other) { ByteArrayInputStream(opened.removeAt(0)) }
-            fail()
-        } catch (e: IOException) {
-            assertEquals("The backup changed after it was checked; restore it again.", e.message)
+        val once = object : InputStream() {
+            val bytes = ByteArrayInputStream(archive)
+            var ended = false
+            override fun read(): Int = error("unused")
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                check(!ended) { "read again after its end" }
+                return bytes.read(b, off, len).also { ended = it < 0 }
+            }
         }
+
+        restore(archive, other, once)
+
+        assertEquals("from the backup", File(other, "notes").readText())
+        assertEquals(listOf(HomeBackup.CHECK_COMMAND, HomeBackup.RESTORE_COMMAND), started)
+        assertFalse(copy.exists())
     }
 
     @Test

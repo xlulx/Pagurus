@@ -1,17 +1,16 @@
 package io.github.xlulx.pagurus.runtime
 
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.security.DigestInputStream
-import java.security.MessageDigest
 import java.time.LocalDate
 
 /**
  * The agent's sign-in stays out of backups, which may end up in shared storage or a cloud. A restore deletes nothing,
  * and tar keeps it inside the home folder: it skips names with "..", and links in the archive cannot lead later members
- * out. A restore reads the whole backup once before it writes anything, so one that breaks off or is damaged changes
- * nothing.
+ * out. A restore reads the whole backup once, into a copy of the app's own, before it writes anything, so one that
+ * breaks off or is damaged changes nothing; it then extracts the copy, which is what was checked.
  */
 object HomeBackup {
     const val MIME_TYPE = "application/gzip"
@@ -40,24 +39,25 @@ object HomeBackup {
         return bytes
     }
 
-    /**
-     * [open] gives the backup from its start, once to check and once to extract it. [start] runs a command in Linux.
-     * Returns the bytes read.
-     */
+    /** [copy] is outside Linux and removed afterwards. [start] runs a command in Linux. Returns the bytes read. */
     fun restore(
-        open: () -> InputStream,
+        input: InputStream,
+        copy: File,
         start: (List<String>) -> Process,
         checking: (Long) -> Unit = {},
         progress: (Long) -> Unit = {},
-    ): Long {
-        val checked = MessageDigest.getInstance("SHA-256")
-        open().use { feed(start(CHECK_COMMAND), DigestInputStream(it, checked), checking) }
-        val restored = MessageDigest.getInstance("SHA-256")
-        val bytes = open().use { feed(start(RESTORE_COMMAND), DigestInputStream(it, restored), progress) }
-        if (!checked.digest().contentEquals(restored.digest())) {
-            throw IOException("The backup changed after it was checked; restore it again.")
-        }
-        return bytes
+    ): Long = try {
+        copy.outputStream().use { kept -> feed(start(CHECK_COMMAND), Tee(input, kept), checking) }
+        copy.inputStream().use { feed(start(RESTORE_COMMAND), it, progress) }
+    } finally {
+        copy.delete()
+    }
+
+    private class Tee(private val input: InputStream, private val output: OutputStream) : InputStream() {
+        override fun read(): Int = error("unused")
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int =
+            input.read(b, off, len).also { if (it > 0) output.write(b, off, it) }
     }
 
     internal fun feed(process: Process, input: InputStream, progress: (Long) -> Unit = {}): Long {
