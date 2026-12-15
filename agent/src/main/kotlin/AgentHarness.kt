@@ -32,7 +32,7 @@ interface AgentHarness {
 
     fun renameConversation(rootfs: File, home: String, id: String, title: String): Boolean
 
-    /** Leaves [conversationFolder] alone. */
+    /** Deletes the working directory and persisted history for this conversation. */
     fun deleteConversation(rootfs: File, home: String, id: String)
 }
 

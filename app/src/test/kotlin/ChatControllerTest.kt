@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import androidx.test.core.app.ApplicationProvider
 import io.github.xlulx.pagurus.agent.PermissionMode
+import io.github.xlulx.pagurus.runtime.LinuxEnvironment
 import io.github.xlulx.pagurus.runtime.LinuxGate
 import io.github.xlulx.pagurus.ui.ChatController
 import org.junit.Assert.assertEquals
@@ -61,6 +62,16 @@ class ChatControllerTest {
         return ChatController.get(context)
     }
 
+    private fun savedConversation(): String {
+        val id = "33333333-3333-3333-3333-333333333333"
+        val rootfs = File(LinuxEnvironment.baseDir(context), "rootfs")
+        File(rootfs, "root/.claude/projects/-root/$id.jsonl").apply {
+            parentFile!!.mkdirs()
+            writeText("""{"type":"user","message":{"role":"user","content":"saved"}}""" + "\n")
+        }
+        return id
+    }
+
     private fun idleUntil(done: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 10_000
         while (!done() && System.currentTimeMillis() < deadline) {
@@ -98,6 +109,29 @@ class ChatControllerTest {
         }
         idleUntil { !chat.attaching }
         assertFalse(chat.attaching)
+    }
+
+    @Test
+    fun `a different conversation can read an attachment while the first provider is stalled`() {
+        val chat = newChat()
+        val saved = savedConversation()
+        chat.addAttachments(listOf(Uri.parse("content://$AUTHORITY/slow")))
+        chat.actions.send("first")
+        try {
+            assertTrue(FilesProvider.opened.await(5, TimeUnit.SECONDS))
+            chat.actions.openConversation(saved)
+            idleUntil { chat.state.sessionId == saved }
+            assertEquals(saved, chat.state.sessionId)
+            assertFalse(chat.attaching)
+            chat.addAttachments(listOf(Uri.parse("content://$AUTHORITY/denied")))
+            chat.actions.send("second")
+            idleUntil { !chat.attaching }
+            assertFalse(chat.attaching)
+            assertEquals("second", chat.draft)
+            assertEquals(1L, FilesProvider.release.count)
+        } finally {
+            FilesProvider.release.countDown()
+        }
     }
 
     @Test

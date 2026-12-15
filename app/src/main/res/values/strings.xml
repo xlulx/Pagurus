@@ -190,6 +190,8 @@
     <string name="chat_send">Send</string>
     <string name="chat_stop">Stop</string>
     <string name="terminal_open_failed">Could not open a terminal: %1$s</string>
+    <string name="chat_delete_permission_denied">Permission denied for %1$s.</string>
+    <string name="chat_delete_failed">Could not finish deleting the conversation: %1$s Some files may have been deleted. You can retry.</string>
     <string name="chat_change_failed">Could not change the conversation: %1$s</string>
     <string name="chat_send_failed">Not sent: %1$s</string>
     <string name="chat_attach">Attach files</string>

@@ -108,21 +108,6 @@ class TranscriptsTest {
     }
 
     @Test
-    fun `a conversation is deleted with the folder beside it`() {
-        val id = install("hello")
-        val other = install("two-turns")
-        File(dir, "$id/subagents").mkdirs()
-        File(dir, "$id/subagents/agent-1.jsonl").writeText("{}")
-        assertTrue(Transcripts.delete(dir, id))
-        assertFalse(File(dir, "$id.jsonl").exists())
-        assertFalse(File(dir, id).exists())
-        assertEquals(listOf(other), Transcripts.list(dir).map { it.id })
-        assertFalse(Transcripts.delete(dir, id))
-        assertFalse(Transcripts.delete(dir, "../$other"))
-        assertTrue(File(dir, "$other.jsonl").exists())
-    }
-
-    @Test
     fun `a rename is a custom title at the end of the transcript`() {
         val id = install("hello")
         File(dir, "$id.jsonl").writeText(File(dir, "$id.jsonl").readText().trimEnd())

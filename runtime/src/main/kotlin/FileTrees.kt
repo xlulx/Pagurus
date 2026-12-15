@@ -7,6 +7,8 @@ import android.system.OsConstants
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.AccessDeniedException
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
@@ -17,44 +19,124 @@ import java.security.MessageDigest
 object FileTrees {
     /**
      * A rootfs holds absolute links (e.g. `etc/mtab -> /proc/self/mounts`) that [File.deleteRecursively] would follow
-     * out of it.
+     * out of it. Callers own these paths and may repair directory modes before removal.
      */
-    fun deleteRecursively(root: File) {
-        deleteEntry(root.toPath())
+    internal fun deleteRecursively(root: File) {
+        deleteEntry(root.toPath(), repair = true)
     }
 
-    /**
-     * Opens parents of a lexical path beneath a trusted root without following directory links. The final name is
-     * resolved by [action] while its parent is open. Null means a parent was missing.
-     */
-    fun <T : Any> withPinnedParent(root: File, file: File, action: (File) -> T): T? {
-        val base = root.toPath()
-        val path = file.toPath()
-        require(path.startsWith(base) && path != base && path == path.normalize())
-        val relative = base.relativize(path)
-        fun descend(parent: Path, index: Int): T? {
-            val open = try {
-                pinDirectory(parent, repair = false)
-            } catch (_: NoSuchFileException) {
-                return null
+    class GuestDirectory internal constructor(private val base: Path) {
+        fun <T : Any> withParent(relative: String, action: (File) -> T): T? {
+            val path = base.fileSystem.getPath(relative)
+            require(!path.isAbsolute && relative.isNotEmpty() && path.none { it.toString() == "." || it.toString() == ".." })
+            fun descend(directory: Path, index: Int): T? {
+                val child = directory.resolve(path.getName(index))
+                if (index == path.nameCount - 1) return action(child.toFile())
+                val opened = openIfPresent(child) ?: return null
+                return opened.use { descend(it.path, index + 1) }
             }
-            return open.use {
-                val child = it.path.resolve(relative.getName(index))
-                if (index == relative.nameCount - 1) action(child.toFile()) else descend(child, index + 1)
-            }
+            return descend(base, 0)
         }
-        return descend(base, 0)
     }
 
-    private fun deleteEntry(path: Path) {
-        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-            pinDirectory(path, repair = true).use { directory ->
-                Files.newDirectoryStream(directory.path).use { entries ->
-                    for (entry in entries) deleteEntry(entry)
+    /** Resolve only the configured home as a guest path. Absolute link targets start at the pinned rootfs. */
+    fun <T : Any> withGuestHome(rootfs: File, home: String, visit: (GuestDirectory) -> T): T? {
+        val root = openIfPresent(rootfs.toPath()) ?: return null
+        val parents = mutableListOf(root)
+        val pending = ArrayDeque(home.split('/'))
+        var links = 0
+        fun outside(): Nothing = throw IOException("Home is outside the allowed Linux directories: $home")
+        try {
+            while (pending.isNotEmpty()) {
+                when (val name = pending.removeFirst()) {
+                    "", "." -> Unit
+                    ".." -> {
+                        if (parents.size == 1) outside()
+                        parents.removeLast().close()
+                    }
+                    HardLinks.FOLDER -> outside()
+                    else -> {
+                        val entry = parents.last().path.resolve(name)
+                        if (Files.isSymbolicLink(entry)) {
+                            if (++links > 40) throw IOException("Too many links in Linux home: $home")
+                            val target = Files.readSymbolicLink(entry)
+                            if (target.isAbsolute) {
+                                while (parents.size > 1) parents.removeLast().close()
+                            }
+                            target.toString().split('/').asReversed().forEach(pending::addFirst)
+                        } else {
+                            parents += openIfPresent(entry) ?: return null
+                        }
+                    }
                 }
             }
+            if (parents.size == 1) outside()
+            return visit(GuestDirectory(parents.last().path))
+        } finally {
+            parents.asReversed().forEach { it.close() }
+        }
+    }
+
+    private fun openIfPresent(path: Path): Directory? = try {
+        pinDirectory(path, repair = false)
+    } catch (_: NoSuchFileException) {
+        null
+    }
+
+    fun entryAttributes(file: File): BasicFileAttributes? = try {
+        Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+    } catch (_: NoSuchFileException) {
+        null
+    }
+
+    /** Holds a selected directory across validation of other deletion targets. */
+    fun withDeletion(file: File, delete: (() -> Boolean) -> Unit) {
+        val path = file.toPath()
+        val entry = entryAttributes(file)
+        if (entry == null) {
+            delete { false }
+            return
+        }
+        if (!Files.isWritable(path.parent)) throw AccessDeniedException(file.name)
+        if (!entry.isDirectory) {
+            delete { Files.deleteIfExists(path) }
+            return
+        }
+        pinDirectory(path, repair = false).use { directory ->
+            val key = Files.readAttributes(directory.path, BasicFileAttributes::class.java).fileKey()
+            delete {
+                deleteContents(directory.path, repair = false, name = file.name)
+                val current = entryAttributes(file)
+                if (current != null && (!current.isDirectory || current.fileKey() != key)) {
+                    throw IOException("Directory changed while deleting ${file.name}")
+                }
+                Files.deleteIfExists(path)
+            }
+        }
+    }
+
+    fun deleteUserEntry(file: File) = withDeletion(file) { remove -> remove() }
+
+    private fun deleteEntry(path: Path, repair: Boolean) {
+        if (entryAttributes(path.toFile())?.isDirectory == true) {
+            pinDirectory(path, repair).use { deleteContents(it.path, repair, name = path.fileName.toString()) }
         }
         Files.deleteIfExists(path)
+    }
+
+    private fun deleteContents(path: Path, repair: Boolean, name: String) {
+        try {
+            Files.newDirectoryStream(path).use { entries ->
+                for (entry in entries) deleteEntry(entry, repair)
+            }
+        } catch (e: DirectoryIteratorException) {
+            val cause = e.cause
+            if (cause is AccessDeniedException) throw AccessDeniedException(name)
+            throw cause ?: e
+        } catch (e: AccessDeniedException) {
+            if (e.file == path.toString()) throw AccessDeniedException(name)
+            throw e
+        }
     }
 
     // O_PATH opens even mode-000 directories. Keep the descriptor through traversal so a
@@ -89,6 +171,7 @@ object FileTrees {
             }
         } catch (e: ErrnoException) {
             if (e.errno == OsConstants.ENOENT) throw NoSuchFileException(path.toString())
+            if (e.errno == OsConstants.EACCES) throw AccessDeniedException(path.fileName.toString())
             throw IOException("cannot open directory $path", e)
         }
         try {

@@ -3,6 +3,7 @@ package io.github.xlulx.pagurus.runtime
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -18,13 +19,31 @@ class FileTreesTest {
     @Test
     fun `parent traversal refuses a replaced intermediate directory`() {
         val root = tmp.newFolder("root")
-        val resolved = File(root, "home/user/document")
+        File(root, "user").mkdir()
         val other = tmp.newFolder("other")
-        Files.createSymbolicLink(File(root, "home").toPath(), other.toPath())
+        Files.createSymbolicLink(File(root, "user/alias").toPath(), other.toPath())
         File(other, "user").mkdir()
         assertThrows(IOException::class.java) {
-            FileTrees.withPinnedParent(root, resolved) { error("unexpected parent") }
+            FileTrees.withGuestHome(root, "/user") { it.withParent<Unit>("alias/user/document") { error("unexpected parent") } ?: Unit }
         }
+    }
+
+    @Test
+    fun `user deletion reports the restricted folder and leaves its mode alone`() {
+        val tree = tmp.newFolder("tree")
+        val restricted = File(tree, "restricted").apply { mkdir() }
+        File(restricted, "note").writeText("keep")
+        val closed = PosixFilePermissions.fromString("---------")
+        Files.setPosixFilePermissions(restricted.toPath(), closed)
+        try {
+            assumeFalse(restricted.canRead())
+            val error = assertThrows(java.nio.file.AccessDeniedException::class.java) { FileTrees.deleteUserEntry(tree) }
+            assertTrue(error.file.endsWith("restricted"))
+            assertTrue(Files.getPosixFilePermissions(restricted.toPath()) == closed)
+        } finally {
+            Files.setPosixFilePermissions(restricted.toPath(), PosixFilePermissions.fromString("rwx------"))
+        }
+        assertTrue(File(restricted, "note").isFile)
     }
 
     @Test

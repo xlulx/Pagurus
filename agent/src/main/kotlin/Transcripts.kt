@@ -1,6 +1,5 @@
 package io.github.xlulx.pagurus.agent
 
-import io.github.xlulx.pagurus.runtime.FileTrees
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -87,12 +86,6 @@ internal object Transcripts {
         } catch (e: java.io.IOException) {
             null
         }
-    }
-
-    fun delete(directory: File, id: String): Boolean {
-        if (!SESSION_FILE.matches("$id.jsonl")) return false
-        FileTrees.deleteRecursively(File(directory, id))
-        return File(directory, "$id.jsonl").delete()
     }
 
     /** As Claude Code does: a `custom-title` line appended to the transcript. */

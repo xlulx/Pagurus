@@ -59,6 +59,25 @@ class OutboxTest {
     private fun copied() = copying.removeFirst()()
 
     @Test
+    fun `pending reads in one conversation allow text and attachment sends in others`() {
+        outbox.attach("a", listOf(file("first.txt")))
+        send("a")
+        val first = copying.removeFirst()
+        outbox.edit("b", "text")
+        send("b")
+        outbox.attach("c", listOf(file("second.txt")))
+        send("c")
+        assertTrue(outbox.attaching("a"))
+        assertFalse(outbox.attaching("b"))
+        assertTrue(outbox.attaching("c"))
+        copied()
+        assertEquals(listOf("text", ""), delivered)
+        assertEquals(listOf("second.txt"), deliveredFiles)
+        first()
+        assertFalse(outbox.attaching("a"))
+    }
+
+    @Test
     fun `a message goes out and its draft is cleared`() {
         outbox.edit("a", "hello")
         send()
@@ -80,12 +99,12 @@ class OutboxTest {
         outbox.edit("a", "look")
         outbox.attach("a", listOf(file("notes.txt")))
         send()
-        assertTrue(outbox.attaching)
+        assertTrue(outbox.attaching("a"))
         assertEquals("", outbox.draft("a"))
         assertTrue(delivered.isEmpty())
 
         copied()
-        assertFalse(outbox.attaching)
+        assertFalse(outbox.attaching("a"))
         assertEquals(listOf("look"), delivered)
         assertEquals(listOf("notes.txt"), deliveredFiles)
         assertEquals(listOf("notes.txt"), staged())

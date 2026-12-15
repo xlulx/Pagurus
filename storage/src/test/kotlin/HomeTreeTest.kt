@@ -188,6 +188,29 @@ class HomeTreeTest {
     }
 
     @Test
+    fun `deletion resolves the configured home link as a guest path`() {
+        val note = write(File(rootfs, "root/users/pagurus/note"), "delete")
+        link(File(rootfs, "home"), "/root/users")
+        tree.delete("/home/pagurus/note")
+        assertFalse(note.exists())
+    }
+
+    @Test
+    fun `deletion rejects configured home links outside the rootfs and into the hard link store`() {
+        val outside = tmp.newFolder("outside")
+        val outsideNote = write(File(outside, "pagurus/note"), "keep")
+        val storeNote = write(File(rootfs, ".l2s/pagurus/note"), "keep")
+        val homeLink = File(rootfs, "home")
+        link(homeLink, "../outside")
+        assertThrows(IOException::class.java) { tree.delete("/home/pagurus/note") }
+        Files.delete(homeLink.toPath())
+        link(homeLink, "/.l2s")
+        assertThrows(IOException::class.java) { tree.delete("/home/pagurus/note") }
+        assertEquals("keep", outsideNote.readText())
+        assertEquals("keep", storeNote.readText())
+    }
+
+    @Test
     fun `deleting a document stays under the granted tree path`() {
         val saved = write(File(home, "private/project/note"), "keep")
         link(File(home, "shared/alias"), "../private")

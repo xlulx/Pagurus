@@ -106,6 +106,11 @@ class LinuxMaintenanceTest {
         assertEquals("c1", prefs.getString("last_conversation", null))
         assertTrue(ShadowToast.getTextOfLatestToast().contains("Linux is busy"))
         chat.actions.deleteConversation("c1")
+        val deadline = System.currentTimeMillis() + 10_000
+        while (prefs.contains("last_conversation") && System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
         assertNull(prefs.getString("last_conversation", null))
     }
 

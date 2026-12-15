@@ -34,7 +34,6 @@ import io.github.xlulx.pagurus.agent.PermissionMode
 import io.github.xlulx.pagurus.agent.Preparation
 import io.github.xlulx.pagurus.agent.SessionSummary
 import io.github.xlulx.pagurus.agent.UsageWindow
-import io.github.xlulx.pagurus.runtime.FileTrees
 import io.github.xlulx.pagurus.runtime.GuestUser
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -82,7 +81,9 @@ class ChatController private constructor(private val context: Context) {
     private val io = Executors.newSingleThreadExecutor { Thread(it, "chat-io").apply { isDaemon = true } }
 
     /** For files other apps give, which may take any time. */
-    private val reading = Executors.newSingleThreadExecutor { Thread(it, "chat-attachments").apply { isDaemon = true } }
+    private val reading = Executors.newCachedThreadPool { Thread(it, "chat-attachments").apply { isDaemon = true } }
+    private val clearStaging = reading.submit { File(context.cacheDir, STAGING_DIR).deleteRecursively() }
+    private val deleting = mutableSetOf<String>()
     private val prefs = context.getSharedPreferences("chat", Context.MODE_PRIVATE)
 
     private val environment by lazy { linuxEnvironment(context) }
@@ -142,7 +143,12 @@ class ChatController private constructor(private val context: Context) {
         private set
 
     private val outbox = Outbox(
-        background = { reading.execute(it) },
+        background = { work ->
+            reading.execute {
+                clearStaging.get()
+                work()
+            }
+        },
         main = { main.post(it) },
         stage = ::stage,
         readFailed = ::attachFailed,
@@ -156,7 +162,7 @@ class ChatController private constructor(private val context: Context) {
 
     val pendingAttachments: List<PendingAttachment> get() = outbox.attachments(key)
 
-    val attaching: Boolean get() = outbox.attaching
+    val attaching: Boolean get() = outbox.attaching(key)
 
     private val _working = MutableStateFlow(false)
 
@@ -190,7 +196,6 @@ class ChatController private constructor(private val context: Context) {
     init {
         restoreLast()
         io.execute { File(context.cacheDir, SHARED_DIR).deleteRecursively() }
-        reading.execute { File(context.cacheDir, STAGING_DIR).deleteRecursively() }
     }
 
     fun addAttachments(uris: List<Uri>) {
@@ -201,7 +206,9 @@ class ChatController private constructor(private val context: Context) {
 
     private fun send(text: String) {
         val chat = conversations.current
+        if (chat.id in deleting) return
         outbox.send(chat.id, text) deliver@{ message, files ->
+            if (chat.id in deleting) return@deliver false
             val folder = chat.attachmentFolder()
             if (files.isNotEmpty() && folder == null) return@deliver false
             // Taken before the message leaves the composer, so no maintenance begins before Claude Code has started.
@@ -338,10 +345,10 @@ class ChatController private constructor(private val context: Context) {
     }
 
     private fun open(id: String) {
-        if (conversations.switchTo(id)) return
+        if (id in deleting || conversations.switchTo(id)) return
         io.execute {
             val history = load(id) ?: return@execute
-            main.post { conversations.open(history) }
+            main.post { if (id !in deleting) conversations.open(history) }
         }
     }
 
@@ -362,15 +369,32 @@ class ChatController private constructor(private val context: Context) {
     }
 
     private fun delete(id: String) {
-        if (conversations.isWorking(id)) return
-        // Nothing is forgotten unless its files can go too.
+        if (id in deleting || conversations.isWorking(id)) return
         val use = enterLinux() ?: return
-        if (!conversations.forget(id)) return use.close()
-        outbox.forget(id)
-        if (prefs.getString(KEY_LAST, null) == id) prefs.edit { remove(KEY_LAST) }
+        deleting += id
         io.execute {
-            changeFiles(use) { deleteFiles(id) }
-            refreshList()
+            val failure = try {
+                use.use { harness.deleteConversation(rootfs(), home(), id) }
+                null
+            } catch (e: IOException) {
+                e
+            }
+            main.post {
+                deleting -= id
+                if (failure == null) {
+                    conversations.forget(id)
+                    outbox.forget(id)
+                    if (prefs.getString(KEY_LAST, null) == id) prefs.edit { remove(KEY_LAST) }
+                } else {
+                    val reason = if (failure is java.nio.file.AccessDeniedException) {
+                        context.getString(R.string.chat_delete_permission_denied, File(failure.file.orEmpty()).name)
+                    } else {
+                        failure.message ?: failure.javaClass.simpleName
+                    }
+                    toast(context.getString(R.string.chat_delete_failed, reason))
+                }
+                refreshList()
+            }
         }
     }
 
@@ -405,16 +429,6 @@ class ChatController private constructor(private val context: Context) {
     } catch (e: IOException) {
         toast(context.getString(failed, e.message ?: e.javaClass.simpleName))
         null
-    }
-
-    /** Links inside are removed, not followed. */
-    private fun deleteFiles(id: String) {
-        if (!harness.isConversationId(id)) return
-        val rootfs = rootfs()
-        val home = home()
-        val folder = File(rootfs, harness.conversationFolder(home, id).removePrefix("/"))
-        FileTrees.withPinnedParent(rootfs, folder) { FileTrees.deleteRecursively(it) }
-        harness.deleteConversation(rootfs, home, id)
     }
 
     private fun changeOptions(next: ChatOptions) {

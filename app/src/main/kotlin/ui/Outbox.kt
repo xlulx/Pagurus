@@ -1,9 +1,6 @@
 package io.github.xlulx.pagurus.ui
 
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import java.io.File
 
 /**
@@ -26,8 +23,9 @@ class Outbox(
     private val attachments = mutableStateMapOf<String, List<PendingAttachment>>()
     private val forgotten = mutableSetOf<String>()
 
-    var attaching by mutableStateOf(false)
-        private set
+    private val reads = mutableStateMapOf<String, Unit>()
+
+    fun attaching(key: String): Boolean = key in reads
 
     fun draft(key: String): String = drafts[key].orEmpty()
 
@@ -45,7 +43,7 @@ class Outbox(
     }
 
     fun removeAttachment(key: String, index: Int) {
-        if (attaching) return
+        if (attaching(key)) return
         attachments[key] = attachments(key).filterIndexed { i, _ -> i != index }
     }
 
@@ -61,7 +59,7 @@ class Outbox(
      * the main thread and returns false if the conversation does not take them; if it takes them, the files are its.
      */
     fun send(key: String, text: String, deliver: (String, List<Staged>) -> Boolean) {
-        if (attaching) return
+        if (attaching(key)) return
         // Written in again, so it is there again: a backup may have brought it back.
         forgotten -= key
         val files = attachments(key)
@@ -69,7 +67,7 @@ class Outbox(
             if (deliver(text, emptyList())) drafts.remove(key) else tell(notSent)
             return
         }
-        attaching = true
+        reads[key] = Unit
         drafts.remove(key)
         background {
             val staged = mutableListOf<Staged>()
@@ -84,7 +82,7 @@ class Outbox(
             }
             if (failed != null) staged.forEach { it.close() }
             main {
-                attaching = false
+                reads.remove(key)
                 if (failed == null && deliver(text, staged)) {
                     attachments[key] = attachments(key).toMutableList().apply { files.forEach { remove(it) } }
                 } else {

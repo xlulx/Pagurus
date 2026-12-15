@@ -88,13 +88,19 @@ class AgentHarnessTest {
         val rootfs = File(dir, "rootfs")
         val home = "/home/pagurus"
         val id = "22222222-2222-2222-2222-222222222222"
-        val project = Transcripts.directory(rootfs, home, ClaudeCode.conversationFolder(home, id))
+        val cwd = ClaudeCode.conversationFolder(home, id)
+        val project = Transcripts.directory(rootfs, home, cwd)
+        val draft = File(rootfs, "${cwd.removePrefix("/")}/draft.txt").apply {
+            parentFile!!.mkdirs()
+            writeText("working copy")
+        }
         val other = File(dir, "other").apply { mkdirs() }
         val transcript = File(other, "$id.jsonl").apply { writeText("keep") }
         project.parentFile!!.mkdirs()
         Files.createSymbolicLink(project.toPath(), other.toPath())
         assertThrows(IOException::class.java) { ClaudeCode.deleteConversation(rootfs, home, id) }
         assertEquals("keep", transcript.readText())
+        assertEquals("working copy", draft.readText())
     }
 
     @Test
@@ -117,7 +123,11 @@ class AgentHarnessTest {
         assertEquals("Greeting", ClaudeCode.conversations(rootfs, home).single().title)
 
         assertFalse(ClaudeCode.isConversationId("../$id"))
+        val workspace = File(rootfs, "home/pagurus/agents/$id").apply { mkdirs() }
+        val sidecar = File(project, "$id/subagents/note").apply { parentFile!!.mkdirs(); writeText("sidecar") }
         ClaudeCode.deleteConversation(rootfs, home, id)
+        assertFalse(workspace.exists())
+        assertFalse(sidecar.exists())
         assertTrue(ClaudeCode.conversations(rootfs, home).isEmpty())
         assertNull(ClaudeCode.loadConversation(rootfs, home, id))
         assertFalse("an emptied project goes too", project.exists())

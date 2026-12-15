@@ -3,9 +3,8 @@ package io.github.xlulx.pagurus.agent
 import io.github.xlulx.pagurus.runtime.FileTrees
 import org.json.JSONObject
 import java.io.File
-import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.io.IOException
 
 /** Checked against Claude Code 2.1. */
 object ClaudeCode : AgentHarness {
@@ -77,21 +76,36 @@ object ClaudeCode : AgentHarness {
 
     override fun deleteConversation(rootfs: File, home: String, id: String) {
         if (!Transcripts.isSessionId(id)) return
-        val projects = listOf(Transcripts.directory(rootfs, home, conversationFolder(home, id)), Transcripts.directory(rootfs, home))
-        for (project in projects) {
-            val removed = FileTrees.withPinnedParent(rootfs, File(project, "$id.jsonl")) { transcript ->
-                Files.exists(transcript.toPath(), NOFOLLOW_LINKS) && Transcripts.delete(transcript.parentFile!!, id)
-            }
-            if (removed == true) {
-                FileTrees.withPinnedParent(rootfs, project) { directory ->
-                    try {
-                        Files.deleteIfExists(directory.toPath())
-                    } catch (_: DirectoryNotEmptyException) {
-                        // Other transcripts may share this project.
+        val cwd = conversationFolder(home, id)
+        val projects = listOf(cwd, home).map { ".claude/projects/${Transcripts.projectKey(it)}" }
+        FileTrees.withGuestHome(rootfs, home) { directory ->
+            fun remove(working: () -> Boolean) {
+                for (project in projects) {
+                    val removed = directory.withParent("$project/$id.jsonl") { transcript ->
+                        val entry = FileTrees.entryAttributes(transcript) ?: return@withParent false
+                        if (entry.isDirectory) throw IOException("Transcript is a directory: $id.jsonl")
+                        val sidecar = File(transcript.parentFile!!, id)
+                        FileTrees.withDeletion(transcript) { removeTranscript ->
+                            FileTrees.withDeletion(sidecar) { removeSidecar ->
+                                working()
+                                removeSidecar()
+                                removeTranscript()
+                            }
+                        }
+                        true
+                    }
+                    if (removed == true) {
+                        // The transcript is already gone. Empty-project cleanup is best-effort.
+                        runCatching { directory.withParent(project) { Files.deleteIfExists(it.toPath()) } }
+                        return
                     }
                 }
-                return
+                working()
             }
+            val visited = directory.withParent(cwd.removePrefix("$home/")) { folder ->
+                FileTrees.withDeletion(folder, ::remove)
+            }
+            if (visited == null) remove { false }
         }
     }
 
