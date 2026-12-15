@@ -143,7 +143,9 @@ class LinuxEnvironment(
         }
     }
 
-    private val leftovers: List<File> get() = listOf(File(context.cacheDir, DOWNLOADS)) + installer.leftovers()
+    // The restore's copy is left only if the app was stopped during one.
+    private val leftovers: List<File>
+        get() = listOf(File(context.cacheDir, DOWNLOADS), File(context.cacheDir, RESTORE_COPY)) + installer.leftovers()
 
     fun diskUsage(): DiskUsage = DiskUsage.measure(installer.rootfsDir, leftovers, context.filesDir)
 
@@ -198,7 +200,7 @@ class LinuxEnvironment(
         }
         return input.use {
             it.awaitStart()
-            val copy = File(context.cacheDir, "restore.tar.gz")
+            val copy = File(context.cacheDir, RESTORE_COPY)
             HomeBackup.restore(it, copy, { command -> start(command, mergeErrors = false, during) }, checking, progress)
         }
     }
@@ -372,6 +374,7 @@ class LinuxEnvironment(
         }
 
         private const val DOWNLOADS = "downloads"
+        private const val RESTORE_COPY = "restore.tar.gz"
 
         private val GUEST_TOOLS = listOf("pagurus-bench", "pagurus-desktop", "pagurus-selftest")
 

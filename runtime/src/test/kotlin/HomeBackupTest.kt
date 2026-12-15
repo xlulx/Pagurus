@@ -25,7 +25,7 @@ class HomeBackupTest {
     @get:Rule val tmp = TemporaryFolder()
 
     private fun start(command: List<String>, home: File): Process =
-        ProcessBuilder(command).also { it.environment()["HOME"] = home.path }.start()
+        ProcessBuilder(ProotCommand.UMASK_WRAPPER + command).also { it.environment()["HOME"] = home.path }.start()
 
     private fun write(file: File, text: String) = file.apply { parentFile!!.mkdirs(); writeText(text) }
 
@@ -159,15 +159,20 @@ class HomeBackupTest {
     }
 
     @Test
-    fun `not an archive is an error with tar's words, and nothing is extracted`() {
+    fun `not a gzip file, or not an archive inside one, is an error and nothing is extracted`() {
         val home = tmp.newFolder("home")
-        try {
-            restore("not a backup".toByteArray(), home)
-            fail()
-        } catch (e: IOException) {
-            assertTrue(e.message!!, e.message!!.isNotBlank())
+        val text = "not a backup".toByteArray()
+        val gzipped = ByteArrayOutputStream().also { GzipCompressorOutputStream(it).use { gz -> gz.write(text) } }
+        for (file in listOf(text, gzipped.toByteArray())) {
+            try {
+                restore(file, home)
+                fail()
+            } catch (e: IOException) {
+                assertTrue(e.message!!, e.message!!.isNotBlank())
+            }
         }
         assertEquals(listOf(HomeBackup.CHECK_COMMAND), started)
+        assertEquals(0, home.list()!!.size)
     }
 
     @Test
@@ -188,14 +193,14 @@ class HomeBackupTest {
     }
 
     @Test
-    fun `a backup that fails after all of it was read changes nothing`() {
+    fun `a backup that breaks off in its last byte changes nothing`() {
         val home = tmp.newFolder("home")
         write(File(home, "notes"), "from the backup")
         val archive = backUp(home)
         write(File(home, "notes"), "changed since")
 
         try {
-            restore(archive, home, breaking(archive, archive.size))
+            restore(archive, home, breaking(archive, archive.size - 1))
             fail()
         } catch (e: IOException) {
             assertEquals("The backup stopped arriving for 60 s.", e.message)
@@ -247,14 +252,29 @@ class HomeBackupTest {
     }
 
     @Test
-    fun `tar ending before it read all of the backup is an error`() {
-        val tar = ProcessBuilder("/bin/sh", "-c", "exec 0<&-; exit 0").start()
+    fun `an archive tar stops reading before its end is checked to its end`() {
+        val source = tmp.newFolder("source")
+        write(File(source, "notes"), "from the backup")
+        val home = tmp.newFolder("home")
+        write(File(home, "notes"), "changed since")
+        // A large blocking factor pads the archive past where tar stops reading it.
+        val tar = ProcessBuilder("tar", "--create", "--gzip", "--blocking-factor=2048", "--file=-", "-C", source.path, ".")
+            .start()
+        val archive = tar.inputStream.readBytes()
+        assertEquals(0, tar.waitFor())
+        val damaged = archive.copyOf().also { it[it.size - 6] = (it[it.size - 6] + 1).toByte() }
+
         try {
-            HomeBackup.feed(tar, ByteArrayInputStream(ByteArray(1 shl 20)))
+            restore(damaged, home)
             fail()
         } catch (e: IOException) {
-            assertEquals("tar ended before it read all of the backup.", e.message)
+            assertTrue(e.message!!, e.message!!.isNotBlank())
         }
+        assertEquals("changed since", File(home, "notes").readText())
+        assertEquals(listOf(HomeBackup.CHECK_COMMAND), started)
+
+        assertEquals(archive.size.toLong(), restore(archive, home))
+        assertEquals("from the backup", File(home, "notes").readText())
     }
 
     @Test

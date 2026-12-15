@@ -5,6 +5,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.time.LocalDate
+import java.util.zip.GZIPInputStream
 
 /**
  * The agent's sign-in stays out of backups, which may end up in shared storage or a cloud. A restore deletes nothing,
@@ -20,7 +21,8 @@ object HomeBackup {
         "cd \"\$HOME\" && exec tar --create --gzip --file=- --exclude=.claude/.credentials.json --warning=no-file-changed .",
     )
 
-    val CHECK_COMMAND = listOf("/bin/sh", "-c", "exec tar --list --gzip --file=- >/dev/null")
+    /** Reads the archive the app has already decompressed: tar can stop before gzip checks the stream's end. */
+    val CHECK_COMMAND = listOf("/bin/sh", "-c", "exec tar --list --file=- >/dev/null")
 
     val RESTORE_COMMAND = listOf(
         "/bin/sh", "-c",
@@ -47,17 +49,41 @@ object HomeBackup {
         checking: (Long) -> Unit = {},
         progress: (Long) -> Unit = {},
     ): Long = try {
-        copy.outputStream().use { kept -> feed(start(CHECK_COMMAND), Tee(input, kept), checking) }
+        val read = copy.outputStream().use { kept ->
+            val tee = Tee(input, kept, checking)
+            val archive = GZIPInputStream(tee, 1 shl 16)
+            feed(start(CHECK_COMMAND), archive)
+            // tar stops at the archive's end; gzip checks the stream's CRC and length only once all of it is read.
+            val rest = ByteArray(1 shl 16)
+            while (archive.read(rest) >= 0) continue
+            tee.total
+        }
         copy.inputStream().use { feed(start(RESTORE_COMMAND), it, progress) }
+        read
     } finally {
         copy.delete()
     }
 
-    private class Tee(private val input: InputStream, private val output: OutputStream) : InputStream() {
-        override fun read(): Int = error("unused")
+    private class Tee(
+        private val input: InputStream,
+        private val output: OutputStream,
+        private val progress: (Long) -> Unit,
+    ) : InputStream() {
+        var total = 0L
+            private set
 
-        override fun read(b: ByteArray, off: Int, len: Int): Int =
-            input.read(b, off, len).also { if (it > 0) output.write(b, off, it) }
+        override fun read(): Int {
+            val one = ByteArray(1)
+            return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int = input.read(b, off, len).also {
+            if (it > 0) {
+                output.write(b, off, it)
+                total += it
+                progress(total)
+            }
+        }
     }
 
     internal fun feed(process: Process, input: InputStream, progress: (Long) -> Unit = {}): Long {
@@ -77,7 +103,6 @@ object HomeBackup {
         }
         output.join(JOIN_MILLIS)
         finish(process, errors, okExits = setOf(0))
-        if (bytes < 0) throw IOException("tar ended before it read all of the backup.")
         return bytes
     }
 
