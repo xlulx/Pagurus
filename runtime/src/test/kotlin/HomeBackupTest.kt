@@ -270,6 +270,43 @@ class HomeBackupTest {
     }
 
     @Test
+    fun `a stage stopped while it was being made is cleared by the next restore`() {
+        val home = tmp.newFolder("home")
+        write(File(home, "notes"), "from the backup")
+        val archive = backUp(home)
+        val id = "0123abcd-0000-4000-8000-0123456789ab"
+        val building = File(tmp.root, "stage-$id")
+        write(File(building, "id"), "")
+        stage.mark.writeText(id)
+        val other = tmp.newFolder("other")
+
+        restore(archive, other)
+
+        assertEquals("from the backup", File(other, "notes").readText())
+        assertFalse(building.exists())
+        assertFalse(stage.file.exists())
+    }
+
+    @Test
+    fun `clearing a stage left behind keeps the modes of files it shares with the home`() {
+        val home = tmp.newFolder("home")
+        write(File(home, "notes"), "from the backup")
+        val archive = backUp(home)
+        val other = tmp.newFolder("other")
+        val kept = write(File(other, "kept"), "read-only")
+        Files.setPosixFilePermissions(kept.toPath(), PosixFilePermissions.fromString("r--r--r--"))
+        File(stage.file, "files").mkdirs()
+        Files.createLink(File(stage.file, "files/kept").toPath(), kept.toPath())
+        stage.mark.writeText("left")
+        File(stage.file, "id").writeText("left")
+
+        restore(archive, other)
+
+        assertEquals("r--r--r--", PosixFilePermissions.toString(Files.getPosixFilePermissions(kept.toPath())))
+        assertFalse(stage.file.exists())
+    }
+
+    @Test
     fun `a folder that cannot be looked into stops the restore before anything changes`() {
         val home = tmp.newFolder("home")
         write(File(home, "notes"), "from the backup")

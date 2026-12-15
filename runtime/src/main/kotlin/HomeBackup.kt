@@ -4,6 +4,8 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.LocalDate
 import java.util.UUID
 
@@ -35,6 +37,7 @@ object HomeBackup {
     fun stage(rootfs: File, mark: File): Stage = Stage(File(rootfs, STAGE), mark, "/$STAGE")
 
     private const val STAGE = ".pagurus-restore"
+    private val ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
     /** Moves each file over the one of the same name; a file is not put where a folder is, as tar would not. */
     private val MERGE = """
@@ -98,7 +101,8 @@ utime(${'$'}home[8], ${'$'}home[9], ".");
 
     /** Removed in Linux, so PRoot also frees what hard links in it hold. The folder is opened, never a link. */
     internal fun cleanCommand(stage: Stage) = listOf(
-        "/bin/sh", "-c", "if [ -d \"\$1\" ] && [ ! -L \"\$1\" ]; then chmod -R u+w \"\$1\"; fi; rm -rf \"\$1\"",
+        "/bin/sh", "-c", "if [ -d \"\$1\" ] && [ ! -L \"\$1\" ]; then " +
+            "find \"\$1\" -type d ! -perm -u+rwx -exec chmod u+rwx {} \\;; fi; rm -rf \"\$1\"",
         "sh", stage.path,
     )
 
@@ -119,6 +123,10 @@ utime(${'$'}home[8], ${'$'}home[9], ".");
 
     /** [start] runs a command in Linux. Returns the bytes read. */
     fun restore(stage: Stage, start: (List<String>) -> Process, input: InputStream, progress: (Long) -> Unit = {}): Long {
+        // Named by the mark's random id, so only a restore that was stopped while preparing made it.
+        stage.mark.takeIf { it.isFile }?.readText()?.takeIf { ID.matches(it) }?.let {
+            FileTrees.deleteRecursively(building(stage, it))
+        }
         if (FileTrees.entryAttributes(stage.file) != null) {
             if (!owned(stage)) throw IOException("${stage.path} is in the way: it was not made by a restore")
             // Left by a restore that was stopped.
@@ -127,10 +135,8 @@ utime(${'$'}home[8], ${'$'}home[9], ".");
         // A mark without its folder names no other folder: one made there later lacks the id.
         val id = UUID.randomUUID().toString()
         stage.mark.writeText(id)
-        if (!stage.file.mkdir()) throw IOException("cannot create ${stage.file}")
+        prepare(stage, id)
         try {
-            stage.id.writeText(id)
-            if (!File(stage.file, "files").mkdir()) throw IOException("cannot create ${stage.files}")
             val bytes = extract(start(extractCommand(stage)), input, progress)
             val merge = start(mergeCommand(stage))
             merge.outputStream.close()
@@ -143,6 +149,23 @@ utime(${'$'}home[8], ${'$'}home[9], ".");
             runCatching { clean(stage, start) }
         }
     }
+
+    /** Fills the folder beside the stage and renames it there, so a stop never leaves a stage without its id. */
+    private fun prepare(stage: Stage, id: String) {
+        val building = building(stage, id)
+        try {
+            if (!building.mkdir()) throw IOException("cannot create $building")
+            File(building, stage.id.name).writeText(id)
+            if (!File(building, "files").mkdir()) throw IOException("cannot create $building/files")
+            Files.move(building.toPath(), stage.file.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (e: Throwable) {
+            runCatching { FileTrees.deleteRecursively(building) }
+            stage.mark.delete()
+            throw e
+        }
+    }
+
+    private fun building(stage: Stage, id: String) = File(stage.file.parentFile, "${stage.file.name}-$id")
 
     private fun owned(stage: Stage): Boolean {
         if (FileTrees.entryAttributes(stage.id)?.isRegularFile != true || !stage.mark.isFile) return false
