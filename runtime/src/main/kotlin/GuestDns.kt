@@ -186,6 +186,16 @@ internal class DnsTracker<N>(
 
     @Volatile private var current: Checked<N>? = null
 
+    /** The network whose servers were written last; until anything is written, what the file holds is unknown. */
+    private var installed: N? = null
+    private var installedKnown = false
+
+    private fun install(network: N?, choice: GuestDns.Choice?) {
+        installed = network
+        installedKnown = true
+        choice?.let(changed)
+    }
+
     fun cached(network: N?, servers: List<String>): GuestDns.Choice? =
         current?.takeIf { it.network == network && it.servers == servers }?.choice
 
@@ -198,15 +208,19 @@ internal class DnsTracker<N>(
      */
     fun lost(network: N) = synchronized(lock) {
         if (current?.network == network) current = null
-        if (latestNetwork == network) {
+        val wasLatest = latestNetwork == network
+        if (wasLatest) {
             latest++
-            changed(GuestDns.NO_NETWORK)
+            latestNetwork = null
         }
+        // Another network's servers, written since, stay.
+        if (installed == network || (!installedKnown && wasLatest)) install(null, GuestDns.NO_NETWORK)
     }
 
-    /** A launch wrote [network]'s servers: a probe still running for another network no longer holds. */
+    /** A launch wrote [network]'s servers, or none: a probe still running for another network no longer holds. */
     fun launched(network: N?) = synchronized(lock) {
-        if (network != null && network != latestNetwork) {
+        install(network, null)
+        if (network == null || network != latestNetwork) {
             latest++
             latestNetwork = network
         }
@@ -219,7 +233,7 @@ internal class DnsTracker<N>(
             latestNetwork = network
             // Published again: a launch on another network may have written its own choice since.
             cached(network, servers)?.let {
-                changed(it)
+                install(network, it)
                 return
             }
             latest
@@ -231,7 +245,7 @@ internal class DnsTracker<N>(
                 synchronized(lock) {
                     if (mine != latest) return@Runnable
                     current = Checked(network, servers, choice)
-                    changed(choice)
+                    install(network, choice)
                 }
             },
         )
