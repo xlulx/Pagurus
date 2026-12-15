@@ -101,8 +101,8 @@ class ProotCommandTest {
     }
 
     @Test
-    fun `resolvConf lists servers, drops zone ids and falls back when empty`() {
-        assertEquals("nameserver 10.0.0.1\nnameserver fe80::1\noptions timeout:2\n", GuestFiles.resolvConf(listOf("10.0.0.1", "fe80::1%wlan0", "10.0.0.1")))
+    fun `resolvConf lists servers, keeps zone ids and falls back when empty`() {
+        assertEquals("nameserver 10.0.0.1\nnameserver fe80::1%7\noptions timeout:2\n", GuestFiles.resolvConf(listOf("10.0.0.1", "fe80::1%7", "10.0.0.1")))
         assertEquals("nameserver 1.1.1.1\nnameserver 8.8.8.8\noptions timeout:2\n", GuestFiles.resolvConf(emptyList()))
     }
 
