@@ -36,6 +36,10 @@ class HomeBackupTest {
         return output.toByteArray()
     }
 
+    private companion object {
+        const val LEFT = "0123abcd-0000-4000-8000-0123456789ab"
+    }
+
     private val stage by lazy { HomeBackup.Stage(File(tmp.root, "stage"), File(tmp.root, "stage-mark")) }
     private val started = mutableListOf<Process>()
 
@@ -218,8 +222,8 @@ class HomeBackupTest {
         val outside = tmp.newFolder("outside")
         write(File(outside, "file"), "outside")
         File(stage.file, "locked").mkdirs()
-        stage.mark.writeText("left")
-        File(stage.file, "id").writeText("left")
+        stage.mark.writeText(LEFT)
+        File(stage.file, "id").writeText(LEFT)
         Files.setPosixFilePermissions(File(stage.file, "locked").toPath(), PosixFilePermissions.fromString("r-x------"))
         Files.createSymbolicLink(File(stage.file, "link").toPath(), outside.toPath())
         val other = tmp.newFolder("other")
@@ -257,7 +261,7 @@ class HomeBackupTest {
         val home = tmp.newFolder("home")
         write(File(home, "notes"), "from the backup")
         val archive = backUp(home)
-        stage.mark.writeText("left")
+        stage.mark.writeText(LEFT)
         write(File(stage.file, "kept"), "someone's")
 
         try {
@@ -270,21 +274,61 @@ class HomeBackupTest {
     }
 
     @Test
-    fun `a stage stopped while it was being made is cleared by the next restore`() {
+    fun `a folder beside the stage that a stopped restore was making or clearing is cleared by the next one`() {
         val home = tmp.newFolder("home")
         write(File(home, "notes"), "from the backup")
         val archive = backUp(home)
-        val id = "0123abcd-0000-4000-8000-0123456789ab"
-        val building = File(tmp.root, "stage-$id")
-        write(File(building, "id"), "")
-        stage.mark.writeText(id)
+        val beside = File(tmp.root, "stage-$LEFT")
+        write(File(beside, "files/half"), "")
+        Files.setPosixFilePermissions(File(beside, "files").toPath(), PosixFilePermissions.fromString("r-x------"))
+        stage.mark.writeText(LEFT)
         val other = tmp.newFolder("other")
 
         restore(archive, other)
 
         assertEquals("from the backup", File(other, "notes").readText())
-        assertFalse(building.exists())
+        assertFalse(beside.exists())
         assertFalse(stage.file.exists())
+    }
+
+    @Test
+    fun `a restore that stops before tar read all of the backup changes nothing`() {
+        val home = tmp.newFolder("home")
+        write(File(home, "notes"), "from the backup")
+        val archive = backUp(home)
+        write(File(home, "notes"), "changed since")
+        val endless = ByteArray(1 shl 20)
+
+        try {
+            HomeBackup.restore(stage, { command ->
+                val tar = command == HomeBackup.extractCommand(stage)
+                start(if (tar) listOf("/bin/sh", "-c", "exec 0<&-; exit 0") else command, home)
+            }, ByteArrayInputStream(archive + endless))
+            fail()
+        } catch (e: IOException) {
+            assertEquals("The restore stopped before it read all of the backup.", e.message)
+        }
+        assertEquals("changed since", File(home, "notes").readText())
+        assertFalse(stage.file.exists())
+    }
+
+    @Test
+    fun `the restore runs no program from the home it restored`() {
+        val home = tmp.newFolder("home")
+        for (name in listOf("rm", "find", "chmod", "perl", "tar", "gzip")) {
+            val program = write(File(home, ".local/bin/$name"), "#!/bin/sh\ntouch \"\$HOME/ran-$name\"\n")
+            Files.setPosixFilePermissions(program.toPath(), PosixFilePermissions.fromString("rwxr-xr-x"))
+        }
+        val archive = backUp(home)
+        val other = tmp.newFolder("other")
+        val path = "$other/.local/bin:" + System.getenv("PATH")
+
+        HomeBackup.restore(stage, { command ->
+            ProcessBuilder(command).also { it.environment() += mapOf("HOME" to other.path, "PATH" to path) }.start()
+        }, ByteArrayInputStream(archive))
+
+        assertTrue(File(other, ".local/bin/rm").exists())
+        assertEquals(listOf(".local"), other.list()!!.toList())
     }
 
     @Test
@@ -297,8 +341,8 @@ class HomeBackupTest {
         Files.setPosixFilePermissions(kept.toPath(), PosixFilePermissions.fromString("r--r--r--"))
         File(stage.file, "files").mkdirs()
         Files.createLink(File(stage.file, "files/kept").toPath(), kept.toPath())
-        stage.mark.writeText("left")
-        File(stage.file, "id").writeText("left")
+        stage.mark.writeText(LEFT)
+        File(stage.file, "id").writeText(LEFT)
 
         restore(archive, other)
 

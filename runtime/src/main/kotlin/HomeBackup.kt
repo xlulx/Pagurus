@@ -26,12 +26,16 @@ object HomeBackup {
 
     /**
      * [file] as the app sees it, at [path] in Linux. A folder found there is removed only if it holds the id that
-     * [mark], kept outside Linux, names: one a restore made. The backup goes into a folder inside it.
+     * [mark], kept outside Linux, names: one a restore made. It is first renamed beside, to a name with that id, so it
+     * stays the restore's while it is cleared. The backup goes into a folder inside it.
      */
     class Stage(val file: File, val mark: File, val path: String = file.path) {
         internal val id = File(file, "id")
         internal val files = "$path/files"
     }
+
+    private fun beside(stage: Stage, id: String) =
+        Stage(File(stage.file.parentFile, "${stage.file.name}-$id"), stage.mark, "${stage.path}-$id")
 
     /** At the top of the rootfs, on the home's file system, so the files move in without being copied. */
     fun stage(rootfs: File, mark: File): Stage = Stage(File(rootfs, STAGE), mark, "/$STAGE")
@@ -62,6 +66,7 @@ sub check {
 # Folders are opened for writing while files move, then given the backup's mode, as tar does. A move that fails
 # gives every folder opened so far its mode back.
 my @opened;
+my ${'$'}old = "${'$'}ARGV[0].old";
 sub merge {
     my (${'$'}from, ${'$'}to) = @_;
     my @st = lstat ${'$'}from;
@@ -75,10 +80,17 @@ sub merge {
             merge(${'$'}f, ${'$'}t);
             next;
         }
-        unlink ${'$'}t if dir(${'$'}f) && (-l ${'$'}t || -e ${'$'}t);
         my ${'$'}mode = dir(${'$'}f) ? (lstat ${'$'}f)[2] & 07777 : undef;
         chmod(${'$'}mode | 0700, ${'$'}f) if defined ${'$'}mode;
-        rename(${'$'}f, ${'$'}t) or die "${'$'}t: ${'$'}!\n";
+        # A folder cannot be renamed over a file: the file is kept aside until the folder is in.
+        my ${'$'}aside = defined ${'$'}mode && lstat ${'$'}t;
+        rename(${'$'}t, ${'$'}old) or die "${'$'}t: ${'$'}!\n" if ${'$'}aside;
+        unless (rename(${'$'}f, ${'$'}t)) {
+            my ${'$'}error = "${'$'}t: ${'$'}!\n";
+            rename(${'$'}old, ${'$'}t) if ${'$'}aside;
+            die ${'$'}error;
+        }
+        unlink ${'$'}old if ${'$'}aside;
         chmod(${'$'}mode, ${'$'}t) if defined ${'$'}mode;
     }
     chmod(${'$'}st[2] & 07777, ${'$'}to);
@@ -95,19 +107,23 @@ chmod(${'$'}home[2] & 07777, ".");
 utime(${'$'}home[8], ${'$'}home[9], ".");
 """.trimIndent()
 
+    // Not the home's own programs: the restore may have just put them there.
+    private const val SYSTEM_PATH = "PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH; "
+
     internal fun extractCommand(stage: Stage) = listOf(
-        "/bin/sh", "-c", "exec tar --extract --gzip --file=- --no-same-owner --directory=\"\$1\"", "sh", stage.files,
+        "/bin/sh", "-c", SYSTEM_PATH + "exec tar --extract --gzip --file=- --no-same-owner --directory=\"\$1\"",
+        "sh", stage.files,
     )
 
     /** Removed in Linux, so PRoot also frees what hard links in it hold. The folder is opened, never a link. */
     internal fun cleanCommand(stage: Stage) = listOf(
-        "/bin/sh", "-c", "if [ -d \"\$1\" ] && [ ! -L \"\$1\" ]; then " +
+        "/bin/sh", "-c", SYSTEM_PATH + "if [ -d \"\$1\" ] && [ ! -L \"\$1\" ]; then " +
             "find \"\$1\" -type d ! -perm -u+rwx -exec chmod u+rwx {} \\;; fi; rm -rf \"\$1\"",
         "sh", stage.path,
     )
 
     internal fun mergeCommand(stage: Stage) =
-        listOf("/bin/sh", "-c", "cd \"\$HOME\" && exec perl -e \"\$1\" \"\$2\"", "sh", MERGE, stage.files)
+        listOf("/bin/sh", "-c", SYSTEM_PATH + "cd \"\$HOME\" && exec perl -e \"\$1\" \"\$2\"", "sh", MERGE, stage.files)
 
     fun fileName(date: LocalDate): String = "pagurus-home-$date.tar.gz"
 
@@ -123,21 +139,18 @@ utime(${'$'}home[8], ${'$'}home[9], ".");
 
     /** [start] runs a command in Linux. Returns the bytes read. */
     fun restore(stage: Stage, start: (List<String>) -> Process, input: InputStream, progress: (Long) -> Unit = {}): Long {
-        // Named by the mark's random id, so only a restore that was stopped while preparing made it.
-        stage.mark.takeIf { it.isFile }?.readText()?.takeIf { ID.matches(it) }?.let {
-            FileTrees.deleteRecursively(building(stage, it))
+        if (FileTrees.entryAttributes(stage.file) != null && !owned(stage)) {
+            throw IOException("${stage.path} is in the way: it was not made by a restore")
         }
-        if (FileTrees.entryAttributes(stage.file) != null) {
-            if (!owned(stage)) throw IOException("${stage.path} is in the way: it was not made by a restore")
-            // Left by a restore that was stopped.
-            clean(stage, start)
-        }
+        // Left by a restore that was stopped.
+        markedId(stage)?.let { discard(stage, it, start) }
         // A mark without its folder names no other folder: one made there later lacks the id.
         val id = UUID.randomUUID().toString()
         stage.mark.writeText(id)
         prepare(stage, id)
         try {
             val bytes = extract(start(extractCommand(stage)), input, progress)
+            if (bytes < 0) throw IOException("The restore stopped before it read all of the backup.")
             val merge = start(mergeCommand(stage))
             merge.outputStream.close()
             val output = Drain(merge.inputStream, "restore-output")
@@ -146,13 +159,13 @@ utime(${'$'}home[8], ${'$'}home[9], ".");
             return bytes
         } finally {
             // One left behind is removed by the next restore.
-            runCatching { clean(stage, start) }
+            runCatching { discard(stage, id, start) }
         }
     }
 
     /** Fills the folder beside the stage and renames it there, so a stop never leaves a stage without its id. */
     private fun prepare(stage: Stage, id: String) {
-        val building = building(stage, id)
+        val building = beside(stage, id).file
         try {
             if (!building.mkdir()) throw IOException("cannot create $building")
             File(building, stage.id.name).writeText(id)
@@ -165,15 +178,26 @@ utime(${'$'}home[8], ${'$'}home[9], ".");
         }
     }
 
-    private fun building(stage: Stage, id: String) = File(stage.file.parentFile, "${stage.file.name}-$id")
+    private fun markedId(stage: Stage): String? = stage.mark.takeIf { it.isFile }?.readText()?.takeIf { ID.matches(it) }
 
     private fun owned(stage: Stage): Boolean {
-        if (FileTrees.entryAttributes(stage.id)?.isRegularFile != true || !stage.mark.isFile) return false
-        val id = stage.mark.readText()
-        return id.isNotEmpty() && stage.id.readText() == id
+        val id = markedId(stage) ?: return false
+        return FileTrees.entryAttributes(stage.id)?.isRegularFile == true && stage.id.readText() == id
+    }
+
+    /** Renames the stage, if it is the restore's, to the name beside it that [id] gives, then clears that name. */
+    private fun discard(stage: Stage, id: String, start: (List<String>) -> Process) {
+        val doomed = beside(stage, id)
+        if (owned(stage)) {
+            if (FileTrees.entryAttributes(doomed.file) != null) clean(doomed, start)
+            Files.move(stage.file.toPath(), doomed.file.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        }
+        clean(doomed, start)
+        stage.mark.delete()
     }
 
     private fun clean(stage: Stage, start: (List<String>) -> Process) {
+        if (FileTrees.entryAttributes(stage.file) == null) return
         runCatching {
             val process = start(cleanCommand(stage))
             process.outputStream.close()
@@ -185,7 +209,6 @@ utime(${'$'}home[8], ${'$'}home[9], ".");
         }
         // Whatever Linux could not remove.
         FileTrees.deleteRecursively(stage.file)
-        stage.mark.delete()
     }
 
     internal fun extract(process: Process, input: InputStream, progress: (Long) -> Unit = {}): Long {
