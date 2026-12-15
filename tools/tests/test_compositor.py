@@ -5,6 +5,7 @@ input socket; and with labwc nested in it, when labwc is installed, typing throu
 
 Run: python3 -m unittest discover -s tools/tests
 """
+import fcntl
 import os
 import select
 import shutil
@@ -164,6 +165,23 @@ class CompositorTest(unittest.TestCase):
             self.assertEqual(self.reader_once(serve, lambda reader: reader == "reader 0"), "reader 0")
         finally:
             stuck.close()
+            serve.terminate()
+            serve.wait(10)
+            serve.stdin.close()
+            serve.stdout.close()
+
+    def test_the_compositor_starts_without_its_typing_socket(self):
+        runtime = self.runtime_dir("run-no-typing")
+        # Another compositor's lock on the typing socket.
+        lock = open(runtime / "pagurus-input.lock", "w")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        serve = subprocess.Popen([str(self.build / "compositor_serve"), str(runtime), "60"], text=True,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        try:
+            self.assertIn("ready", read_lines_until(serve, "ready", 10))
+            self.assertEqual(self.reader_once(serve, lambda reader: True), "reader 0")
+        finally:
+            lock.close()
             serve.terminate()
             serve.wait(10)
             serve.stdin.close()

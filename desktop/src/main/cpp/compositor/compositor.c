@@ -294,9 +294,13 @@ int comp_run(const struct comp_config *config) {
         desktop_source = wl_event_loop_add_fd(loop, desktop_fd, WL_EVENT_READABLE, on_desktop_connect, NULL);
         if (!desktop_source) goto fail;
     }
+    /* Typing is optional: without its socket the screen still starts. */
     if (config->input_socket_name) {
-        if ((input_fd = listen_socket(g_comp.runtime_dir, config->input_socket_name)) < 0) goto fail;
-        if (input_init(loop, input_fd) != 0) goto fail;
+        input_fd = listen_socket(g_comp.runtime_dir, config->input_socket_name);
+        if (input_fd < 0 || input_init(loop, input_fd) != 0) {
+            comp_log("typing is not available");
+            if (input_fd >= 0) close(input_fd);
+        }
         input_fd = -1;
     }
     wl_display_init_shm(g_comp.display);
