@@ -306,6 +306,25 @@ class HomeBackupTest {
     }
 
     @Test
+    fun `only a copy that passed its checks is made ready for, and nothing is ready for one that did not`() {
+        val home = tmp.newFolder("home")
+        val archive = backUp(home.also { write(File(it, "notes"), "x") })
+        val events = mutableListOf<Any>()
+        val run = { command: List<String> -> events.add(command); start(command, home) }
+
+        HomeBackup.restore(ByteArrayInputStream(archive), copy, run, ready = { events += "ready" })
+        assertEquals(HomeBackup.CHECK_COMMANDS + "ready" + listOf(HomeBackup.RESTORE_COMMAND), events)
+
+        events.clear()
+        try {
+            HomeBackup.restore(ByteArrayInputStream(archive.copyOf(archive.size / 2)), copy, run, ready = { events += "ready" })
+            fail()
+        } catch (e: IOException) {
+            assertFalse("ready" in events)
+        }
+    }
+
+    @Test
     fun `backups are named by date`() {
         assertEquals("pagurus-home-2026-12-09.tar.gz", HomeBackup.fileName(LocalDate.of(2026, 12, 9)))
     }

@@ -45,13 +45,15 @@ object HomeBackup {
 
     /**
      * [copy] is outside Linux and removed afterwards; it stops growing while [free] space is below [SPACE_KEPT].
-     * [start] runs a command in Linux. Returns the bytes read.
+     * [start] runs a command in Linux; [ready] is called once the copy has passed its checks, before it is extracted.
+     * Returns the bytes read.
      */
     fun restore(
         input: InputStream,
         copy: File,
         start: (List<String>) -> Process,
         free: () -> Long = { copy.absoluteFile.parentFile!!.usableSpace },
+        ready: () -> Unit = {},
         checking: (Long) -> Unit = {},
         progress: (Long) -> Unit = {},
     ): Long = try {
@@ -66,6 +68,7 @@ object HomeBackup {
             throw e.cause
         }
         for (command in CHECK_COMMANDS) copy.inputStream().use { feed(start(command), it) }
+        ready()
         copy.inputStream().use { feed(start(RESTORE_COMMAND), it, progress) }
         read
     } finally {

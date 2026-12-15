@@ -66,18 +66,18 @@ class LinuxMaintenanceTest {
     }
 
     @Test
-    fun `a backup is opened only once sessions have stopped, so none changes it while it is read`() {
+    fun `Linux stays open while a backup is copied and checked, so one that fails its checks never closes it`() {
         val backup = File(context.cacheDir, "home.tar.gz").apply { writeBytes(ByteArray(1000) { it.toByte() }) }
-        // Opened before, it would still be read; opened after, it is gone.
-        controller.stopSessions = { backup.delete() }
         controller.restoreFrom(Uri.fromFile(backup))
         finish()
-        assertTrue(controller.state.backupOutput, controller.state.backupOutput.contains(backup.path))
+        assertTrue(controller.state.backupOutput, controller.state.backupOutput.startsWith("Failed"))
+        assertEquals(emptyList<Boolean>(), stops)
+        assertFalse(File(context.cacheDir, "restore.tar.gz").exists())
         assertFalse(gate.busy)
     }
 
     @Test
-    fun `a backup kept in Linux is read as a file, since its provider refuses everyone during maintenance`() {
+    fun `a backup kept in Linux is read as a file, before sessions stop`() {
         // Missing, so that the error shows which way it was read.
         val backup = File(context.cacheDir, "kept-home.tar.gz")
         val uri = Uri.parse("content://${context.packageName}.documents/document/b")
@@ -85,8 +85,9 @@ class LinuxMaintenanceTest {
         controller.backupInLinux = { stoppedBefore = stops.size; backup.takeIf { _ -> it == uri } }
         controller.restoreFrom(uri)
         finish()
-        assertEquals(1, stoppedBefore)
+        assertEquals(0, stoppedBefore)
         assertTrue(controller.state.backupOutput, controller.state.backupOutput.contains(backup.path))
+        assertEquals(emptyList<Boolean>(), stops)
         assertFalse(gate.busy)
     }
 
