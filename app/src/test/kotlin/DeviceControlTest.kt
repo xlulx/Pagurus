@@ -204,6 +204,21 @@ class DeviceControlTest {
     }
 
     @Test
+    fun `off, on and off again while connecting, wireless debugging is still turned off`() {
+        val control = control(paired = true)
+        control.setEnabled(true)
+        link.connecting = {
+            link.connecting = {}
+            control.setEnabled(true)
+            control.forget()
+            control.setEnabled(false)
+        }
+        control.setEnabled(false)
+        assertFalse(control.state.value.enabled)
+        assertEquals(listOf(Device.WIRELESS_DEBUGGING_OFF), link.commands)
+    }
+
+    @Test
     fun `turned on again before wireless debugging is turned off, it stays on`() {
         val control = control(paired = true)
         control.setEnabled(true)

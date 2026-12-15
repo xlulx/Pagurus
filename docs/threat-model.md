@@ -80,7 +80,7 @@ A lost or stolen unlocked device, and Android or adb bugs, are out of scope.
   that may have reached the device is not sent again: if the connection
   breaks after sending, the agent is told it may have run.
 - **Turning off** also turns wireless debugging off, when the device can
-  still be reached and device control has not been turned on again since. Turning off or forgetting also ends a pairing in
+  still be reached and device control is still off when it is sent. Turning off or forgetting also ends a pairing in
   progress: its notification closes, and a code typed later pairs nothing. A
   code goes only to the pairing dialog it was asked for.
 - **The agent is told** what device control can do, to ask before

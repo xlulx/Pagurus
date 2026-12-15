@@ -74,19 +74,18 @@ class DeviceControl(
 
     /** The caller makes sure notifications are allowed first: pairing needs them. */
     fun setEnabled(on: Boolean) {
-        val off = synchronized(this) {
+        synchronized(this) {
             if (on == state.value.enabled) return
             if (!on) {
                 attempt++
                 grant++
             }
             mutableState.update { it.copy(enabled = on, message = null) }
-            grant
         }
         if (!on && state.value.paired) {
-            // Best effort: wireless debugging may already be off, or the device on another network. Dropped if device
-            // control is turned on again first.
-            val stillOff = { synchronized(this) { grant == off && !state.value.enabled } }
+            // Best effort: wireless debugging may already be off, or the device on another network. Held back while
+            // device control is on again, but sent if it is turned off once more: that one may not reach the device.
+            val stillOff = { !state.value.enabled }
             scope.launch { runCatching { link.findConnect()?.let { link.run(it, Device.WIRELESS_DEBUGGING_OFF, stillOff) } } }
         }
     }
