@@ -218,7 +218,6 @@ setup() {
   write "$config/labwc/autostart" <<EOF
 swaybg -m fill -i "$wallpaper" >/dev/null 2>&1 &
 lxqt-panel >/dev/null 2>&1 &
-pagurus-desktop scale >/dev/null 2>&1 &
 EOF
   write "$config/labwc/rc.xml" <<'EOF'
 <?xml version="1.0"?>
@@ -413,7 +412,7 @@ desktop_display() {
   printf '%s\n' "$name"
 }
 
-# So that the autostart does not set a scale older than a given one.
+# So that startup does not set a scale older than a given one.
 lock_scale() {
   mkdir -p "$(dirname "$kept_scale")" 2>/dev/null && exec 9>>"$kept_scale.lock" && flock 9
 } 2>/dev/null
@@ -423,18 +422,22 @@ scale() {
   [[ ${1:-} == --now ]] && { now=1; shift; }
   local factor=${1:-}
   if [[ -n $factor ]]; then
-    lock_scale
+    lock_scale || die "the scale could not be saved"
     if [[ $factor == auto ]]; then
       rm -f "$kept_scale" || die "the scale could not be saved"
       factor=
     else
       [[ $factor =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "not a scale: $factor"
-      { mkdir -p "$(dirname "$kept_scale")" && printf '%s\n' "$factor" >"$kept_scale"; } ||
+      local temp
+      temp=$(mktemp "$kept_scale.XXXXXX") || die "the scale could not be saved"
+      if ! printf '%s\n' "$factor" >"$temp" || ! mv -fT -- "$temp" "$kept_scale"; then
+        rm -f -- "$temp"
         die "the scale could not be saved"
+      fi
     fi
     ((now)) || return 0
   else
-    # In the desktop's autostart: the kept one.
+    # At desktop startup: the kept one.
     starting=1
   fi
   local display
@@ -449,7 +452,7 @@ scale() {
     while mode=$(current_mode) && [[ $mode == 1280x720 ]]; do
       sleep 0.5
     done
-    lock_scale
+    lock_scale || die "the scale could not be saved"
     factor=$(cat "$kept_scale" 2>/dev/null)
   else
     mode=$(current_mode)
@@ -501,7 +504,7 @@ forget_ready() { [[ -z ${XDG_RUNTIME_DIR:-} ]] || rm -f "$XDG_RUNTIME_DIR/$READY
 # In the desktop's D-Bus session: labwc, until it ends or the input closes.
 session() {
   forget_ready
-  labwc </dev/null &
+  labwc -s "pagurus-desktop scale" </dev/null &
   local labwc=$!
   # A background job's standard input is /dev/null; fd 3 keeps the real one.
   exec 3<&0

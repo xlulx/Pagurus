@@ -81,7 +81,7 @@ class DesktopScriptTest(unittest.TestCase):
         menu = (config / "labwc/menu.xml").read_text()
         self.assertIn('command="qterminal"', menu)
         self.assertNotIn("Exit", menu)
-        self.assertIn("pagurus-desktop scale >/dev/null 2>&1 &", (config / "labwc/autostart").read_text())
+        self.assertNotIn("pagurus-desktop scale", (config / "labwc/autostart").read_text())
         theme = self.home / ".local/share/themes/Pagurus/labwc"
         for name in ["themerc", "close-active.svg", "close_hover-inactive.svg", "iconify-active.svg",
                      "max-inactive.svg", "max_toggled-active.svg"]:
@@ -123,7 +123,7 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("*.bak", result.stdout)
         self.assertEqual((config / "labwc/autostart.bak").read_text(), "mine\n")
-        self.assertIn("pagurus-desktop scale", (config / "labwc/autostart").read_text())
+        self.assertNotIn("pagurus-desktop scale", (config / "labwc/autostart").read_text())
         self.assertIn("theme=Pagurus", (config / "lxqt/lxqt.conf").read_text())
         self.assertTrue((config / "glib-2.0/settings/keyfile.bak").is_file())
 
@@ -190,6 +190,22 @@ class DesktopScriptTest(unittest.TestCase):
         result = self.run_script("scale", "2")
         self.assertEqual(result.returncode, 1)
         self.assertIn("could not be saved", result.stderr)
+
+    def test_failed_scale_replacement_preserves_previous_setting(self):
+        self.assertEqual(self.run_script("scale", "1.5").returncode, 0)
+        self.fake("mv", "exit 1")
+        self.assertNotEqual(self.run_script("scale", "2").returncode, 0)
+        self.assertEqual(self.run_script("status").stdout, "installed 1.5\n")
+
+    def test_startup_sets_scale_even_with_custom_autostart(self):
+        self.run_script("setup")
+        autostart = self.home / ".config/labwc/autostart"
+        autostart.write_text("mine\n")
+        self.fake("labwc", 'printf "%s\n" "$@" >> "$LOG"')
+        with self.session() as session:
+            self.assertEqual(session.wait(timeout=10), 0)
+        self.assertEqual(self.logged(), "-s\npagurus-desktop scale\n")
+        self.assertEqual(autostart.read_text(), "mine\n")
 
     def test_a_given_scale_is_kept_for_the_next_start(self):
         result = self.run_script("scale", "2")
