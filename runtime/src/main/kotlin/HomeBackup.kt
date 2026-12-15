@@ -1,5 +1,6 @@
 package io.github.xlulx.pagurus.runtime
 
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -8,31 +9,43 @@ import java.time.LocalDate
 /**
  * The agent's sign-in stays out of backups, which may end up in shared storage or a cloud. A restore deletes nothing,
  * and tar keeps it inside the home folder: it skips names with "..", and links in the archive cannot lead later members
- * out. It extracts into a folder beside the home first and moves the files in only once the whole backup has been
- * read, so a backup that breaks off changes nothing.
+ * out. It extracts into a [Stage] outside the home, and moves the files in only once the whole backup has been read
+ * and tar has ended well, so a backup that breaks off changes nothing.
  */
 object HomeBackup {
     const val MIME_TYPE = "application/gzip"
 
-    private const val STAGE = ".pagurus-restore.*"
-
     val BACKUP_COMMAND = listOf(
         "/bin/sh", "-c",
-        "cd \"\$HOME\" && exec tar --create --gzip --file=- --exclude=.claude/.credentials.json --exclude='$STAGE' --warning=no-file-changed .",
+        "cd \"\$HOME\" && exec tar --create --gzip --file=- --exclude=.claude/.credentials.json --warning=no-file-changed .",
     )
+
+    /** [file] as the app sees it, at [path] in Linux. Its own: emptied before and after a restore. */
+    class Stage(val file: File, val path: String = file.path)
+
+    /** At the top of the rootfs, on the home's file system, so the files move in without being copied. */
+    fun stage(rootfs: File): Stage = Stage(File(rootfs, STAGE), "/$STAGE")
+
+    private const val STAGE = ".pagurus-restore"
 
     /** Moves each file over the one of the same name; a file is not put where a folder is, as tar would not. */
     private val MERGE = """
 use strict;
 sub names { my ${'$'}d = shift; opendir(my ${'$'}h, ${'$'}d) or die "${'$'}d: ${'$'}!\n"; my @n = grep { ${'$'}_ ne "." && ${'$'}_ ne ".." } readdir ${'$'}h; closedir ${'$'}h; @n }
 sub dir { -d ${'$'}_[0] && !-l ${'$'}_[0] }
+# Everything is looked at before anything moves: a path that cannot be looked at stops the restore here.
 sub check {
     my (${'$'}from, ${'$'}to) = @_;
     die "${'$'}to: not writable\n" unless -w ${'$'}to || -o ${'$'}to;
     for my ${'$'}n (names(${'$'}from)) {
-        next unless dir("${'$'}to/${'$'}n");
-        die "${'$'}to/${'$'}n: a directory is in the way\n" unless dir("${'$'}from/${'$'}n");
-        check("${'$'}from/${'$'}n", "${'$'}to/${'$'}n");
+        my ${'$'}t = "${'$'}to/${'$'}n";
+        unless (lstat ${'$'}t) {
+            next if ${'$'}!{ENOENT};
+            die "${'$'}t: ${'$'}!\n";
+        }
+        next unless -d _;
+        die "${'$'}t: a directory is in the way\n" unless dir("${'$'}from/${'$'}n");
+        check("${'$'}from/${'$'}n", ${'$'}t);
     }
 }
 # Folders are opened for writing while files move, then given the backup's mode, as tar does.
@@ -63,18 +76,12 @@ chmod(${'$'}home[2] & 07777, ".");
 utime(${'$'}home[8], ${'$'}home[9], ".");
 """.trimIndent()
 
-    private val RESTORE_SCRIPT = """
-cd "${'$'}HOME" || exit 1
-# Left by a restore that was killed.
-chmod -R u+w .pagurus-restore.* 2>/dev/null; rm -rf .pagurus-restore.*
-stage=${'$'}(mktemp -d .pagurus-restore.XXXXXX) || exit 1
-trap 'chmod -R u+w "${'$'}stage" 2>/dev/null; rm -rf "${'$'}stage"' EXIT
-trap 'exit 1' HUP INT TERM
-tar --extract --gzip --file=- --no-same-owner --directory="${'$'}stage" || exit 1
-perl -e "${'$'}1" "${'$'}stage"
-""".trimIndent()
+    internal fun extractCommand(stage: Stage) = listOf(
+        "/bin/sh", "-c", "exec tar --extract --gzip --file=- --no-same-owner --directory=\"\$1\"", "sh", stage.path,
+    )
 
-    val RESTORE_COMMAND = listOf("/bin/sh", "-c", RESTORE_SCRIPT, "sh", MERGE)
+    internal fun mergeCommand(stage: Stage) =
+        listOf("/bin/sh", "-c", "cd \"\$HOME\" && exec perl -e \"\$1\" \"\$2\"", "sh", MERGE, stage.path)
 
     fun fileName(date: LocalDate): String = "pagurus-home-$date.tar.gz"
 
@@ -88,7 +95,25 @@ perl -e "${'$'}1" "${'$'}stage"
         return bytes
     }
 
-    fun restore(process: Process, input: InputStream, progress: (Long) -> Unit = {}): Long {
+    /** [start] runs a command in Linux. Returns the bytes read. */
+    fun restore(stage: Stage, start: (List<String>) -> Process, input: InputStream, progress: (Long) -> Unit = {}): Long {
+        // Left by a restore that was stopped.
+        FileTrees.deleteRecursively(stage.file)
+        if (!stage.file.mkdir()) throw IOException("cannot create ${stage.file}")
+        try {
+            val bytes = extract(start(extractCommand(stage)), input, progress)
+            val merge = start(mergeCommand(stage))
+            merge.outputStream.close()
+            val output = Drain(merge.inputStream, "restore-output")
+            finish(merge, Drain(merge.errorStream, "restore-errors"), okExits = setOf(0))
+            output.join(JOIN_MILLIS)
+            return bytes
+        } finally {
+            FileTrees.deleteRecursively(stage.file)
+        }
+    }
+
+    internal fun extract(process: Process, input: InputStream, progress: (Long) -> Unit = {}): Long {
         val errors = Drain(process.errorStream, "restore-errors")
         val output = Drain(process.inputStream, "restore-output")
         val bytes = try {

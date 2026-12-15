@@ -14,6 +14,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.attribute.PosixFilePermissions
@@ -35,8 +36,11 @@ class HomeBackupTest {
         return output.toByteArray()
     }
 
-    private fun restore(archive: ByteArray, home: File) =
-        HomeBackup.restore(start(HomeBackup.RESTORE_COMMAND, home), ByteArrayInputStream(archive))
+    private val stage by lazy { HomeBackup.Stage(File(tmp.root, "stage")) }
+    private val started = mutableListOf<Process>()
+
+    private fun restore(archive: ByteArray, home: File, input: InputStream = ByteArrayInputStream(archive)) =
+        HomeBackup.restore(stage, { start(it, home).also { p -> started += p } }, input)
 
     @Test
     fun `a backup restores the home folder, without the agent's sign-in`() {
@@ -51,9 +55,7 @@ class HomeBackupTest {
         val archive = backUp(home)
         val other = tmp.newFolder("other")
         val progress = mutableListOf<Long>()
-        val read = HomeBackup.restore(start(HomeBackup.RESTORE_COMMAND, other), ByteArrayInputStream(archive)) {
-            progress += it
-        }
+        val read = HomeBackup.restore(stage, { start(it, other) }, ByteArrayInputStream(archive)) { progress += it }
 
         assertEquals(archive.size.toLong(), read)
         assertEquals(archive.size.toLong(), progress.last())
@@ -178,25 +180,91 @@ class HomeBackupTest {
             write(File(it, "notes"), "x")
             write(File(it, "random"), java.util.Random(1).let { r -> (1..400_000).map { 'a' + r.nextInt(26) }.joinToString("") })
         })
-        val process = start(HomeBackup.RESTORE_COMMAND, home)
-        val breaking = object : java.io.InputStream() {
-            var given = 0
-            override fun read(): Int = error("unused")
-            override fun read(b: ByteArray, off: Int, len: Int): Int {
-                if (given > 0) throw IOException("The backup stopped arriving for 60 s.")
-                given = minOf(len, archive.size / 2)
-                System.arraycopy(archive, 0, b, off, given)
-                return given
-            }
-        }
         try {
-            HomeBackup.restore(process, breaking)
+            restore(archive, home, breaking(archive, archive.size / 2))
             fail()
         } catch (e: IOException) {
             assertEquals("The backup stopped arriving for 60 s.", e.message)
         }
-        assertFalse(process.isAlive)
+        assertEquals(1, started.size)
+        assertFalse(started.single().isAlive)
         assertEquals("nothing is extracted from a backup that breaks off", 0, home.list()!!.size)
+        assertFalse(stage.file.exists())
+    }
+
+    @Test
+    fun `a backup that fails after all of it was read changes nothing`() {
+        val home = tmp.newFolder("home")
+        write(File(home, "notes"), "from the backup")
+        val archive = backUp(home)
+        write(File(home, "notes"), "changed since")
+
+        try {
+            restore(archive, home, breaking(archive, archive.size))
+            fail()
+        } catch (e: IOException) {
+            assertEquals("The backup stopped arriving for 60 s.", e.message)
+        }
+        assertEquals("changed since", File(home, "notes").readText())
+        assertFalse(stage.file.exists())
+    }
+
+    @Test
+    fun `files named like the stage are kept, and a stage left behind is cleared without following links`() {
+        val home = tmp.newFolder("home")
+        write(File(home, ".pagurus-restore.old"), "mine")
+        write(File(home, "project/.pagurus-restore"), "nested")
+        val archive = backUp(home)
+        val outside = tmp.newFolder("outside")
+        write(File(outside, "file"), "outside")
+        File(stage.file, "locked").mkdirs()
+        Files.setPosixFilePermissions(File(stage.file, "locked").toPath(), PosixFilePermissions.fromString("r-x------"))
+        Files.createSymbolicLink(File(stage.file, "link").toPath(), outside.toPath())
+        val other = tmp.newFolder("other")
+
+        restore(archive, other)
+
+        assertEquals("mine", File(other, ".pagurus-restore.old").readText())
+        assertEquals("nested", File(other, "project/.pagurus-restore").readText())
+        assertEquals("outside", File(outside, "file").readText())
+        assertFalse(stage.file.exists())
+    }
+
+    @Test
+    fun `a folder that cannot be looked into stops the restore before anything changes`() {
+        val home = tmp.newFolder("home")
+        write(File(home, "notes"), "from the backup")
+        write(File(home, "box/item"), "a file")
+        val archive = backUp(home)
+        write(File(home, "notes"), "changed since")
+        File(home, "box/item").delete()
+        File(home, "box/item").mkdir()
+        val box = File(home, "box").toPath()
+        Files.setPosixFilePermissions(box, PosixFilePermissions.fromString("rw-------"))
+
+        try {
+            restore(archive, home)
+            fail()
+        } catch (e: IOException) {
+            assertTrue(e.message!!, e.message!!.startsWith("./box/item: "))
+        } finally {
+            val mode = PosixFilePermissions.toString(Files.getPosixFilePermissions(box))
+            Files.setPosixFilePermissions(box, PosixFilePermissions.fromString("rwx------"))
+            assertEquals("rw-------", mode)
+        }
+        assertEquals("changed since", File(home, "notes").readText())
+    }
+
+    private fun breaking(archive: ByteArray, upTo: Int) = object : InputStream() {
+        var given = 0
+        override fun read(): Int = error("unused")
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (given == upTo) throw IOException("The backup stopped arriving for 60 s.")
+            val n = minOf(len, upTo - given)
+            System.arraycopy(archive, given, b, off, n)
+            given += n
+            return n
+        }
     }
 
     @Test
