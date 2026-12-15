@@ -101,6 +101,11 @@ A lost or stolen unlocked device, and Android or adb bugs, are out of scope.
   proot is not a security boundary: a process there that sets out to read the
   key from the app's private files may manage to (threat 2). The key is
   simply not where tools look for one.
+- What is typed on the desktop with the on-screen keyboard, passwords
+  included, goes through `pagurus-input`, a program in the Linux
+  environment, on its way to the window it is typed into. A program there
+  that sets out to read it may manage to, as it may read anything else in
+  the environment: install only programs you trust.
 - Android keeps the pairing until the user removes it in Wireless debugging
   (or it goes unused for 7 days); "Forget pairing" only deletes the app's
   side.
