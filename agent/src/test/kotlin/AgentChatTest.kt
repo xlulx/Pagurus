@@ -141,6 +141,44 @@ class AgentChatTest {
     }
 
     @Test
+    fun `buffered replies are delivered before the chat starts its next process`() {
+        var starts = 0
+        val harness = object : AgentHarness by ClaudeCode {
+            override fun startChat(shell: GuestShell, options: ChatOptions, onEvent: (AgentEvent) -> Unit): AgentConnection {
+                val first = ++starts == 1
+                if (!first) assertEquals("previous", options.resume)
+                return object : AgentConnection {
+                    override var isRunning = true
+                    override fun send(text: String) {
+                        onEvent(AgentEvent.UserReplayed(text))
+                        isRunning = false
+                    }
+                    override fun awaitExit(timeoutMs: Long): Boolean {
+                        onEvent(AgentEvent.SessionStarted("previous", null, null, null, null))
+                        onEvent(AgentEvent.AssistantMessage("reply", listOf(Block.Text("last reply")), null))
+                        onEvent(AgentEvent.Exited(0, emptyList()))
+                        return true
+                    }
+                    override fun allow(request: AgentEvent.PermissionRequest, forSession: Boolean) = Unit
+                    override fun deny(request: AgentEvent.PermissionRequest, reason: String?) = Unit
+                    override fun interrupt() = Unit
+                    override fun setPermissionMode(mode: PermissionMode) = Unit
+                    override fun setModel(model: String?) = Unit
+                    override fun close() = Unit
+                }
+            }
+        }
+        val chat = AgentChat({ error("unused") }, harness = harness)
+        chat.send("first")
+        chat.drain()
+        chat.send("second")
+        chat.drain()
+        assertEquals(2, starts)
+        assertEquals(listOf("last reply"), chat.state.items.filterIsInstance<ChatItem.AssistantText>().map { it.text })
+        assertTrue(chat.state.queued.isEmpty())
+    }
+
+    @Test
     fun `idle cleanup queued while a replacement starts closes only the old session`() {
         val starting = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)

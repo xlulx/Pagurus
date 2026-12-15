@@ -313,7 +313,7 @@ data class ChatState(
         }
     }
 
-    internal fun processEnded(): ChatState = finishStreaming().allDelivered().copy(
+    private fun processEnded(): ChatState = finishStreaming().allDelivered().copy(
         working = preparing.isNotEmpty(),
         turnRunning = false,
         permissions = emptyList(),

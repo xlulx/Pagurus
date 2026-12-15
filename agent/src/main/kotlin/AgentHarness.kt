@@ -54,7 +54,8 @@ interface AgentConnection {
 
     fun close()
 
-    fun awaitExit(timeoutMs: Long)
+    /** True once the reader has delivered its final event. */
+    fun awaitExit(timeoutMs: Long): Boolean
 }
 
 interface AgentSignIn {

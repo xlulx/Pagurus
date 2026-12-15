@@ -275,7 +275,7 @@ class ChatStateTest {
     fun `a new process acknowledges only messages still being prepared when the old one ended`() {
         val accepted = ChatState().userSent("first").userSent("next")
         val next = accepted.items.last().key
-        val settled = accepted.copy(preparing = setOf(next)).processEnded()
+        val settled = accepted.copy(preparing = setOf(next)).reduce(AgentEvent.Exited(0, emptyList()))
         assertEquals(listOf("next"), settled.queued.map { it.text })
         assertTrue(settled.working)
         val replayed = settled.copy(preparing = emptySet()).reduce(AgentEvent.UserReplayed("next"))

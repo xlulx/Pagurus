@@ -85,7 +85,10 @@ internal class AgentSession private constructor(
         }, "agent-session-close").apply { isDaemon = true }.start()
     }
 
-    override fun awaitExit(timeoutMs: Long) = reader.join(timeoutMs)
+    override fun awaitExit(timeoutMs: Long): Boolean {
+        reader.join(timeoutMs)
+        return !reader.isAlive
+    }
 
     private fun nextRequestId() = "pagurus-${requestIds.incrementAndGet()}"
 

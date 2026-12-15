@@ -63,13 +63,10 @@ class AgentChat(
         }
         io.execute {
             try {
-                var running = synchronized(lock) { session?.takeIf { it.isRunning } }
-                if (running != null && restartForEffort && !wasWorking) {
-                    restart(running)
-                    running = null
-                }
+                val running = synchronized(lock) { session?.takeIf { it.isRunning } }
+                val restart = running != null && restartForEffort && !wasWorking
                 var refused = "${harness.name} did not start"
-                val current = running ?: start(held, key) { refused = it }
+                val current = running?.takeUnless { restart } ?: start(held, key, restart) { refused = it }
                 if (current == null) {
                     preparation?.notSent(refused)
                     return@execute
@@ -164,25 +161,22 @@ class AgentChat(
         io.execute { synchronized(lock) { session }?.close() }
     }
 
-    /** Runs on [io]. */
-    private fun restart(running: AgentConnection) {
-        synchronized(lock) {
-            // Its exit is not news: the conversation goes on in the next process.
-            generation++
-            if (session === running) session = null
-        }
-        running.close()
-        running.awaitExit(RESTART_WAIT_MS)
-    }
-
     /** On failure the message [key] leaves the conversation, and [failed] gets the reason. */
-    private fun start(held: AutoCloseable?, key: String, failed: (String) -> Unit): AgentConnection? {
-        val myGeneration = synchronized(lock) {
-            // The writer can observe process death before the reader delivers Exited.
-            if (session != null) {
-                state = state.processEnded()
-                session = null
+    private fun start(held: AutoCloseable?, key: String, restart: Boolean, failed: (String) -> Unit): AgentConnection? {
+        val (previous, before) = synchronized(lock) { session to generation }
+        if (previous != null) {
+            if (restart) previous.close()
+            // A dead process can still have final messages buffered in stdout.
+            if (!previous.awaitExit(RESTART_WAIT_MS)) {
+                val reason = "Still waiting for ${harness.name} to finish its previous session"
+                update(before) { it.withdrawn(key).failed(reason) }
+                failed(reason)
+                return null
             }
+        }
+        val myGeneration = synchronized(lock) {
+            if (generation != before) return null
+            session = null
             ++generation
         }
         restartForEffort = false

@@ -48,7 +48,7 @@ class AgentHarnessTest {
                 override fun setPermissionMode(mode: PermissionMode) = Unit
                 override fun setModel(model: String?) = Unit
                 override fun close() = Unit
-                override fun awaitExit(timeoutMs: Long) = Unit
+                override fun awaitExit(timeoutMs: Long) = true
             }
         }
     }
