@@ -54,6 +54,14 @@ class DesktopPaneTest {
     }
 
     @Test
+    fun `while it installs the button shows how far it has come`() {
+        show(DesktopUiState(DesktopStatus.NOT_INSTALLED, busy = true, installProgress = 42))
+        compose.onNodeWithText("Installing… 42%").assertExists()
+        compose.onNodeWithText("Install desktop").assertDoesNotExist()
+        compose.onNodeWithText("Open Wayland screen for terminal apps").assertIsNotEnabled()
+    }
+
+    @Test
     fun `installed opens and has settings`() {
         show(DesktopUiState(DesktopStatus.INSTALLED, scale = 2f))
         compose.onNodeWithContentDescription("Stop").assertDoesNotExist()

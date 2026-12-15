@@ -6,13 +6,16 @@ import io.github.xlulx.pagurus.ui.DesktopMessages
 import io.github.xlulx.pagurus.ui.DesktopRun
 import io.github.xlulx.pagurus.ui.DesktopSession
 import io.github.xlulx.pagurus.ui.DesktopStatus
+import io.github.xlulx.pagurus.ui.desktopInstallProgress
 import io.github.xlulx.pagurus.ui.desktopScaleArgument
 import io.github.xlulx.pagurus.ui.parseDesktopStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,6 +40,7 @@ class DesktopControllerTest {
     private var starts = 0
     private var process = FakeProcess()
     private val session = DesktopSession()
+    private var installs = 0
 
     private fun controller(launch: () -> Process = { process }) = DesktopController(
         scope = CoroutineScope(Dispatchers.Unconfined),
@@ -49,10 +53,17 @@ class DesktopControllerTest {
                 else -> DesktopCommandResult(0, "")
             }
         },
+        startInstall = { installs++; process },
         launch = { launches++; launch() },
         prepare = { preparing(); prepared },
         show = { shows++ },
-        messages = DesktopMessages(failed = "could not start", stopped = "stopped", scaleFailed = "no scale", linuxBusy = "busy"),
+        messages = DesktopMessages(
+            failed = "could not start",
+            stopped = "stopped",
+            scaleFailed = "no scale",
+            linuxBusy = "busy",
+            installFailed = "not installed",
+        ),
         session = session,
         io = Dispatchers.Unconfined,
     ).also { it.starting = { starts++ } }
@@ -302,6 +313,139 @@ class DesktopControllerTest {
         reading = { desktop.scale(2f); desktop.forgetStatus() }
         desktop.refresh()
         assertEquals(listOf(listOf("status")), commands)
+    }
+
+    @Test
+    fun `reads install progress`() {
+        assertEquals(42, desktopInstallProgress("progress 42\n"))
+        assertEquals(100, desktopInstallProgress("progress 250"))
+        assertNull(desktopInstallProgress("Unpacking labwc"))
+        assertNull(desktopInstallProgress("progress"))
+    }
+
+    @Test
+    fun `installs in the background with its progress, then reads the status`() {
+        status = "missing auto"
+        val desktop = controller()
+        desktop.refresh()
+        status = "installed auto"
+        process.print("progress 0\nprogress 40\nUnpacking\n")
+        val installing = thread { desktop.install() }
+        waitUntil { desktop.state.installProgress == 40 }
+        assertTrue(desktop.state.busy)
+        assertTrue(session.installing.value)
+        assertEquals(1, starts)
+        process.print("progress 30\n")
+        process.exit(0)
+        installing.join(5_000)
+        // Left open: closing it stops the install.
+        assertFalse(process.inputClosed)
+        assertNull(desktop.state.installProgress)
+        assertEquals(DesktopStatus.INSTALLED, desktop.state.status)
+        assertFalse(desktop.state.busy)
+        waitUntil { !session.installing.value }
+        assertEquals(0, launches)
+    }
+
+    @Test
+    fun `a failed install says why and offers it again`() {
+        status = "missing auto"
+        val desktop = controller()
+        desktop.refresh()
+        process.print("progress 10\nE: Unable to fetch some archives\n")
+        process.exit(1)
+        desktop.install()
+        assertEquals("E: Unable to fetch some archives", desktop.state.message)
+        assertNull(desktop.state.installProgress)
+        assertEquals(DesktopStatus.NOT_INSTALLED, desktop.state.status)
+        waitUntil { !session.installing.value }
+    }
+
+    @Test
+    fun `an install keeps its progress while Linux files change, then says why it failed`() {
+        status = "missing auto"
+        val desktop = controller()
+        desktop.refresh()
+        process.print("progress 20\n")
+        val installing = thread { desktop.install() }
+        waitUntil { desktop.state.installProgress == 20 }
+        desktop.forgetStatus()
+        assertEquals(20, desktop.state.installProgress)
+        process.print("progress 60\nE: Unable to fetch some archives\n")
+        waitUntil { desktop.state.installProgress == 60 }
+        process.exit(1)
+        installing.join(5_000)
+        assertNull(desktop.state.installProgress)
+        assertEquals("E: Unable to fetch some archives", desktop.state.message)
+    }
+
+    @Test
+    fun `Exit stops a running install, and that is no failure to show`() {
+        status = "missing auto"
+        val desktop = controller()
+        desktop.refresh()
+        process.print("progress 20\n")
+        val installing = thread { desktop.install() }
+        waitUntil { desktop.state.installProgress == 20 }
+        session.stop()
+        // proot ignores SIGTERM: pagurus-desktop ends the install once its input closes.
+        assertTrue(process.inputClosed)
+        assertFalse(process.destroyed)
+        process.print("E: Sub-process interrupted\n")
+        process.exit(143)
+        installing.join(5_000)
+        assertNull(desktop.state.message)
+        assertNull(desktop.state.installProgress)
+        assertEquals(DesktopStatus.NOT_INSTALLED, desktop.state.status)
+        waitUntil { !session.installing.value }
+    }
+
+    @Test
+    fun `no install starts while Linux files change`() {
+        val block = session.blockAndStop()
+        val desktop = controller()
+        desktop.install()
+        block.close()
+        assertEquals(0, installs)
+        assertEquals("busy", desktop.state.message)
+        assertFalse(session.installing.value)
+    }
+
+    @Test
+    fun `an install asked for before a stop does not start`() {
+        val before = session.stops
+        session.stop()
+        assertNull(session.install(before) { process })
+        assertFalse(session.installing.value)
+    }
+
+    @Test
+    fun `Linux files change only once a running install has ended`() {
+        val running = session.install { process }
+        assertSame(process, running)
+        val blocked = CountDownLatch(1)
+        thread { session.blockAndStop().close(); blocked.countDown() }
+        waitUntil { process.inputClosed }
+        assertFalse(blocked.await(200, TimeUnit.MILLISECONDS))
+        process.exit(143)
+        assertTrue(blocked.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `an install is held until it has ended, whether or not its output is read`() {
+        session.install { process }
+        assertNull(session.install { FakeProcess() })
+        process.exit(1)
+        waitUntil { !session.installing.value }
+        assertNotNull(session.install { FakeProcess() })
+    }
+
+    @Test
+    fun `an install that prints nothing and fails has a reason`() {
+        process.exit(1)
+        val desktop = controller()
+        desktop.install()
+        assertEquals("not installed", desktop.state.message)
     }
 
     @Test

@@ -35,13 +35,45 @@ class DesktopScriptTest(unittest.TestCase):
         path.write_text(f"#!/bin/bash\n{body}\n")
         path.chmod(0o755)
 
-    def run_script(self, *args, runtime_dir=None, stdin="", display=None):
-        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.home), "LOG": str(self.log)}
+    def env(self, runtime_dir=None, display=None):
+        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.home), "LOG": str(self.log),
+               "AUDIT": str(self.audit)}
         if runtime_dir is not None:
             env["XDG_RUNTIME_DIR"] = str(runtime_dir)
         if display is not None:
             env["WAYLAND_DISPLAY"] = display
-        return subprocess.run(["bash", str(SCRIPT), *args], env=env, input=stdin, capture_output=True, text=True)
+        return env
+
+    def run_script(self, *args, runtime_dir=None, stdin="", display=None):
+        return subprocess.run(["bash", str(SCRIPT), *args], env=self.env(runtime_dir, display), input=stdin,
+                              capture_output=True, text=True)
+
+    def install_for_the_app(self):
+        """Like the app: the standard input stays open while the install runs."""
+        reading, writing = os.pipe()
+        try:
+            return subprocess.run(["bash", str(SCRIPT), "install", "--yes", "--progress"], env=self.env(),
+                                  stdin=reading, capture_output=True, text=True, timeout=30)
+        finally:
+            os.close(reading)
+            os.close(writing)
+
+    def fake_packages(self):
+        self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
+        self.fake("sudo", '"$@"')
+        self.fake("dpkg", '[[ $1 != --audit ]] || exec cat "$AUDIT"; echo "dpkg $*" >> "$LOG"')
+
+    @staticmethod
+    def running(pid):
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        except FileNotFoundError:
+            return False
+
+    @property
+    def audit(self):
+        """What the fake dpkg --audit prints."""
+        return self.root / "audit"
 
     def runtime_with_socket(self, *names):
         runtime = self.root / "run"
@@ -303,14 +335,105 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertEqual(self.run_script("status").stdout, "missing auto\n")
 
     def test_install_does_not_start(self):
-        self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
-        self.fake("sudo", '"$@"')
+        self.fake_packages()
         self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"')
         result = self.run_script("install", "--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.logged().splitlines(), ["apt-get update", "apt-get install -y --no-install-recommends labwc"])
+        self.assertEqual(self.logged().splitlines(), ["apt-get update",
+                                                       "apt-get install -y --no-install-recommends labwc"])
         self.assertIn("Desktop tab", result.stdout)
         self.assertTrue((self.home / ".config/labwc/autostart").is_file())
+
+    def test_install_after_one_that_did_not_finish_sets_up_its_packages_first(self):
+        self.fake_packages()
+        self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"')
+        self.audit.write_text("The following packages are only half configured\n")
+        result = self.run_script("install", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("half set up", result.stdout)
+        self.assertEqual(self.logged().splitlines()[0], "dpkg --configure -a")
+
+    def test_a_failed_repair_still_lets_apt_install(self):
+        self.fake_packages()
+        self.fake("dpkg", '[[ $1 != --audit ]] || exec cat "$AUDIT"; echo "dpkg $*" >> "$LOG"; exit 1')
+        self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"')
+        self.audit.write_text("The following packages are only half configured\n")
+        for args in [("install", "--yes"), ("install", "--yes", "--progress")]:
+            self.log.unlink(missing_ok=True)
+            result = self.install_for_the_app() if "--progress" in args else self.run_script(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.logged().splitlines()[0], "dpkg --configure -a")
+            self.assertTrue(self.logged().splitlines()[-1].startswith("apt-get install"))
+
+    def test_an_installed_desktop_leaves_dpkg_alone(self):
+        self.fake_packages()
+        self.fake("dpkg-query", 'printf installed')
+        self.audit.write_text("The following packages are only half configured\n")
+        result = self.run_script("install", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.logged(), "")
+        self.assertEqual(self.run_script("status").stdout, "installed auto\n")
+
+    def test_install_with_progress_asks_first_without_yes(self):
+        self.fake_packages()
+        self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"')
+        result = self.run_script("install", "--progress", stdin="n\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not installed", result.stderr)
+        self.assertEqual(self.logged(), "")
+        result = self.run_script("install", "--progress", stdin="y\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("apt-get update -q", self.logged())
+
+    def test_install_for_the_app_reports_progress(self):
+        self.fake_packages()
+        self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"\n'
+                             '[[ $* == *install* ]] || exit 0\n'
+                             'printf "%s\\n" "dlstatus:1:0.0000:Retrieving" "dlstatus:3:40.5:Retrieving" Unpacking \\\n'
+                             '  "pmstatus:libc6:arm64:20:Installing" "pmstatus:labwc:100:Installed"')
+        result = self.install_for_the_app()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "The desktop needs 1 packages (about 160 MB to download, 650 MB on disk):", "  labwc",
+            "progress 0", "progress 0", "progress 20", "Unpacking", "progress 60", "progress 100", "progress 100",
+            "The desktop is installed. Open it in the Desktop tab."])
+        self.assertEqual(self.logged().splitlines(), [
+            "apt-get update -q",
+            "apt-get install -y -q --no-install-recommends -o APT::Status-Fd=1 labwc"])
+
+    def test_install_for_the_app_fails_when_apt_does(self):
+        self.fake_packages()
+        self.fake("apt-get", '[[ $* == *install* ]] || exit 0; echo "pmstatus:labwc:50:Installing"; exit 100')
+        result = self.install_for_the_app()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not be installed", result.stderr)
+        self.assertNotIn("progress 100", result.stdout)
+
+    def test_install_for_the_app_ends_with_apt_s_error(self):
+        self.fake_packages()
+        self.fake("apt-get", '[[ $* == *install* ]] || exit 0; echo "E: Unable to fetch labwc" >&2; exit 100')
+        result = self.install_for_the_app()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.splitlines()[-1], "E: Unable to fetch labwc")
+        self.assertEqual(result.stderr, "")
+
+    def test_install_for_the_app_stops_when_its_input_closes(self):
+        self.fake_packages()
+        self.fake("apt-get", '[[ $* == *install* ]] || exit 0; sleep 60 & echo "apt-get $!" >> "$LOG"; wait')
+        install = subprocess.Popen(["bash", str(SCRIPT), "install", "--yes", "--progress"], env=self.env(),
+                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: install.poll() is None and install.kill())
+        deadline = time.monotonic() + 10
+        while "apt-get" not in self.logged():
+            self.assertLess(time.monotonic(), deadline, "apt-get did not start")
+            time.sleep(0.05)
+        install.stdin.close()
+        self.assertNotEqual(install.wait(timeout=10), 0)
+        apt = int(self.logged().split()[-1])
+        deadline = time.monotonic() + 10
+        while self.running(apt):
+            self.assertLess(time.monotonic(), deadline, "apt-get still runs")
+            time.sleep(0.05)
 
     def test_only_the_app_starts_the_desktop(self):
         result = self.run_script()

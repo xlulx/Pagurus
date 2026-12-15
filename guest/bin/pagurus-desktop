@@ -54,6 +54,19 @@ kept_scale=$config/pagurus/desktop-scale
 
 die() { printf 'pagurus-desktop: %s\n' "$1" >&2; exit 1; }
 
+confirm() {
+  [[ $2 == 1 ]] && return 0
+  local answer
+  read -r -p "$1 [Y/n] " answer || answer=n
+  [[ -z $answer || $answer == [Yy]* ]] || die "not installed"
+}
+
+# dpkg's own record of an install that was stopped or cut off, which apt refuses to go on from.
+# Even if it fails, apt goes on: what it installs can be what the packages were missing.
+finish_unfinished() { "$@" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true; }
+
+unfinished_install() { [[ -n $(dpkg --audit 2>/dev/null) ]]; }
+
 missing_packages() {
   local p
   for p in "${PACKAGES[@]}"; do
@@ -62,19 +75,67 @@ missing_packages() {
 }
 
 install_packages() {
-  local missing yes=$1
+  local missing yes=$1 progress=$2
   mapfile -t missing < <(missing_packages)
   ((${#missing[@]})) || return 0
-  printf 'The desktop needs %d packages (about 160 MB to download, 650 MB on disk):\n  %s\n' "${#missing[@]}" "${missing[*]}"
-  if [[ $yes != 1 ]]; then
-    local answer
-    read -r -p 'Install them now? [Y/n] ' answer || answer=n
-    [[ -z $answer || $answer == [Yy]* ]] || die "not installed"
-  fi
-  local as_root=()
+  local as_root=() repair=0
   ((EUID == 0)) || as_root=(sudo)
-  "${as_root[@]}" apt-get update && "${as_root[@]}" apt-get install -y --no-install-recommends "${missing[@]}" ||
-    die "the packages could not be installed"
+  printf 'The desktop needs %d packages (about 160 MB to download, 650 MB on disk):\n  %s\n' "${#missing[@]}" "${missing[*]}"
+  if unfinished_install; then
+    echo "An install that was stopped left packages half set up: they are set up first."
+    repair=1
+  fi
+  confirm "Install them now?" "$yes"
+  if ((progress)); then
+    # For the app, with no terminal to ask in.
+    echo "progress 0"
+    local log status
+    log=$(mktemp) || die "the packages could not be installed"
+    { ((repair == 0)) || finish_unfinished "${as_root[@]}"
+      "${as_root[@]}" apt-get update -q &&
+      "${as_root[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+        -o APT::Status-Fd=1 "${missing[@]}"; } 2>&1 | tee "$log" | progress_lines
+    status=${PIPESTATUS[0]}
+    # The app shows the last line: apt's own error says more than ours.
+    if ((status)) && grep -q '^E:' "$log"; then
+      rm -f "$log"
+      exit 1
+    fi
+    rm -f "$log"
+    ((status == 0)) || die "the packages could not be installed"
+  else
+    ((repair == 0)) || finish_unfinished "${as_root[@]}"
+    "${as_root[@]}" apt-get update &&
+      "${as_root[@]}" apt-get install -y --no-install-recommends "${missing[@]}" ||
+      die "the packages could not be installed"
+  fi
+}
+
+# The app stops an install by closing its standard input, as proot ignores
+# SIGTERM: the install runs in its own process group, ended as one.
+stoppable() {
+  local child watcher status=0
+  exec 3<&0
+  set -m
+  "$@" </dev/null 3<&- &
+  child=$!
+  set +m
+  { while read -r -u 3 _; do :; done; kill -TERM -- -"$child" 2>/dev/null; } &
+  watcher=$!
+  exec 3<&-
+  wait "$child" || status=$?
+  kill "$watcher" 2>/dev/null
+  return "$status"
+}
+
+progress_lines() {
+  awk -F: '
+    $1 == "dlstatus" { printf "progress %d\n", $3 / 2; fflush(); next }
+    $1 == "pmstatus" {
+      for (i = 3; i < NF; i++) if ($i ~ /^[0-9]+(\.[0-9]+)?$/) { printf "progress %d\n", 50 + $i / 2; break }
+      fflush(); next
+    }
+    { print; fflush() }'
 }
 
 # write PATH: stdin to PATH, unless PATH is there.
@@ -479,10 +540,26 @@ status() {
 }
 
 install_desktop() {
-  local yes=0
-  [[ ${1:-} == --yes ]] && yes=1
-  install_packages "$yes"
+  local yes=0 progress=0 arg
+  for arg; do
+    case $arg in
+      --yes) yes=1 ;;
+      --progress) progress=1 ;;
+      *) die "usage: pagurus-desktop install [--yes] [--progress]" ;;
+    esac
+  done
+  # Only the app, which answers with --yes, stops an install.
+  if ((progress && yes)); then
+    stoppable install_steps 1 1
+  else
+    install_steps "$yes" "$progress"
+  fi
+}
+
+install_steps() {
+  install_packages "$1" "$2"
   setup
+  (($2)) && echo "progress 100"
   echo "The desktop is installed. Open it in the Desktop tab."
 }
 
@@ -547,5 +624,5 @@ case ${1:-} in
   session) session ;;
   started) started ;;
   "") die "open the desktop in the app's Desktop tab" ;;
-  *) die "usage: pagurus-desktop install [--yes] | setup | reset | scale [--now] FACTOR|auto | status" ;;
+  *) die "usage: pagurus-desktop install [--yes] [--progress] | setup | reset | scale [--now] FACTOR|auto | status" ;;
 esac

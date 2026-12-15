@@ -1,10 +1,14 @@
 package io.github.xlulx.pagurus.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,10 +26,15 @@ import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.xlulx.pagurus.R
@@ -39,6 +48,8 @@ data class DesktopUiState(
     val scale: Float? = null,
     val busy: Boolean = false,
     val message: String? = null,
+    /** While it installs, 0 to 100. */
+    val installProgress: Int? = null,
 )
 
 class DesktopActions(
@@ -98,28 +109,33 @@ private fun Launch(state: DesktopUiState, actions: DesktopActions, modifier: Mod
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             val installed = state.status != DesktopStatus.NOT_INSTALLED
             val unreadable = state.status == DesktopStatus.UNREADABLE
-            Button(
-                onClick = when {
-                    unreadable -> actions.refresh
-                    installed -> actions.open
-                    else -> actions.install
-                },
-                enabled = state.status != null && !state.busy,
-                modifier = Modifier.weight(1f).height(LAUNCH_HEIGHT),
-                shape = RoundedCornerShape(20.dp),
-            ) {
-                Icon(painterResource(R.drawable.ic_desktop_windows), contentDescription = null, modifier = Modifier.size(28.dp))
-                Spacer(Modifier.size(12.dp))
-                Text(
-                    stringResource(
-                        when {
-                            unreadable -> R.string.desktop_check_again
-                            installed -> R.string.desktop_open
-                            else -> R.string.desktop_install
-                        },
-                    ),
-                    style = MaterialTheme.typography.titleLarge,
-                )
+            val installing = state.installProgress
+            if (installing != null) {
+                InstallProgress(installing, Modifier.weight(1f).height(LAUNCH_HEIGHT))
+            } else {
+                Button(
+                    onClick = when {
+                        unreadable -> actions.refresh
+                        installed -> actions.open
+                        else -> actions.install
+                    },
+                    enabled = state.status != null && !state.busy,
+                    modifier = Modifier.weight(1f).height(LAUNCH_HEIGHT),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
+                    Icon(painterResource(R.drawable.ic_desktop_windows), contentDescription = null, modifier = Modifier.size(28.dp))
+                    Spacer(Modifier.size(12.dp))
+                    Text(
+                        stringResource(
+                            when {
+                                unreadable -> R.string.desktop_check_again
+                                installed -> R.string.desktop_open
+                                else -> R.string.desktop_install
+                            },
+                        ),
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                }
             }
             if (state.status == DesktopStatus.RUNNING) {
                 OutlinedIconButton(
@@ -131,6 +147,37 @@ private fun Launch(state: DesktopUiState, actions: DesktopActions, modifier: Mod
                     Icon(painterResource(R.drawable.ic_stop), contentDescription = stringResource(R.string.desktop_stop))
                 }
             }
+        }
+    }
+}
+
+/** In place of the install button while it installs: filled as far as it has come. */
+@Composable
+private fun InstallProgress(percent: Int, modifier: Modifier) {
+    val shape = RoundedCornerShape(20.dp)
+    val fraction by animateFloatAsState(percent / 100f, label = "install")
+    Box(
+        modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceVariant)
+            .semantics { progressBarRangeInfo = ProgressBarRangeInfo(percent / 100f, 0f..1f) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.align(Alignment.CenterStart).fillMaxHeight().fillMaxWidth(fraction)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                painterResource(R.drawable.ic_desktop_windows),
+                contentDescription = null,
+                modifier = Modifier.size(28.dp),
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.size(12.dp))
+            Text(
+                stringResource(R.string.desktop_installing, percent),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
         }
     }
 }

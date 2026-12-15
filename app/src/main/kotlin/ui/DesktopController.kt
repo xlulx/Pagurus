@@ -18,6 +18,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -45,10 +47,16 @@ class DesktopSession {
     /** The last end, set before [run] becomes STOPPED. */
     val ended: StateFlow<DesktopEnd?> = _ended.asStateFlow()
 
-    /** Called once it runs, for the session notification; app-wide, so that no screen can miss it. */
+    /** Called once it runs or installs, for the session notification; app-wide, so that no screen can miss it. */
     @Volatile var onStart: () -> Unit = {}
 
+    private val _installing = MutableStateFlow(false)
+
+    /** While `pagurus-desktop install` runs: the session notification keeps the app for it. */
+    val installing: StateFlow<Boolean> = _installing.asStateFlow()
+
     private var process: Process? = null
+    private var installProcess: Process? = null
     private var blocks = 0
     private var ends = 0L
 
@@ -72,6 +80,33 @@ class DesktopSession {
         return Start.STARTED
     }
 
+    /**
+     * `pagurus-desktop install`, as [start] starts the desktop: null when it is blocked, a stop was asked for since
+     * [stopsBefore], or the desktop or another install runs. A stop ends it, as it ends the desktop; the next install
+     * repairs what it left. Its caller reads its output, or it stops once the pipe is full.
+     */
+    @Synchronized
+    fun install(stopsBefore: Long = stops, launch: () -> Process): Process? {
+        if (blocks > 0 || stops != stopsBefore) return null
+        if (_run.value != DesktopRun.STOPPED || installProcess != null) return null
+        val process = launch()
+        installProcess = process
+        _installing.value = true
+        thread(isDaemon = true, name = "desktop install") {
+            process.waitFor()
+            installEnded(process)
+        }
+        onStart()
+        return process
+    }
+
+    @Synchronized
+    private fun installEnded(process: Process) {
+        if (installProcess !== process) return
+        installProcess = null
+        _installing.value = false
+    }
+
     private fun watch(process: Process) {
         var last: String? = null
         // Read to the end, or the desktop would stop once the pipe is full.
@@ -88,9 +123,14 @@ class DesktopSession {
     @Synchronized
     fun stop() {
         stops++
+        installProcess?.let(::closeInput)
         val process = process ?: return
         if (_run.value != DesktopRun.RUNNING) return
         _run.value = DesktopRun.STOPPING
+        closeInput(process)
+    }
+
+    private fun closeInput(process: Process) {
         try {
             process.outputStream.close()
         } catch (_: IOException) {
@@ -103,13 +143,13 @@ class DesktopSession {
      * Waits until it has ended, and throws if it does not. Not on the main thread.
      */
     fun blockAndStop(timeoutSeconds: Long = STOP_SECONDS): AutoCloseable {
-        val process = synchronized(this) {
+        val running = synchronized(this) {
             blocks++
             stop()
-            process
+            listOfNotNull(process, installProcess)
         }
         val block = Block()
-        if (process != null && !process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+        if (running.any { !it.waitFor(timeoutSeconds, TimeUnit.SECONDS) }) {
             block.close()
             throw IllegalStateException("the desktop did not stop")
         }
@@ -157,12 +197,14 @@ internal fun desktopScaleArgument(scale: Float?): String =
 
 /**
  * The Desktop tab. Whether the desktop runs comes from [session] alone; Linux says whether it is installed.
- * [command] runs `pagurus-desktop` with arguments, [launch] starts `pagurus-desktop run`, [prepare] starts the
+ * [command] runs `pagurus-desktop` with arguments, [startInstall] starts `pagurus-desktop install --yes --progress`,
+ * [launch] starts `pagurus-desktop run`, [prepare] starts the
  * compositor it draws on and [show] puts it on screen.
  */
 class DesktopController(
     private val scope: CoroutineScope,
     private val command: (args: List<String>, timeoutSeconds: Long) -> DesktopCommandResult,
+    private val startInstall: () -> Process,
     private val launch: () -> Process,
     private val prepare: () -> Boolean,
     private val show: () -> Unit,
@@ -173,14 +215,11 @@ class DesktopController(
     var state by mutableStateOf(DesktopUiState())
         private set
 
-    /** Set by the screen: opens a terminal that installs the desktop. */
-    var install: () -> Unit = {}
-
-    /** Set by the screen: the desktop is about to run in the background. */
+    /** Set by the screen: the desktop is about to run, or to install, in the background. */
     var starting: () -> Unit = {}
 
     val actions = DesktopActions(
-        install = { install() },
+        install = ::install,
         open = ::open,
         openCompositor = { openScreen(standalone = true) },
         refresh = ::refresh,
@@ -226,7 +265,8 @@ class DesktopController(
         pendingScale = null
         chosen = null
         installation = null
-        state = DesktopUiState()
+        // An install still running is shown until it ends.
+        state = DesktopUiState(installProgress = state.installProgress)
         publish()
     }
 
@@ -271,6 +311,46 @@ class DesktopController(
     /** The scale chosen last: one still to be applied, or else the kept one. */
     val chosenScale: Float?
         get() = chosen.let { if (it != null) it.scale else state.scale }
+
+    /**
+     * In the background, with its progress in the state; done, the desktop's status is read again. Exit and changes
+     * to Linux files stop it ([DesktopSession.stop]).
+     */
+    fun install() {
+        val stops = session.stops
+        work {
+            val before = revision
+            state = state.copy(message = null, installProgress = 0)
+            starting()
+            try {
+                var started = false
+                var exit: Int? = null
+                var last: String? = null
+                flow {
+                    val process = session.install(stops, startInstall) ?: return@flow
+                    started = true
+                    process.inputStream.bufferedReader().useLines { lines -> lines.forEach { emit(it) } }
+                    exit = process.waitFor()
+                }.flowOn(io).collect { line ->
+                    val percent = desktopInstallProgress(line)
+                    when {
+                        percent != null -> state = state.copy(installProgress = maxOf(state.installProgress ?: 0, percent))
+                        line.isNotBlank() -> last = line.trim()
+                    }
+                }
+                state = state.copy(installProgress = null)
+                val stopped = session.stops != stops
+                when {
+                    !started && !stopped -> state = state.copy(message = messages.linuxBusy)
+                    exit != 0 && !stopped -> state = state.copy(message = last ?: messages.installFailed)
+                    // Linux files changed meanwhile: the status is read once they are done.
+                    revision == before -> readStatus()
+                }
+            } finally {
+                if (state.installProgress != null) state = state.copy(installProgress = null)
+            }
+        }
+    }
 
     /** Chosen while other work runs, as from the desktop's menu: it follows that work, the latest choice only. */
     fun scale(scale: Float?) {
@@ -392,6 +472,7 @@ class DesktopController(
             return DesktopController(
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
                 command = { args, seconds -> runDesktopScript(linux, args, seconds) },
+                startInstall = { linux.environment.start(listOf(DESKTOP_SCRIPT, "install", "--yes", "--progress"), desktop = true) },
                 launch = { linux.environment.start(listOf(DESKTOP_SCRIPT, "run"), desktop = true) },
                 prepare = { DesktopEntry.startCompositor(context) },
                 show = { DesktopEntry.show(context) },
@@ -400,13 +481,24 @@ class DesktopController(
                     stopped = context.getString(R.string.desktop_ended),
                     scaleFailed = context.getString(R.string.desktop_scale_failed),
                     linuxBusy = context.getString(R.string.desktop_linux_busy),
+                    installFailed = context.getString(R.string.desktop_install_failed),
                 ),
             )
         }
     }
 }
 
-data class DesktopMessages(val failed: String, val stopped: String, val scaleFailed: String, val linuxBusy: String)
+data class DesktopMessages(
+    val failed: String,
+    val stopped: String,
+    val scaleFailed: String,
+    val linuxBusy: String,
+    val installFailed: String,
+)
+
+/** `pagurus-desktop install --progress`: "progress PERCENT" lines; null for any other. */
+internal fun desktopInstallProgress(line: String): Int? =
+    line.trim().removePrefix("progress ").takeIf { it != line.trim() }?.toIntOrNull()?.coerceIn(0, 100)
 
 private const val DESKTOP_SCRIPT = "/usr/local/bin/pagurus-desktop"
 

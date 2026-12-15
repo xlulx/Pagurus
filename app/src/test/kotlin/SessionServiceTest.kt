@@ -49,5 +49,6 @@ class SessionServiceTest {
         assertFalse(Sessions(1, false, false, false).idle)
         assertFalse(Sessions(0, true, false, false).idle)
         assertFalse(Sessions(0, false, true, false).idle)
+        assertFalse(Sessions(0, false, false, false, desktopInstalling = true).idle)
     }
 }
