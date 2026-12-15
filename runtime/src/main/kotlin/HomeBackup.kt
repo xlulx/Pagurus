@@ -5,12 +5,11 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.time.LocalDate
-import java.util.zip.GZIPInputStream
 
 /**
  * The agent's sign-in stays out of backups, which may end up in shared storage or a cloud. A restore deletes nothing,
  * and tar keeps it inside the home folder: it skips names with "..", and links in the archive cannot lead later members
- * out. A restore reads the whole backup once, into a copy of the app's own, before it writes anything, so one that
+ * out. A restore copies the whole backup outside Linux and checks the copy before it writes anything, so one that
  * breaks off or is damaged changes nothing; it then extracts the copy, which is what was checked.
  */
 object HomeBackup {
@@ -21,8 +20,11 @@ object HomeBackup {
         "cd \"\$HOME\" && exec tar --create --gzip --file=- --exclude=.claude/.credentials.json --warning=no-file-changed .",
     )
 
-    /** Reads the archive the app has already decompressed: tar can stop before gzip checks the stream's end. */
-    val CHECK_COMMAND = listOf("/bin/sh", "-c", "exec tar --list --file=- >/dev/null")
+    /** Each reads the copy whole, before anything is extracted: tar can stop before gzip checks the stream's end. */
+    val CHECK_COMMANDS = listOf(
+        listOf("/bin/sh", "-c", "exec gzip --test"),
+        listOf("/bin/sh", "-c", "exec tar --list --gzip --file=- >/dev/null"),
+    )
 
     val RESTORE_COMMAND = listOf(
         "/bin/sh", "-c",
@@ -49,41 +51,16 @@ object HomeBackup {
         checking: (Long) -> Unit = {},
         progress: (Long) -> Unit = {},
     ): Long = try {
-        val read = copy.outputStream().use { kept ->
-            val tee = Tee(input, kept, checking)
-            val archive = GZIPInputStream(tee, 1 shl 16)
-            feed(start(CHECK_COMMAND), archive)
-            // tar stops at the archive's end; gzip checks the stream's CRC and length only once all of it is read.
-            val rest = ByteArray(1 shl 16)
-            while (archive.read(rest) >= 0) continue
-            tee.total
+        val read = try {
+            copy.outputStream().use { copy(input, it, checking) }
+        } catch (e: SourceException) {
+            throw e.cause
         }
+        for (command in CHECK_COMMANDS) copy.inputStream().use { feed(start(command), it) }
         copy.inputStream().use { feed(start(RESTORE_COMMAND), it, progress) }
         read
     } finally {
         copy.delete()
-    }
-
-    private class Tee(
-        private val input: InputStream,
-        private val output: OutputStream,
-        private val progress: (Long) -> Unit,
-    ) : InputStream() {
-        var total = 0L
-            private set
-
-        override fun read(): Int {
-            val one = ByteArray(1)
-            return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
-        }
-
-        override fun read(b: ByteArray, off: Int, len: Int): Int = input.read(b, off, len).also {
-            if (it > 0) {
-                output.write(b, off, it)
-                total += it
-                progress(total)
-            }
-        }
     }
 
     internal fun feed(process: Process, input: InputStream, progress: (Long) -> Unit = {}): Long {

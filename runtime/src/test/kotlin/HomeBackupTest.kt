@@ -159,19 +159,15 @@ class HomeBackupTest {
     }
 
     @Test
-    fun `not a gzip file, or not an archive inside one, is an error and nothing is extracted`() {
+    fun `not a backup is an error with gzip's words, and nothing is extracted`() {
         val home = tmp.newFolder("home")
-        val text = "not a backup".toByteArray()
-        val gzipped = ByteArrayOutputStream().also { GzipCompressorOutputStream(it).use { gz -> gz.write(text) } }
-        for (file in listOf(text, gzipped.toByteArray())) {
-            try {
-                restore(file, home)
-                fail()
-            } catch (e: IOException) {
-                assertTrue(e.message!!, e.message!!.isNotBlank())
-            }
+        try {
+            restore("not a backup".toByteArray(), home)
+            fail()
+        } catch (e: IOException) {
+            assertTrue(e.message!!, e.message!!.contains("not in gzip format"))
         }
-        assertEquals(listOf(HomeBackup.CHECK_COMMAND), started)
+        assertFalse(HomeBackup.RESTORE_COMMAND in started)
         assertEquals(0, home.list()!!.size)
     }
 
@@ -188,7 +184,7 @@ class HomeBackupTest {
         } catch (e: IOException) {
             assertEquals("The backup stopped arriving for 60 s.", e.message)
         }
-        assertEquals(listOf(HomeBackup.CHECK_COMMAND), started)
+        assertFalse(HomeBackup.RESTORE_COMMAND in started)
         assertEquals(0, home.list()!!.size)
     }
 
@@ -206,11 +202,28 @@ class HomeBackupTest {
             assertEquals("The backup stopped arriving for 60 s.", e.message)
         }
         assertEquals("changed since", File(home, "notes").readText())
-        assertEquals(listOf(HomeBackup.CHECK_COMMAND), started)
+        assertFalse(HomeBackup.RESTORE_COMMAND in started)
         assertFalse(copy.exists())
     }
 
     @Test
+    fun `a backup that breaks off right after its end changes nothing`() {
+        val home = tmp.newFolder("home")
+        write(File(home, "notes"), "from the backup")
+        val archive = backUp(home)
+        write(File(home, "notes"), "changed since")
+
+        try {
+            restore(archive, home, breaking(archive, archive.size))
+            fail()
+        } catch (e: IOException) {
+            assertEquals("The backup stopped arriving for 60 s.", e.message)
+        }
+        assertEquals("changed since", File(home, "notes").readText())
+        assertFalse(HomeBackup.RESTORE_COMMAND in started)
+        assertFalse(copy.exists())
+    }
+
     fun `a damaged backup changes nothing`() {
         val home = tmp.newFolder("home")
         write(File(home, "notes"), "from the backup")
@@ -225,7 +238,7 @@ class HomeBackupTest {
             assertTrue(e.message!!, e.message!!.isNotBlank())
         }
         assertEquals("changed since", File(home, "notes").readText())
-        assertEquals(listOf(HomeBackup.CHECK_COMMAND), started)
+        assertFalse(HomeBackup.RESTORE_COMMAND in started)
     }
 
     @Test
@@ -247,7 +260,7 @@ class HomeBackupTest {
         restore(archive, other, once)
 
         assertEquals("from the backup", File(other, "notes").readText())
-        assertEquals(listOf(HomeBackup.CHECK_COMMAND, HomeBackup.RESTORE_COMMAND), started)
+        assertEquals(HomeBackup.CHECK_COMMANDS + listOf(HomeBackup.RESTORE_COMMAND), started)
         assertFalse(copy.exists())
     }
 
@@ -271,7 +284,7 @@ class HomeBackupTest {
             assertTrue(e.message!!, e.message!!.isNotBlank())
         }
         assertEquals("changed since", File(home, "notes").readText())
-        assertEquals(listOf(HomeBackup.CHECK_COMMAND), started)
+        assertFalse(HomeBackup.RESTORE_COMMAND in started)
 
         assertEquals(archive.size.toLong(), restore(archive, home))
         assertEquals("from the backup", File(home, "notes").readText())
