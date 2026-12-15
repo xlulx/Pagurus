@@ -76,11 +76,19 @@ install_packages() {
   if ((progress)); then
     # For the app, with no terminal to ask in.
     echo "progress 0"
-    "${as_root[@]}" apt-get update -q && {
+    local log status
+    log=$(mktemp) || die "the packages could not be installed"
+    { "${as_root[@]}" apt-get update -q &&
       "${as_root[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-        -o APT::Status-Fd=1 "${missing[@]}" | progress_lines
-      ((PIPESTATUS[0] == 0))
-    } || die "the packages could not be installed"
+        -o APT::Status-Fd=1 "${missing[@]}"; } 2>&1 | tee "$log" | progress_lines
+    status=${PIPESTATUS[0]}
+    # The app shows the last line: apt's own error says more than ours.
+    if ((status)) && grep -q '^E:' "$log"; then
+      rm -f "$log"
+      exit 1
+    fi
+    rm -f "$log"
+    ((status == 0)) || die "the packages could not be installed"
   else
     "${as_root[@]}" apt-get update && "${as_root[@]}" apt-get install -y --no-install-recommends "${missing[@]}" ||
       die "the packages could not be installed"

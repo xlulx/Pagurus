@@ -338,6 +338,15 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertIn("could not be installed", result.stderr)
         self.assertNotIn("progress 100", result.stdout)
 
+    def test_install_for_the_app_ends_with_apt_s_error(self):
+        self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
+        self.fake("sudo", '"$@"')
+        self.fake("apt-get", '[[ $* == *install* ]] || exit 0; echo "E: Unable to fetch labwc" >&2; exit 100')
+        result = self.run_script("install", "--yes", "--progress")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.splitlines()[-1], "E: Unable to fetch labwc")
+        self.assertEqual(result.stderr, "")
+
     def test_only_the_app_starts_the_desktop(self):
         result = self.run_script()
         self.assertEqual(result.returncode, 1)
