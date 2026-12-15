@@ -24,7 +24,8 @@ the limit off yourself:
 
   The first command also stops Android from updating any of its remotely
   managed settings, not only this limit, and stays after a restart. To undo
-  it: `adb shell "/system/bin/device_config set_sync_disabled_for_tests none"`.
+  it: `adb shell "/system/bin/device_config set_sync_disabled_for_tests none"`,
+  and restart the device if updates do not resume.
 
 Settings → General → Background shows these steps while the limit is on.
 

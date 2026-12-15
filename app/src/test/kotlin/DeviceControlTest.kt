@@ -185,6 +185,25 @@ class DeviceControlTest {
     }
 
     @Test
+    fun `a test outdated by turning off and on does not end a newer one`() {
+        val control = control(paired = true)
+        control.setEnabled(true)
+        var newer = false
+        link.connecting = {
+            if (!newer) {
+                newer = true
+                control.setEnabled(false)
+                control.setEnabled(true)
+                link.connecting = {}
+                link.endpoint = null
+                control.test()
+            }
+        }
+        control.test()
+        assertEquals(DeviceMessage.WirelessDebuggingOff, control.state.value.message)
+    }
+
+    @Test
     fun `turned on again before wireless debugging is turned off, it stays on`() {
         val control = control(paired = true)
         control.setEnabled(true)

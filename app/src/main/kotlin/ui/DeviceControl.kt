@@ -124,10 +124,15 @@ class DeviceControl(
 
     class PairingEndedException : IllegalStateException("device control was turned off or forgotten")
 
+    /** The latest test: only it may replace its Testing message. */
+    private var testing = 0
+
     fun test() {
-        if (state.value.message == DeviceMessage.Testing) return
-        mutableState.update { it.copy(message = DeviceMessage.Testing) }
-        val allowed = allowedUnder(synchronized(this) { grant })
+        val (allowed, mine) = synchronized(this) {
+            if (state.value.message == DeviceMessage.Testing) return
+            mutableState.update { it.copy(message = DeviceMessage.Testing) }
+            allowedUnder(grant) to ++testing
+        }
         scope.launch {
             val message = try {
                 val endpoint = link.findConnect()
@@ -147,7 +152,9 @@ class DeviceControl(
             } catch (e: Exception) {
                 DeviceMessage.Failed(reason(e))
             }
-            mutableState.update { if (it.message == DeviceMessage.Testing) it.copy(message = message) else it }
+            synchronized(this@DeviceControl) {
+                if (mine == testing) mutableState.update { if (it.message == DeviceMessage.Testing) it.copy(message = message) else it }
+            }
         }
     }
 
