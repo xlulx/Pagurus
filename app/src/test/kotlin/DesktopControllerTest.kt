@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,6 +39,7 @@ class DesktopControllerTest {
     private var starts = 0
     private var process = FakeProcess()
     private val session = DesktopSession()
+    private var installs = 0
 
     private fun controller(launch: () -> Process = { process }) = DesktopController(
         scope = CoroutineScope(Dispatchers.Unconfined),
@@ -50,7 +52,7 @@ class DesktopControllerTest {
                 else -> DesktopCommandResult(0, "")
             }
         },
-        startInstall = { process },
+        startInstall = { installs++; process },
         launch = { launches++; launch() },
         prepare = { preparing(); prepared },
         show = { shows++ },
@@ -373,6 +375,56 @@ class DesktopControllerTest {
         installing.join(5_000)
         assertNull(desktop.state.installProgress)
         assertEquals("E: Unable to fetch some archives", desktop.state.message)
+    }
+
+    @Test
+    fun `Exit stops a running install, and that is no failure to show`() {
+        status = "missing auto"
+        val desktop = controller()
+        desktop.refresh()
+        process.print("progress 20\n")
+        val installing = thread { desktop.install() }
+        waitUntil { desktop.state.installProgress == 20 }
+        session.stop()
+        assertTrue(process.destroyed)
+        process.print("E: Sub-process interrupted\n")
+        process.exit(143)
+        installing.join(5_000)
+        assertNull(desktop.state.message)
+        assertNull(desktop.state.installProgress)
+        assertEquals(DesktopStatus.NOT_INSTALLED, desktop.state.status)
+        assertFalse(session.installing.value)
+    }
+
+    @Test
+    fun `no install starts while Linux files change`() {
+        val block = session.blockAndStop()
+        val desktop = controller()
+        desktop.install()
+        block.close()
+        assertEquals(0, installs)
+        assertEquals("busy", desktop.state.message)
+        assertFalse(session.installing.value)
+    }
+
+    @Test
+    fun `an install asked for before a stop does not start`() {
+        val before = session.stops
+        session.stop()
+        assertNull(session.install(before) { process })
+        assertFalse(session.installing.value)
+    }
+
+    @Test
+    fun `Linux files change only once a running install has ended`() {
+        val running = session.install { process }
+        assertSame(process, running)
+        val blocked = CountDownLatch(1)
+        thread { session.blockAndStop().close(); blocked.countDown() }
+        waitUntil { process.destroyed }
+        assertFalse(blocked.await(200, TimeUnit.MILLISECONDS))
+        process.exit(143)
+        assertTrue(blocked.await(5, TimeUnit.SECONDS))
     }
 
     @Test

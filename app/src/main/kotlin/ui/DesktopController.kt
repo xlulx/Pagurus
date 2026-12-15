@@ -55,12 +55,8 @@ class DesktopSession {
     /** While `pagurus-desktop install` runs: the session notification keeps the app for it. */
     val installing: StateFlow<Boolean> = _installing.asStateFlow()
 
-    fun installing(running: Boolean) {
-        _installing.value = running
-        if (running) onStart()
-    }
-
     private var process: Process? = null
+    private var installProcess: Process? = null
     private var blocks = 0
     private var ends = 0L
 
@@ -84,6 +80,29 @@ class DesktopSession {
         return Start.STARTED
     }
 
+    /**
+     * `pagurus-desktop install`, as [start] starts the desktop: null when it is blocked, a stop was asked for since
+     * [stopsBefore], or the desktop or another install runs. A stop ends it; the next install repairs what it left.
+     * Whoever reads it calls [installEnded] once it has ended.
+     */
+    @Synchronized
+    fun install(stopsBefore: Long = stops, launch: () -> Process): Process? {
+        if (blocks > 0 || stops != stopsBefore) return null
+        if (_run.value != DesktopRun.STOPPED || installProcess != null) return null
+        val process = launch()
+        installProcess = process
+        _installing.value = true
+        onStart()
+        return process
+    }
+
+    @Synchronized
+    fun installEnded(process: Process) {
+        if (installProcess !== process) return
+        installProcess = null
+        _installing.value = false
+    }
+
     private fun watch(process: Process) {
         var last: String? = null
         // Read to the end, or the desktop would stop once the pipe is full.
@@ -100,6 +119,7 @@ class DesktopSession {
     @Synchronized
     fun stop() {
         stops++
+        installProcess?.destroy()
         val process = process ?: return
         if (_run.value != DesktopRun.RUNNING) return
         _run.value = DesktopRun.STOPPING
@@ -115,13 +135,13 @@ class DesktopSession {
      * Waits until it has ended, and throws if it does not. Not on the main thread.
      */
     fun blockAndStop(timeoutSeconds: Long = STOP_SECONDS): AutoCloseable {
-        val process = synchronized(this) {
+        val running = synchronized(this) {
             blocks++
             stop()
-            process
+            listOfNotNull(process, installProcess)
         }
         val block = Block()
-        if (process != null && !process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+        if (running.any { !it.waitFor(timeoutSeconds, TimeUnit.SECONDS) }) {
             block.close()
             throw IllegalStateException("the desktop did not stop")
         }
@@ -284,36 +304,48 @@ class DesktopController(
     val chosenScale: Float?
         get() = chosen.let { if (it != null) it.scale else state.scale }
 
-    /** In the background, with its progress in the state; done, the desktop's status is read again. */
-    fun install() = work {
-        val before = revision
-        state = state.copy(message = null, installProgress = 0)
-        starting()
-        session.installing(true)
-        try {
-            var exit: Int? = null
-            var last: String? = null
-            flow {
-                val process = startInstall()
-                process.outputStream.close()
-                process.inputStream.bufferedReader().useLines { lines -> lines.forEach { emit(it) } }
-                exit = process.waitFor()
-            }.flowOn(io).collect { line ->
-                val percent = desktopInstallProgress(line)
-                when {
-                    percent != null -> state = state.copy(installProgress = maxOf(state.installProgress ?: 0, percent))
-                    line.isNotBlank() -> last = line.trim()
+    /**
+     * In the background, with its progress in the state; done, the desktop's status is read again. Exit and changes
+     * to Linux files stop it ([DesktopSession.stop]).
+     */
+    fun install() {
+        val stops = session.stops
+        work {
+            val before = revision
+            state = state.copy(message = null, installProgress = 0)
+            starting()
+            try {
+                var started = false
+                var exit: Int? = null
+                var last: String? = null
+                flow {
+                    val process = session.install(stops, startInstall) ?: return@flow
+                    started = true
+                    try {
+                        process.outputStream.close()
+                        process.inputStream.bufferedReader().useLines { lines -> lines.forEach { emit(it) } }
+                        exit = process.waitFor()
+                    } finally {
+                        session.installEnded(process)
+                    }
+                }.flowOn(io).collect { line ->
+                    val percent = desktopInstallProgress(line)
+                    when {
+                        percent != null -> state = state.copy(installProgress = maxOf(state.installProgress ?: 0, percent))
+                        line.isNotBlank() -> last = line.trim()
+                    }
                 }
+                state = state.copy(installProgress = null)
+                val stopped = session.stops != stops
+                when {
+                    !started && !stopped -> state = state.copy(message = messages.linuxBusy)
+                    exit != 0 && !stopped -> state = state.copy(message = last ?: messages.installFailed)
+                    // Linux files changed meanwhile: the status is read once they are done.
+                    revision == before -> readStatus()
+                }
+            } finally {
+                if (state.installProgress != null) state = state.copy(installProgress = null)
             }
-            state = state.copy(installProgress = null)
-            when {
-                exit != 0 -> state = state.copy(message = last ?: messages.installFailed)
-                // Linux files changed meanwhile: the status is read once they are done.
-                revision == before -> readStatus()
-            }
-        } finally {
-            session.installing(false)
-            if (state.installProgress != null) state = state.copy(installProgress = null)
         }
     }
 
