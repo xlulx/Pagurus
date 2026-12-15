@@ -353,6 +353,18 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertIn("half set up", result.stdout)
         self.assertEqual(self.logged().splitlines()[0], "dpkg --configure -a")
 
+    def test_a_failed_repair_still_lets_apt_install(self):
+        self.fake_packages()
+        self.fake("dpkg", '[[ $1 != --audit ]] || exec cat "$AUDIT"; echo "dpkg $*" >> "$LOG"; exit 1')
+        self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"')
+        self.audit.write_text("The following packages are only half configured\n")
+        for args in [("install", "--yes"), ("install", "--yes", "--progress")]:
+            self.log.unlink(missing_ok=True)
+            result = self.install_for_the_app() if "--progress" in args else self.run_script(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.logged().splitlines()[0], "dpkg --configure -a")
+            self.assertTrue(self.logged().splitlines()[-1].startswith("apt-get install"))
+
     def test_an_installed_desktop_leaves_dpkg_alone(self):
         self.fake_packages()
         self.fake("dpkg-query", 'printf installed')

@@ -62,6 +62,9 @@ confirm() {
 }
 
 # dpkg's own record of an install that was stopped or cut off, which apt refuses to go on from.
+# Even if it fails, apt goes on: what it installs can be what the packages were missing.
+finish_unfinished() { "$@" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true; }
+
 unfinished_install() { [[ -n $(dpkg --audit 2>/dev/null) ]]; }
 
 missing_packages() {
@@ -75,12 +78,12 @@ install_packages() {
   local missing yes=$1 progress=$2
   mapfile -t missing < <(missing_packages)
   ((${#missing[@]})) || return 0
-  local as_root=() repair=(true)
+  local as_root=() repair=0
   ((EUID == 0)) || as_root=(sudo)
   printf 'The desktop needs %d packages (about 160 MB to download, 650 MB on disk):\n  %s\n' "${#missing[@]}" "${missing[*]}"
   if unfinished_install; then
     echo "An install that was stopped left packages half set up: they are set up first."
-    repair=("${as_root[@]}" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a)
+    repair=1
   fi
   confirm "Install them now?" "$yes"
   if ((progress)); then
@@ -88,7 +91,7 @@ install_packages() {
     echo "progress 0"
     local log status
     log=$(mktemp) || die "the packages could not be installed"
-    { "${repair[@]}" &&
+    { ((repair == 0)) || finish_unfinished "${as_root[@]}"
       "${as_root[@]}" apt-get update -q &&
       "${as_root[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
         -o APT::Status-Fd=1 "${missing[@]}"; } 2>&1 | tee "$log" | progress_lines
@@ -101,7 +104,8 @@ install_packages() {
     rm -f "$log"
     ((status == 0)) || die "the packages could not be installed"
   else
-    "${repair[@]}" && "${as_root[@]}" apt-get update &&
+    ((repair == 0)) || finish_unfinished "${as_root[@]}"
+    "${as_root[@]}" apt-get update &&
       "${as_root[@]}" apt-get install -y --no-install-recommends "${missing[@]}" ||
       die "the packages could not be installed"
   fi
