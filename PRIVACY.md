@@ -45,10 +45,15 @@ agent reads is sent to Anthropic as described above. It is off by default.
 
 ## Device control over adb
 
-Not in the app yet. When it comes, it will be off by default. When you turn it on, the agent can run adb commands on your
-device (for example, list installed apps or take a screenshot), and what it
-sees can be sent to Anthropic as part of the conversation. Turning it off
-removes the agent's adb key from the Linux environment.
+Off by default, and off again whenever the app restarts. When you turn it on
+in Settings, the agent can run commands on your device as Android's shell
+user, over wireless debugging (for example, list installed apps or take a
+screenshot), and what it sees can be sent to Anthropic as part of the
+conversation. The pairing key stays in the app's private storage, out of the
+Linux environment. Turning it off stops new commands and turns wireless
+debugging off when it can; **Forget pairing** deletes the key. Android keeps
+its side of the pairing until you remove it in its Wireless debugging
+settings.
 
 ## Diagnostics
 
@@ -108,10 +113,15 @@ Anthropic'e gönderilir. Varsayılan olarak kapalıdır.
 
 ## adb ile cihaz yönetimi
 
-Henüz uygulamada yok. Geldiğinde varsayılan olarak kapalı olacak. Açtığınızda ajan cihazınızda adb komutları
-çalıştırabilir (örneğin yüklü uygulamaları listelemek ya da ekran görüntüsü
-almak) ve gördükleri konuşmanın bir parçası olarak Anthropic'e gönderilebilir.
-Kapattığınızda ajanın adb anahtarı Linux ortamından silinir.
+Varsayılan olarak kapalıdır ve uygulama her yeniden başladığında yine kapanır.
+Ayarlar'dan açtığınızda ajan, kablosuz hata ayıklama üzerinden Android'in
+kabuk kullanıcısı olarak cihazınızda komut çalıştırabilir (örneğin yüklü
+uygulamaları listelemek ya da ekran görüntüsü almak) ve gördükleri konuşmanın
+bir parçası olarak Anthropic'e gönderilebilir. Eşleştirme anahtarı Linux
+ortamında değil, uygulamanın özel depolamasında durur. Kapattığınızda yeni
+komutlar durur ve mümkünse kablosuz hata ayıklama da kapanır; **Forget
+pairing** anahtarı siler. Android kendi tarafındaki eşleştirmeyi, siz Kablosuz
+hata ayıklama ayarlarından kaldırana kadar tutar.
 
 ## Tanı bilgileri
 

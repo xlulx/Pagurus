@@ -169,6 +169,66 @@ class DeviceControlTest {
     }
 
     @Test
+    fun `turned off and on again while connecting, the command is not sent`() = runBlocking {
+        val control = control(paired = true)
+        control.setEnabled(true)
+        link.connecting = {
+            link.connecting = {}
+            control.setEnabled(false)
+            link.commands.clear()
+            control.setEnabled(true)
+        }
+        val result = control.runForAgent("pm uninstall com.example")
+        assertTrue(result.text, result.text.startsWith("Device control was turned off while this command waited"))
+        assertTrue(link.commands.isEmpty())
+        assertEquals(AppToolResult("package:android\npackage:com.example\n"), control.runForAgent("true"))
+    }
+
+    @Test
+    fun `a test outdated by turning off and on does not end a newer one`() {
+        val control = control(paired = true)
+        control.setEnabled(true)
+        var newer = false
+        link.connecting = {
+            if (!newer) {
+                newer = true
+                control.setEnabled(false)
+                control.setEnabled(true)
+                link.connecting = {}
+                link.endpoint = null
+                control.test()
+            }
+        }
+        control.test()
+        assertEquals(DeviceMessage.WirelessDebuggingOff, control.state.value.message)
+    }
+
+    @Test
+    fun `off, on and off again while connecting, wireless debugging is still turned off`() {
+        val control = control(paired = true)
+        control.setEnabled(true)
+        link.connecting = {
+            link.connecting = {}
+            control.setEnabled(true)
+            control.forget()
+            control.setEnabled(false)
+        }
+        control.setEnabled(false)
+        assertFalse(control.state.value.enabled)
+        assertEquals(listOf(Device.WIRELESS_DEBUGGING_OFF), link.commands)
+    }
+
+    @Test
+    fun `turned on again before wireless debugging is turned off, it stays on`() {
+        val control = control(paired = true)
+        control.setEnabled(true)
+        link.connecting = { control.setEnabled(true) }
+        control.setEnabled(false)
+        assertTrue(control.state.value.enabled)
+        assertTrue(link.commands.isEmpty())
+    }
+
+    @Test
     fun `forgotten while a stale port is found again, the command is not sent`() = runBlocking {
         val control = control(paired = true)
         control.setEnabled(true)
