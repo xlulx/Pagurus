@@ -3,12 +3,14 @@ package io.github.xlulx.pagurus.storage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -183,6 +185,14 @@ class HomeTreeTest {
         assertTrue(File(rootfs, "usr/share/doc/readme").isFile)
         assertFalse(File(home, "dir").exists())
         assertFalse(File(home, ".proot-meta-file.dir").exists())
+    }
+
+    @Test
+    fun `deleting a document stays under the granted tree path`() {
+        val saved = write(File(home, "private/project/note"), "keep")
+        link(File(home, "shared/alias"), "../private")
+        assertThrows(IOException::class.java) { tree.delete("/home/pagurus/shared/alias/project") }
+        assertEquals("keep", saved.readText())
     }
 
     @Test(expected = FileNotFoundException::class)

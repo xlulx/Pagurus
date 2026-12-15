@@ -61,11 +61,13 @@ class HomeTree(private val rootfs: File, val home: String) {
     fun move(id: String, targetParentId: String): String = moveTo(id, targetParentId, id.substringAfterLast('/'))
 
     fun delete(id: String) {
-        FileTrees.withPinnedParent(rootfs, location(id)) { file ->
+        if (names(id).isNullOrEmpty()) throw FileNotFoundException("$id cannot be changed")
+        // Keep the granted document ID's path. Resolving a directory alias can leave the granted subtree.
+        FileTrees.withPinnedParent(rootfs, File(rootfs, id.removePrefix("/"))) { file ->
             if (!exists(file)) throw FileNotFoundException(id)
             FileTrees.deleteRecursively(file)
             Files.deleteIfExists(metaFile(file).toPath())
-        }
+        } ?: throw FileNotFoundException(id)
     }
 
     private fun moveTo(id: String, targetParentId: String, name: String): String {

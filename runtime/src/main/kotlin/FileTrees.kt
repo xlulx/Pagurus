@@ -9,7 +9,9 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 
 object FileTrees {
@@ -21,23 +23,33 @@ object FileTrees {
         deleteEntry(root.toPath())
     }
 
-    /** Resolve each parent from the pinned root. The final entry and its metadata share the same parent. */
-    fun withPinnedParent(root: File, file: File, action: (File) -> Unit) {
-        val relative = root.toPath().relativize(file.toPath())
-        require(relative.toString().isNotEmpty() && relative.none { it.toString() == ".." })
-        fun descend(parent: Path, index: Int) {
-            withDirectory(parent, repair = false) { directory ->
-                val child = directory.resolve(relative.getName(index))
+    /**
+     * Opens parents of a lexical path beneath a trusted root without following directory links. The final name is
+     * resolved by [action] while its parent is open. Null means a parent was missing.
+     */
+    fun <T : Any> withPinnedParent(root: File, file: File, action: (File) -> T): T? {
+        val base = root.toPath()
+        val path = file.toPath()
+        require(path.startsWith(base) && path != base && path == path.normalize())
+        val relative = base.relativize(path)
+        fun descend(parent: Path, index: Int): T? {
+            val open = try {
+                pinDirectory(parent, repair = false)
+            } catch (_: NoSuchFileException) {
+                return null
+            }
+            return open.use {
+                val child = it.path.resolve(relative.getName(index))
                 if (index == relative.nameCount - 1) action(child.toFile()) else descend(child, index + 1)
             }
         }
-        descend(root.toPath(), 0)
+        return descend(base, 0)
     }
 
     private fun deleteEntry(path: Path) {
         if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-            withDirectory(path, repair = true) { directory ->
-                Files.newDirectoryStream(directory).use { entries ->
+            pinDirectory(path, repair = true).use { directory ->
+                Files.newDirectoryStream(directory.path).use { entries ->
                     for (entry in entries) deleteEntry(entry)
                 }
             }
@@ -49,36 +61,47 @@ object FileTrees {
     // replacement link cannot redirect either permission repair or child lookup.
     private const val O_PATH = 0x200000
 
-    private fun withDirectory(path: Path, repair: Boolean, visit: (Path) -> Unit) {
+    private class Directory(val path: Path, private val descriptor: ParcelFileDescriptor? = null) : AutoCloseable {
+        override fun close() {
+            descriptor?.close()
+        }
+    }
+
+    private fun pinDirectory(path: Path, repair: Boolean): Directory {
         if (System.getProperty("java.vm.name") != "Dalvik") {
-            // Host tests run without android.system.Os.
-            if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) throw IOException("directory changed: $path")
+            // Host JVM tests run without android.system.Os.
+            val attrs = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            if (!attrs.isDirectory) throw IOException("directory changed: $path")
             if (repair) {
                 val dir = path.toFile()
                 dir.setReadable(true, true)
                 dir.setWritable(true, true)
                 dir.setExecutable(true, true)
             }
-            visit(path)
-            return
+            return Directory(path)
         }
-        try {
+        val pinned = try {
             val fd = Os.open(path.toString(), O_PATH or OsConstants.O_NOFOLLOW, 0)
-            val pinned = try {
+            try {
                 ParcelFileDescriptor.dup(fd)
             } finally {
                 Os.close(fd)
             }
-            pinned.use {
-                val directory = File("/proc/self/fd/${it.fd}")
-                val mode = Os.fstat(it.fileDescriptor).st_mode
-                if (!OsConstants.S_ISDIR(mode)) throw IOException("directory changed: $path")
-                val owner = OsConstants.S_IRWXU
-                if (repair && mode and owner != owner) Os.chmod(directory.path, mode or owner)
-                visit(directory.toPath())
-            }
         } catch (e: ErrnoException) {
+            if (e.errno == OsConstants.ENOENT) throw NoSuchFileException(path.toString())
             throw IOException("cannot open directory $path", e)
+        }
+        try {
+            val directory = File("/proc/self/fd/${pinned.fd}")
+            val mode = Os.fstat(pinned.fileDescriptor).st_mode
+            if (!OsConstants.S_ISDIR(mode)) throw IOException("directory changed: $path")
+            val owner = OsConstants.S_IRWXU
+            if (repair && mode and owner != owner) Os.chmod(directory.path, mode or owner)
+            return Directory(directory.toPath(), pinned)
+        } catch (e: Exception) {
+            pinned.close()
+            if (e is ErrnoException) throw IOException("cannot prepare directory $path", e)
+            throw e
         }
     }
 

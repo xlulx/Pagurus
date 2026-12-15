@@ -4,6 +4,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -80,6 +81,20 @@ class AgentHarnessTest {
         val notice = chat.state.items.last() as ChatItem.Notice
         assertEquals("Could not start Fake Agent: no such agent", notice.text)
         assertFalse(chat.state.working)
+    }
+
+    @Test
+    fun `deleting a transcript refuses a project reached through a directory link`() {
+        val rootfs = File(dir, "rootfs")
+        val home = "/home/pagurus"
+        val id = "22222222-2222-2222-2222-222222222222"
+        val project = Transcripts.directory(rootfs, home, ClaudeCode.conversationFolder(home, id))
+        val other = File(dir, "other").apply { mkdirs() }
+        val transcript = File(other, "$id.jsonl").apply { writeText("keep") }
+        project.parentFile!!.mkdirs()
+        Files.createSymbolicLink(project.toPath(), other.toPath())
+        assertThrows(IOException::class.java) { ClaudeCode.deleteConversation(rootfs, home, id) }
+        assertEquals("keep", transcript.readText())
     }
 
     @Test

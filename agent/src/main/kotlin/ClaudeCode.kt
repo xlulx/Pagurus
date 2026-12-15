@@ -1,7 +1,11 @@
 package io.github.xlulx.pagurus.agent
 
+import io.github.xlulx.pagurus.runtime.FileTrees
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.DirectoryNotEmptyException
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 /** Checked against Claude Code 2.1. */
 object ClaudeCode : AgentHarness {
@@ -73,9 +77,21 @@ object ClaudeCode : AgentHarness {
 
     override fun deleteConversation(rootfs: File, home: String, id: String) {
         if (!Transcripts.isSessionId(id)) return
-        Transcripts.directoryOf(rootfs, home, id)?.let { directory ->
-            Transcripts.delete(directory, id)
-            if (directory.list()?.isEmpty() == true) directory.delete()
+        val projects = listOf(Transcripts.directory(rootfs, home, conversationFolder(home, id)), Transcripts.directory(rootfs, home))
+        for (project in projects) {
+            val removed = FileTrees.withPinnedParent(rootfs, File(project, "$id.jsonl")) { transcript ->
+                Files.exists(transcript.toPath(), NOFOLLOW_LINKS) && Transcripts.delete(transcript.parentFile!!, id)
+            }
+            if (removed == true) {
+                FileTrees.withPinnedParent(rootfs, project) { directory ->
+                    try {
+                        Files.deleteIfExists(directory.toPath())
+                    } catch (_: DirectoryNotEmptyException) {
+                        // Other transcripts may share this project.
+                    }
+                }
+                return
+            }
         }
     }
 

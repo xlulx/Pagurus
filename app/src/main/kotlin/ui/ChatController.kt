@@ -412,8 +412,9 @@ class ChatController private constructor(private val context: Context) {
         if (!harness.isConversationId(id)) return
         val rootfs = rootfs()
         val home = home()
+        val folder = File(rootfs, harness.conversationFolder(home, id).removePrefix("/"))
+        FileTrees.withPinnedParent(rootfs, folder) { FileTrees.deleteRecursively(it) }
         harness.deleteConversation(rootfs, home, id)
-        FileTrees.deleteRecursively(File(rootfs, harness.conversationFolder(home, id).removePrefix("/")))
     }
 
     private fun changeOptions(next: ChatOptions) {
