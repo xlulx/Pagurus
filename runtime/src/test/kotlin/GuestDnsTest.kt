@@ -29,13 +29,24 @@ class GuestDnsTest {
     private fun answered(vararg servers: String) = servers.associateWith { GuestDns.Reply.ANSWERED }
 
     @Test
-    fun `a server that refuses the check is kept, with a public one after it`() {
+    fun `servers that refuse the check are followed by a public one when none answers`() {
         val replies = mapOf("10.8.0.1" to GuestDns.Reply.REFUSED, "10.0.0.1" to GuestDns.Reply.SILENT)
         val choice = GuestDns.choose(listOf("10.8.0.1", "10.0.0.1"), replies)
         assertEquals(listOf("10.8.0.1", "1.1.1.1"), choice.servers)
-        assertEquals("0 of 2 of Android's servers answered, 1 refused", choice.note)
-        assertEquals(listOf("10.8.0.1", "10.0.0.2", "1.1.1.1"),
-            GuestDns.choose(listOf("10.8.0.1", "10.0.0.2", "10.0.0.3"), replies + answered("10.0.0.2", "10.0.0.3")).servers)
+        assertEquals("none of 2 of Android's servers answered, 1 refused", choice.note)
+        assertEquals(listOf("1.1.1.1", "8.8.8.8"),
+            GuestDns.choose(listOf("1.1.1.1"), mapOf("1.1.1.1" to GuestDns.Reply.REFUSED)).servers)
+    }
+
+    @Test
+    fun `a server that refuses the check fills only a free place, in Android's order, with no public one`() {
+        val refused = mapOf("10.8.0.1" to GuestDns.Reply.REFUSED)
+        val mixed = GuestDns.choose(listOf("10.8.0.1", "10.0.0.2", "10.0.0.3"), refused + answered("10.0.0.2", "10.0.0.3"))
+        assertEquals(listOf("10.8.0.1", "10.0.0.2", "10.0.0.3"), mixed.servers)
+        assertEquals("2 of 3 of Android's servers answered, 1 refused", mixed.note)
+        val full = answered("10.0.0.2", "10.0.0.3", "10.0.0.4")
+        assertEquals(listOf("10.0.0.2", "10.0.0.3", "10.0.0.4"),
+            GuestDns.choose(listOf("10.8.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"), refused + full).servers)
     }
 
     @Test

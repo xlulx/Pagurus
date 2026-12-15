@@ -27,25 +27,31 @@ object GuestDns {
 
     /**
      * [replies] null: not probed yet, so the public servers follow Android's in case they do not answer. A server that
-     * refused is kept, with a public one after it: glibc asks the next server when one refuses.
+     * refused only fills a place no answering server needs, so the guest keeps every server it had before. With none
+     * answering, the ones that refused are followed by a public server: glibc asks the next server when one refuses.
      */
     fun choose(android: List<String>, replies: Map<String, Reply>?): Choice {
         val usable = android.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (usable.isEmpty()) return Choice(GuestFiles.FALLBACK_DNS, "Android reports no servers")
+        if (replies == null) {
+            return Choice((usable.take(MAX_SERVERS - 1) + GuestFiles.FALLBACK_DNS.first()).distinct(), "not checked yet")
+        }
+        val answered = usable.filter { replies[it] == Reply.ANSWERED }
+        val refused = usable.filter { replies[it] == Reply.REFUSED }
         return when {
-            usable.isEmpty() -> Choice(GuestFiles.FALLBACK_DNS, "Android reports no servers")
-            replies == null -> Choice((usable.take(MAX_SERVERS - 1) + GuestFiles.FALLBACK_DNS.first()).distinct(), "not checked yet")
+            answered.isEmpty() && refused.isEmpty() ->
+                Choice(GuestFiles.FALLBACK_DNS, "Android's servers did not answer: ${usable.joinToString()}")
+            answered.isEmpty() -> {
+                val kept = refused.take(MAX_SERVERS - 1)
+                val public = GuestFiles.FALLBACK_DNS.first { it !in kept }
+                Choice(kept + public, "none of ${usable.size} of Android's servers answered, ${refused.size} refused")
+            }
             else -> {
-                val reachable = usable.filter { replies[it] == Reply.ANSWERED || replies[it] == Reply.REFUSED }
-                val answered = reachable.count { replies[it] == Reply.ANSWERED }
-                val note = "$answered of ${usable.size} of Android's servers answered"
-                when {
-                    reachable.isEmpty() -> Choice(GuestFiles.FALLBACK_DNS, "Android's servers did not answer: ${usable.joinToString()}")
-                    answered == reachable.size -> Choice(reachable.take(MAX_SERVERS), note)
-                    else -> Choice(
-                        (reachable.take(MAX_SERVERS - 1) + GuestFiles.FALLBACK_DNS.first()).distinct(),
-                        "$note, ${reachable.size - answered} refused",
-                    )
-                }
+                val kept = (answered.take(MAX_SERVERS) + refused).take(MAX_SERVERS).toSet()
+                val refusedKept = refused.count { it in kept }
+                val note = "${answered.size} of ${usable.size} of Android's servers answered" +
+                    if (refusedKept > 0) ", $refusedKept refused" else ""
+                Choice(usable.filter { it in kept }, note)
             }
         }
     }
