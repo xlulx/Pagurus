@@ -237,7 +237,8 @@ class DesktopController(
         pendingScale = null
         chosen = null
         installation = null
-        state = DesktopUiState()
+        // An install still running is shown until it ends.
+        state = DesktopUiState(installProgress = state.installProgress)
         publish()
     }
 
@@ -300,14 +301,16 @@ class DesktopController(
             }.flowOn(io).collect { line ->
                 val percent = desktopInstallProgress(line)
                 when {
-                    revision != before -> Unit
                     percent != null -> state = state.copy(installProgress = maxOf(state.installProgress ?: 0, percent))
                     line.isNotBlank() -> last = line.trim()
                 }
             }
-            if (revision != before) return@work
             state = state.copy(installProgress = null)
-            if (exit == 0) readStatus() else state = state.copy(message = last ?: messages.installFailed)
+            when {
+                exit != 0 -> state = state.copy(message = last ?: messages.installFailed)
+                // Linux files changed meanwhile: the status is read once they are done.
+                revision == before -> readStatus()
+            }
         } finally {
             session.installing(false)
             if (state.installProgress != null) state = state.copy(installProgress = null)

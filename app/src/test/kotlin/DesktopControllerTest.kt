@@ -348,13 +348,31 @@ class DesktopControllerTest {
         status = "missing auto"
         val desktop = controller()
         desktop.refresh()
-        process.print("progress 10\nE: Unable to fetch some archives\npagurus-desktop: the packages could not be installed\n")
-        process.exit(100)
+        process.print("progress 10\nE: Unable to fetch some archives\n")
+        process.exit(1)
         desktop.install()
-        assertEquals("pagurus-desktop: the packages could not be installed", desktop.state.message)
+        assertEquals("E: Unable to fetch some archives", desktop.state.message)
         assertNull(desktop.state.installProgress)
         assertEquals(DesktopStatus.NOT_INSTALLED, desktop.state.status)
         assertFalse(session.installing.value)
+    }
+
+    @Test
+    fun `an install keeps its progress while Linux files change, then says why it failed`() {
+        status = "missing auto"
+        val desktop = controller()
+        desktop.refresh()
+        process.print("progress 20\n")
+        val installing = thread { desktop.install() }
+        waitUntil { desktop.state.installProgress == 20 }
+        desktop.forgetStatus()
+        assertEquals(20, desktop.state.installProgress)
+        process.print("progress 60\nE: Unable to fetch some archives\n")
+        waitUntil { desktop.state.installProgress == 60 }
+        process.exit(1)
+        installing.join(5_000)
+        assertNull(desktop.state.installProgress)
+        assertEquals("E: Unable to fetch some archives", desktop.state.message)
     }
 
     @Test
