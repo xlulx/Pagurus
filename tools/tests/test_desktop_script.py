@@ -312,6 +312,32 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertIn("Desktop tab", result.stdout)
         self.assertTrue((self.home / ".config/labwc/autostart").is_file())
 
+    def test_install_for_the_app_reports_progress(self):
+        self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
+        self.fake("sudo", '"$@"')
+        self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"\n'
+                             '[[ $* == *install* ]] || exit 0\n'
+                             'printf "%s\\n" "dlstatus:1:0.0000:Retrieving" "dlstatus:3:40.5:Retrieving" Unpacking \\\n'
+                             '  "pmstatus:libc6:arm64:20:Installing" "pmstatus:labwc:100:Installed"')
+        result = self.run_script("install", "--yes", "--progress")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "The desktop needs 1 packages (about 160 MB to download, 650 MB on disk):", "  labwc",
+            "progress 0", "progress 0", "progress 20", "Unpacking", "progress 60", "progress 100", "progress 100",
+            "The desktop is installed. Open it in the Desktop tab."])
+        self.assertEqual(self.logged().splitlines(), [
+            "apt-get update -q",
+            "apt-get install -y -q --no-install-recommends -o APT::Status-Fd=1 labwc"])
+
+    def test_install_for_the_app_fails_when_apt_does(self):
+        self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
+        self.fake("sudo", '"$@"')
+        self.fake("apt-get", '[[ $* == *install* ]] || exit 0; echo "pmstatus:labwc:50:Installing"; exit 100')
+        result = self.run_script("install", "--yes", "--progress")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("could not be installed", result.stderr)
+        self.assertNotIn("progress 100", result.stdout)
+
     def test_only_the_app_starts_the_desktop(self):
         result = self.run_script()
         self.assertEqual(result.returncode, 1)
