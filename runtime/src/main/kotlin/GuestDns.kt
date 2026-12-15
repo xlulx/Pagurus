@@ -124,15 +124,18 @@ object GuestDns {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return write(choose(emptyList(), null))
         fun launch() {
             val network = manager.activeNetwork
-            tracker?.launched(network)
-            write(servers(network, android(manager, network)))
+            val android = android(manager, network)
+            tracker?.launched(network, android)
+            write(servers(network, android))
+            tracker?.wrote(network)
         }
         val watching = tracker ?: return launch()
         watching.inTurn { launch() }
     }
 
     @Synchronized
-    fun watch(context: Context, changed: (Choice) -> Unit) {
+    /** [changed] says whether it wrote the choice. */
+    fun watch(context: Context, changed: (Choice) -> Boolean) {
         if (tracker != null) return
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return
         val watching = DnsTracker<Network>(
@@ -176,13 +179,14 @@ object GuestDns {
 internal class DnsTracker<N>(
     private val probe: (N, List<String>) -> GuestDns.Choice,
     private val run: (Runnable) -> Unit,
-    private val changed: (GuestDns.Choice) -> Unit,
+    private val changed: (GuestDns.Choice) -> Boolean,
 ) {
     private class Checked<N>(val network: N, val servers: List<String>, val choice: GuestDns.Choice)
 
     private val lock = Any()
     private var latest = 0
     private var latestNetwork: N? = null
+    private var latestServers: List<String>? = null
 
     @Volatile private var current: Checked<N>? = null
 
@@ -190,10 +194,14 @@ internal class DnsTracker<N>(
     private var installed: N? = null
     private var installedKnown = false
 
-    private fun install(network: N?, choice: GuestDns.Choice?) {
+    /** Recorded only once written: a write that failed leaves the servers that were there. */
+    private fun install(network: N?, choice: GuestDns.Choice) {
+        if (changed(choice)) wrote(network)
+    }
+
+    fun wrote(network: N?) = synchronized(lock) {
         installed = network
         installedKnown = true
-        choice?.let(changed)
     }
 
     fun cached(network: N?, servers: List<String>): GuestDns.Choice? =
@@ -212,17 +220,21 @@ internal class DnsTracker<N>(
         if (wasLatest) {
             latest++
             latestNetwork = null
+            latestServers = null
         }
         // Another network's servers, written since, stay.
         if (installed == network || (!installedKnown && wasLatest)) install(null, GuestDns.NO_NETWORK)
     }
 
-    /** A launch wrote [network]'s servers, or none: a probe still running for another network no longer holds. */
-    fun launched(network: N?) = synchronized(lock) {
-        install(network, null)
-        if (network == null || network != latestNetwork) {
+    /**
+     * A launch is about to write [network]'s [servers], or none: a probe still running for another network, or for
+     * servers it no longer reports, no longer holds.
+     */
+    fun launched(network: N?, servers: List<String>) = synchronized(lock) {
+        if (network == null || network != latestNetwork || servers != latestServers) {
             latest++
             latestNetwork = network
+            latestServers = servers
         }
     }
 
@@ -231,6 +243,7 @@ internal class DnsTracker<N>(
             // Also outdates a probe still running for another network: what was published last holds again.
             latest++
             latestNetwork = network
+            latestServers = servers
             // Published again: a launch on another network may have written its own choice since.
             cached(network, servers)?.let {
                 install(network, it)

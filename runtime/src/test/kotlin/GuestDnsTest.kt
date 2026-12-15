@@ -109,11 +109,12 @@ class GuestDnsTest {
         val pending = mutableListOf<Runnable>()
         val probed = mutableListOf<Pair<String, List<String>>>()
         val published = mutableListOf<GuestDns.Choice>()
+        var writes = true
 
         fun tracker() = DnsTracker<String>(
             probe = { network, servers -> probed += network to servers; GuestDns.Choice(servers, network) },
             run = { pending += it },
-            changed = { published += it },
+            changed = { if (writes) published += it; writes },
         )
     }
 
@@ -159,7 +160,7 @@ class GuestDnsTest {
         val tracker = probes.tracker()
         tracker.reported("a", listOf("10.0.0.1"))
         probes.pending.removeFirst().run()
-        tracker.inTurn { tracker.launched("b") }
+        tracker.inTurn { tracker.launched("b", listOf("10.0.0.2")); tracker.wrote("b") }
         tracker.lost("a")
         assertEquals(listOf("a"), probes.published.map { it.note })
     }
@@ -169,7 +170,7 @@ class GuestDnsTest {
         val probes = Probes()
         val tracker = probes.tracker()
         tracker.reported("a", listOf("10.0.0.1"))
-        tracker.launched("b")
+        tracker.launched("b", listOf("10.0.0.2"))
         probes.pending.removeFirst().run()
         assertEquals(emptyList<String>(), probes.published.map { it.note })
     }
@@ -179,7 +180,7 @@ class GuestDnsTest {
         val probes = Probes()
         val tracker = probes.tracker()
         tracker.reported("a", listOf("10.0.0.1"))
-        tracker.launched(null)
+        tracker.launched(null, emptyList())
         probes.pending.removeFirst().run()
         tracker.lost("a")
         assertEquals(emptyList<String>(), probes.published.map { it.note })
@@ -202,11 +203,36 @@ class GuestDnsTest {
     fun `a report of a lost network after a launch on the next one does not clear the next one's servers`() {
         val probes = Probes()
         val tracker = probes.tracker()
-        tracker.launched("b")
+        tracker.launched("b", listOf("10.0.0.2"))
+        tracker.wrote("b")
         tracker.reported("a", listOf("10.0.0.1"))
         tracker.lost("a")
         probes.pending.removeFirst().run()
         assertEquals(emptyList<String>(), probes.published.map { it.note })
+    }
+
+    @Test
+    fun `a launch with new servers on the same network outdates a probe of the old ones`() {
+        val probes = Probes()
+        val tracker = probes.tracker()
+        tracker.reported("a", listOf("10.0.0.1"))
+        tracker.launched("a", listOf("10.0.0.9"))
+        probes.pending.removeFirst().run()
+        assertEquals(emptyList<String>(), probes.published.map { it.note })
+    }
+
+    @Test
+    fun `servers that could not be written still count as there when their network is lost`() {
+        val probes = Probes()
+        val tracker = probes.tracker()
+        tracker.reported("a", listOf("10.0.0.1"))
+        probes.pending.removeFirst().run()
+        probes.writes = false
+        tracker.reported("b", listOf("10.0.0.2"))
+        probes.pending.removeFirst().run()
+        probes.writes = true
+        tracker.lost("a")
+        assertEquals(listOf("a", "the network was lost"), probes.published.map { it.note })
     }
 
     @Test
