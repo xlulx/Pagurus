@@ -157,14 +157,11 @@ class CompositorTest(unittest.TestCase):
         try:
             self.assertIn("ready", read_lines_until(serve, "ready", 10))
             stuck.connect(str(runtime / "pagurus-input"))
-            self.assertNotEqual(self.reader(serve), "reader 0")
+            self.assertNotEqual(self.reader_once(serve, lambda reader: reader != "reader 0"), "reader 0")
             # More than the compositor keeps for a reader, and more than the socket holds.
             serve.stdin.write(f"text 0 {'a' * 4000}\n" * 600)
             serve.stdin.flush()
-            deadline = time.monotonic() + 10
-            while self.reader(serve) != "reader 0" and time.monotonic() < deadline:
-                time.sleep(0.1)
-            self.assertEqual(self.reader(serve), "reader 0")
+            self.assertEqual(self.reader_once(serve, lambda reader: reader == "reader 0"), "reader 0")
         finally:
             stuck.close()
             serve.terminate()
@@ -172,10 +169,16 @@ class CompositorTest(unittest.TestCase):
             serve.stdin.close()
             serve.stdout.close()
 
-    def reader(self, serve):
-        serve.stdin.write("reader\n")
-        serve.stdin.flush()
-        return read_lines_until(serve, lambda line: line.startswith("reader "), 5)[-1]
+    def reader_once(self, serve, wanted):
+        """The compositor's reader once wanted accepts it, or the last one it had within 10 seconds."""
+        deadline = time.monotonic() + 10
+        while True:
+            serve.stdin.write("reader\n")
+            serve.stdin.flush()
+            reader = read_lines_until(serve, lambda line: line.startswith("reader "), 5)[-1]
+            if wanted(reader) or time.monotonic() > deadline:
+                return reader
+            time.sleep(0.1)
 
 def wait_for(condition, seconds):
     deadline = time.monotonic() + seconds
