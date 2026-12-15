@@ -1,11 +1,15 @@
 package io.github.xlulx.pagurus.desktop
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SoftTypingTest {
     private val typed = mutableListOf<Typed>()
-    private val typing = SoftTyping { typed += it }
+    private val readers = mutableListOf<Int>()
+    private var reader = 1
+    private val typing = SoftTyping({ it, to -> typed += it; readers += to }) { reader }
 
     private fun backspaces(count: Int) = List(count) { Typed.Key(14) }
 
@@ -61,10 +65,67 @@ class SoftTypingTest {
     }
 
     @Test
+    fun `deleting the end of a composed word keeps the rest composed`() {
+        typing.compose("ab")
+        typing.delete(1, 0)
+        typing.compose("a")
+        typing.compose("ac")
+        assertEquals(listOf(Typed.Text("ab")) + backspaces(1) + Typed.Text("c"), typed)
+    }
+
+    @Test
+    fun `chars deleted from a composed word are counted in code points`() {
+        typing.compose("a😀")
+        typing.delete(2, 0, chars = true)
+        typing.compose("ab")
+        assertEquals(listOf(Typed.Text("a😀")) + backspaces(1) + Typed.Text("b"), typed)
+        typed.clear()
+        typing.delete(3, 0, chars = true)
+        assertEquals(backspaces(3), typed)
+    }
+
+    @Test
     fun `a key ends the word being composed`() {
         typing.compose("ab")
         typing.key(Typed.Key(28))
         typing.compose("c")
         assertEquals(listOf(Typed.Text("ab"), Typed.Key(28), Typed.Text("c")), typed)
+    }
+
+    @Test
+    fun `long text goes in pieces that split no code point`() {
+        val text = "aé😀".repeat(1000)
+        val pieces = utf8Pieces(text, 10)
+        assertTrue(pieces.all { it.size <= 10 })
+        assertEquals(text, pieces.joinToString("") { it.toString(Charsets.UTF_8) })
+        assertEquals(listOf("a"), utf8Pieces("a", 4).map { it.toString(Charsets.UTF_8) })
+        assertEquals(emptyList<ByteArray>(), utf8Pieces("", 4))
+    }
+
+    @Test
+    fun `typing goes to the reader connected when it is typed`() {
+        typing.commit("a")
+        reader = 2
+        typing.key(Typed.Key(28))
+        assertEquals(listOf(1, 2), readers)
+    }
+
+    @Test
+    fun `a word composed for another reader is left, not corrected`() {
+        typing.compose("ab")
+        reader = 2
+        typing.compose("ac")
+        typing.compose("ad")
+        assertEquals(listOf(Typed.Text("ab"), Typed.Text("ac")) + backspaces(1) + Typed.Text("d"), typed)
+        assertEquals(listOf(1, 2, 2, 2), readers)
+    }
+
+    @Test
+    fun `a word left after a touch is not corrected`() {
+        typing.compose("ab")
+        assertTrue(typing.leaveComposing())
+        assertFalse(typing.leaveComposing())
+        typing.compose("abc")
+        assertEquals(listOf(Typed.Text("ab"), Typed.Text("abc")), typed)
     }
 }

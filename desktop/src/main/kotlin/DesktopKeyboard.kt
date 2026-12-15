@@ -14,9 +14,9 @@ import android.view.inputmethod.InputMethodManager
 
 /** The on-screen keyboard's way into the desktop: an editor that is shown only while the keyboard is asked for. */
 @SuppressLint("ViewConstructor")
-class DesktopKeyboard(context: Context, type: (Typed) -> Unit) : View(context) {
+class DesktopKeyboard(context: Context, type: (Typed, Int) -> Unit, reader: () -> Int) : View(context) {
     private val inputMethods = context.getSystemService(InputMethodManager::class.java)
-    private val typing = SoftTyping(type)
+    private val typing = SoftTyping(type, reader)
 
     /** Asked for: Android may still have hidden it (with Back, say). */
     var shown = false
@@ -54,6 +54,11 @@ class DesktopKeyboard(context: Context, type: (Typed) -> Unit) : View(context) {
         isFocusableInTouchMode = false
     }
 
+    /** A touch may move the desktop's focus: the word being composed is left as it is, the input method starts anew. */
+    fun desktopTouched() {
+        if (typing.leaveComposing() && shown) inputMethods.restartInput(this)
+    }
+
     override fun onCheckIsTextEditor(): Boolean = shown
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
@@ -83,7 +88,7 @@ class DesktopKeyboard(context: Context, type: (Typed) -> Unit) : View(context) {
         }
 
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-            typing.delete(beforeLength, afterLength)
+            typing.delete(beforeLength, afterLength, chars = true)
             return true
         }
 

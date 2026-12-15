@@ -119,5 +119,6 @@ COMP_HIDDEN void seat_touch(enum comp_touch_action action, int id, double x, dou
 /* Takes listen_fd, the input socket. */
 COMP_HIDDEN int input_init(struct wl_event_loop *loop, int listen_fd);
 COMP_HIDDEN void input_finish(void);
-COMP_HIDDEN void input_type_text(uint32_t modifiers, const char *utf8, size_t length);
-COMP_HIDDEN void input_type_key(uint32_t modifiers, uint32_t key);
+COMP_HIDDEN uint32_t input_reader(void);
+COMP_HIDDEN void input_type_text(uint32_t reader, uint32_t modifiers, const char *utf8, size_t length);
+COMP_HIDDEN void input_type_key(uint32_t reader, uint32_t modifiers, uint32_t key);

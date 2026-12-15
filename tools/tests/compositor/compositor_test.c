@@ -560,8 +560,10 @@ int main(int argc, char **argv) {
               "desktop client gone: scale %d, configure %dx%d", out.scale, configure.width, configure.height);
     }
 
-    /* Typing goes to the input socket's reader, the latest one connected, in order. */
-    comp_type_text(0, "lost", 4);
+    /* Typing goes to the input socket's reader, the latest one connected, in order; what was typed for another
+     * reader is dropped. */
+    CHECK(comp_typing_reader() == 0, "input: a reader before one connected");
+    comp_type_text(0, 0, "lost", 4);
     int old_reader = connect_input();
     CHECK(old_reader >= 0, "cannot connect to the input socket");
     char typed[64];
@@ -571,8 +573,10 @@ int main(int argc, char **argv) {
         wl_display_roundtrip(dpy);
         usleep(2000);
     }
-    comp_type_text(4, "\xc4\x9f\xf0\x9f\x98\x80", 6);
-    comp_type_key(1, 28);
+    uint32_t old_id = comp_typing_reader();
+    CHECK(old_id != 0, "input: no reader once one connected");
+    comp_type_text(old_id, 4, "\xc4\x9f\xf0\x9f\x98\x80", 6);
+    comp_type_key(old_id, 1, 28);
     ssize_t n = read_input(old_reader, typed, sizeof(want) - 1);
     CHECK(n == (ssize_t)sizeof(want) - 1 && memcmp(typed, want, sizeof(want) - 1) == 0, "input: read %zd bytes", n);
     int new_reader = connect_input();
@@ -581,7 +585,10 @@ int main(int argc, char **argv) {
         usleep(2000);
     }
     CHECK(read_input(old_reader, typed, 1) == -1, "input: the first reader was not closed");
-    comp_type_key(0, 14);
+    uint32_t new_id = comp_typing_reader();
+    CHECK(new_id != 0 && new_id != old_id, "input: reader %u after %u", new_id, old_id);
+    comp_type_key(old_id, 0, 111);
+    comp_type_key(new_id, 0, 14);
     n = read_input(new_reader, typed, 13);
     CHECK(n == 13 && typed[0] == 'K' && typed[9] == 14, "input: second reader read %zd bytes", n);
     close(old_reader);

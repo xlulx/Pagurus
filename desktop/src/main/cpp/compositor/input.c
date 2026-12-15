@@ -4,6 +4,7 @@
 // 32-bit length and that many bytes: 'T' modifiers then UTF-8 text, 'K' modifiers then a key code.
 #define _GNU_SOURCE
 #include <errno.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -12,14 +13,18 @@
 #include "internal.h"
 
 /* Beyond this the reader is stuck: what is typed after it is dropped. */
-#define PENDING_MAX (64 * 1024)
+#define PENDING_MAX (1024 * 1024)
 
 static int g_listen_fd = -1, g_fd = -1;
+/* Which one g_fd is, counted from 1; 0 without one. Read from other threads. */
+static _Atomic uint32_t g_reader;
+static uint32_t g_readers;
 static struct wl_event_source *g_listen_source, *g_source;
 static char *g_pending;
 static size_t g_pending_length;
 
 static void drop_reader(void) {
+    atomic_store(&g_reader, 0);
     if (g_source) wl_event_source_remove(g_source);
     g_source = NULL;
     if (g_fd >= 0) close(g_fd);
@@ -73,6 +78,8 @@ static int on_connect(int fd, uint32_t mask, void *data) {
         return 0;
     }
     g_fd = reader;
+    if (++g_readers == 0) g_readers = 1;
+    atomic_store(&g_reader, g_readers);
     comp_log("pagurus-input connected");
     return 0;
 }
@@ -96,9 +103,15 @@ static void put32(char *at, uint32_t value) {
     for (int i = 0; i < 4; i++) at[i] = (char)(value >> (8 * i));
 }
 
-static void send_message(char kind, uint32_t modifiers, const char *body, size_t length) {
+uint32_t input_reader(void) { return atomic_load(&g_reader); }
+
+static void send_message(uint32_t reader, char kind, uint32_t modifiers, const char *body, size_t length) {
     if (g_fd < 0) {
         comp_log("typed while pagurus-input is not connected");
+        return;
+    }
+    if (reader != atomic_load(&g_reader)) {
+        comp_log("typed for a pagurus-input that is gone: dropped");
         return;
     }
     size_t size = 9 + length;
@@ -118,12 +131,12 @@ static void send_message(char kind, uint32_t modifiers, const char *body, size_t
     flush();
 }
 
-void input_type_text(uint32_t modifiers, const char *utf8, size_t length) {
-    if (length > 0) send_message('T', modifiers, utf8, length);
+void input_type_text(uint32_t reader, uint32_t modifiers, const char *utf8, size_t length) {
+    if (length > 0) send_message(reader, 'T', modifiers, utf8, length);
 }
 
-void input_type_key(uint32_t modifiers, uint32_t key) {
+void input_type_key(uint32_t reader, uint32_t modifiers, uint32_t key) {
     char body[4];
     put32(body, key);
-    send_message('K', modifiers, body, sizeof(body));
+    send_message(reader, 'K', modifiers, body, sizeof(body));
 }

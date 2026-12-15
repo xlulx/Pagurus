@@ -68,8 +68,11 @@ static void *type_input(void *arg) {
         line[strcspn(line, "\n")] = 0;
         unsigned modifiers, code;
         int at = 0;
-        if (sscanf(line, "text %u %n", &modifiers, &at) == 1 && at > 0) comp_type_text(modifiers, line + at, strlen(line + at));
-        else if (sscanf(line, "key %u %u", &modifiers, &code) == 2) comp_type_key(modifiers, code);
+        uint32_t reader = comp_typing_reader();
+        if (sscanf(line, "text %u %n", &modifiers, &at) == 1 && at > 0)
+            comp_type_text(reader, modifiers, line + at, strlen(line + at));
+        else if (sscanf(line, "key %u %u", &modifiers, &code) == 2)
+            comp_type_key(reader, modifiers, code);
     }
     return NULL;
 }

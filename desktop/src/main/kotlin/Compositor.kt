@@ -61,16 +61,25 @@ object Compositor {
         if (running) nativeKey(evdevCode, pressed)
     }
 
-    /** Typed into the desktop by pagurus-input, in the order given. */
-    fun type(typed: Typed) {
-        if (!running) return
+    /** The pagurus-input connected now, which types into the desktop: [NO_READER] when none is. */
+    val typingReader: Int
+        get() = if (running) nativeTypingReader() else NO_READER
+
+    /** Typed into the desktop by pagurus-input, in the order given, if [reader] is still the one connected. */
+    fun type(typed: Typed, reader: Int) {
+        if (!running || reader == NO_READER) return
         when (typed) {
-            is Typed.Text -> nativeTypeText(typed.modifiers, typed.text.toByteArray(Charsets.UTF_8))
-            is Typed.Key -> nativeTypeKey(typed.modifiers, typed.code)
+            is Typed.Text -> utf8Pieces(typed.text, TEXT_PIECE_BYTES).forEach { nativeTypeText(reader, typed.modifiers, it) }
+            is Typed.Key -> nativeTypeKey(reader, typed.modifiers, typed.code)
         }
     }
 
+    const val NO_READER = 0
+
     private const val PRIVATE_DIR = 0b111_000_000
+
+    // Well within what the compositor holds for pagurus-input.
+    private const val TEXT_PIECE_BYTES = 16 * 1024
 
     private external fun nativeStart(
         runtimeDir: String,
@@ -88,6 +97,7 @@ object Compositor {
     private external fun nativePointerButton(button: Int, pressed: Boolean)
     private external fun nativePointerAxis(vertical120: Int, horizontal120: Int)
     private external fun nativeKey(key: Int, pressed: Boolean)
-    private external fun nativeTypeText(modifiers: Int, utf8: ByteArray)
-    private external fun nativeTypeKey(modifiers: Int, key: Int)
+    private external fun nativeTypingReader(): Int
+    private external fun nativeTypeText(reader: Int, modifiers: Int, utf8: ByteArray)
+    private external fun nativeTypeKey(reader: Int, modifiers: Int, key: Int)
 }

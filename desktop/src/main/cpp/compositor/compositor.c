@@ -165,14 +165,18 @@ void comp_pointer_button(uint32_t button, int pressed) { queue(MSG_BUTTON, (int3
 void comp_pointer_axis(int vertical120, int horizontal120) { queue(MSG_AXIS, vertical120, horizontal120, 0, 0, 0); }
 void comp_key(uint32_t key, int pressed) { queue(MSG_KEY, (int32_t)key, pressed, 0, 0, 0); }
 void comp_touch(enum comp_touch_action action, int id, double x, double y) { queue(MSG_TOUCH, action, id, 0, x, y); }
-void comp_type_key(uint32_t modifiers, uint32_t key) { queue(MSG_TYPE_KEY, (int32_t)modifiers, (int32_t)key, 0, 0, 0); }
+uint32_t comp_typing_reader(void) { return input_reader(); }
 
-void comp_type_text(uint32_t modifiers, const char *utf8, size_t length) {
+void comp_type_key(uint32_t reader, uint32_t modifiers, uint32_t key) {
+    queue(MSG_TYPE_KEY, (int32_t)modifiers, (int32_t)key, (int32_t)reader, 0, 0);
+}
+
+void comp_type_text(uint32_t reader, uint32_t modifiers, const char *utf8, size_t length) {
     if (length == 0 || length > INT32_MAX) return;
     char *copy = malloc(length);
     if (!copy) return;
     memcpy(copy, utf8, length);
-    queue_data(MSG_TYPE_TEXT, (int32_t)modifiers, (int32_t)length, 0, 0, 0, copy);
+    queue_data(MSG_TYPE_TEXT, (int32_t)modifiers, (int32_t)length, (int32_t)reader, 0, 0, copy);
 }
 
 static int on_queue(int fd, uint32_t mask, void *data) {
@@ -190,8 +194,8 @@ static int on_queue(int fd, uint32_t mask, void *data) {
         case MSG_AXIS: seat_pointer_axis(m.a, m.b); break;
         case MSG_KEY: seat_key((uint32_t)m.a, m.b); break;
         case MSG_TOUCH: seat_touch((enum comp_touch_action)m.a, m.b, m.x, m.y); break;
-        case MSG_TYPE_TEXT: input_type_text((uint32_t)m.a, m.data, (size_t)m.b); break;
-        case MSG_TYPE_KEY: input_type_key((uint32_t)m.a, (uint32_t)m.b); break;
+        case MSG_TYPE_TEXT: input_type_text((uint32_t)m.c, (uint32_t)m.a, m.data, (size_t)m.b); break;
+        case MSG_TYPE_KEY: input_type_key((uint32_t)m.c, (uint32_t)m.a, (uint32_t)m.b); break;
         }
         free(m.data);
     }
