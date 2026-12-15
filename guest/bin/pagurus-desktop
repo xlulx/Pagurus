@@ -509,13 +509,14 @@ started() {
   scale
 }
 
-# pagurus-input again when it fails, a few times, while labwc is there. It ends
-# well when the app closes its socket.
+# pagurus-input again when it ends, a few times, while labwc is there: the app
+# drops one that stops reading. When the app leaves the desktop, labwc goes too.
 keep_typing() {
-  local tries=1
-  until pagurus-input; do
-    ((tries++ < TYPING_TRIES)) && [[ -S ${XDG_RUNTIME_DIR:-}/${WAYLAND_DISPLAY:-} ]] || return 0
+  local tries=0
+  while ((tries++ < TYPING_TRIES)); do
+    pagurus-input
     sleep 1
+    [[ -S ${XDG_RUNTIME_DIR:-}/${WAYLAND_DISPLAY:-} ]] || return 0
   done
 }
 

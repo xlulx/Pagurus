@@ -224,15 +224,23 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertIn("pagurus-input WAYLAND_DISPLAY=wayland-1", logged)
         self.assertIn("wlr-randr --output WL-1 --scale 2", logged)
 
-    def test_typing_starts_again_after_a_failure_while_labwc_is_there(self):
-        # Fails twice, then ends well, as when the app closes its socket.
-        self.fake("pagurus-input", 'echo typing >> "$LOG"; (($(grep -c typing "$LOG") >= 3)) && echo done >> "$LOG"\n'
-                                   '[[ -n $(grep done "$LOG") ]]')
+    def test_typing_starts_again_after_it_ends_while_labwc_is_there(self):
+        # Fails once, then ends well, as when the app drops it; labwc goes after the third.
+        self.fake("pagurus-input", 'echo typing >> "$LOG"; n=$(grep -c typing "$LOG")\n'
+                                   '((n >= 3)) && rm "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" && echo done >> "$LOG"\n'
+                                   '((n != 1))')
         self.fake_mode("2252x1026")
         self.run_script("started", runtime_dir=self.runtime_with_socket("wayland-1"), display="wayland-1")
         logged = self.logged_lines_until("done")
         time.sleep(1.5)
         self.assertEqual(self.logged().splitlines().count("typing"), 3, logged)
+
+    def test_typing_is_started_a_few_times_only(self):
+        self.fake("pagurus-input", 'echo typing >> "$LOG"')
+        self.fake_mode("2252x1026")
+        self.run_script("started", runtime_dir=self.runtime_with_socket("wayland-1"), display="wayland-1")
+        time.sleep(6.5)
+        self.assertEqual(self.logged().splitlines().count("typing"), 5)
 
     def test_typing_is_not_started_again_without_labwc(self):
         self.fake("pagurus-input", 'echo typing >> "$LOG"; exit 1')
