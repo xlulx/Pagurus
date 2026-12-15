@@ -51,7 +51,7 @@ void comp_touch(enum comp_touch_action action, int id, double x, double y);
 /* The program on the input socket now, which a new one replaces: 0 when there is none. Any thread. */
 uint32_t comp_typing_reader(void);
 /* Typed into the desktop by the program on the input socket, in order, if it is still reader: what was typed for
- * another one is not for this one. modifiers: 1 Shift, 4 Control, 8 Alt. */
-void comp_type_text(uint32_t reader, uint32_t modifiers, const char *utf8, size_t length);
+ * another one is not for this one. modifiers: 1 Shift, 4 Control, 8 Alt. 0 once queued, -1 when it is lost here. */
+int comp_type_text(uint32_t reader, uint32_t modifiers, const char *utf8, size_t length);
 /* key: a Linux KEY_* code, pressed and released. */
-void comp_type_key(uint32_t reader, uint32_t modifiers, uint32_t key);
+int comp_type_key(uint32_t reader, uint32_t modifiers, uint32_t key);

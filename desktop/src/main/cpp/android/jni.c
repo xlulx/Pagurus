@@ -125,15 +125,17 @@ JNIEXPORT void JNICALL JNI_METHOD(nativeKey)(JNIEnv *env, jobject thiz, jint key
 
 JNIEXPORT jint JNICALL JNI_METHOD(nativeTypingReader)(JNIEnv *env, jobject thiz) { return (jint)comp_typing_reader(); }
 
-JNIEXPORT void JNICALL JNI_METHOD(nativeTypeText)(JNIEnv *env, jobject thiz, jint reader, jint modifiers,
-                                                  jbyteArray utf8) {
+JNIEXPORT jboolean JNICALL JNI_METHOD(nativeTypeText)(JNIEnv *env, jobject thiz, jint reader, jint modifiers,
+                                                      jbyteArray utf8) {
     jsize length = (*env)->GetArrayLength(env, utf8);
     jbyte *bytes = (*env)->GetByteArrayElements(env, utf8, NULL);
-    if (!bytes) return;
-    comp_type_text((uint32_t)reader, (uint32_t)modifiers, (const char *)bytes, (size_t)length);
+    if (!bytes) return JNI_FALSE;
+    int queued = comp_type_text((uint32_t)reader, (uint32_t)modifiers, (const char *)bytes, (size_t)length) == 0;
     (*env)->ReleaseByteArrayElements(env, utf8, bytes, JNI_ABORT);
+    return queued ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT void JNICALL JNI_METHOD(nativeTypeKey)(JNIEnv *env, jobject thiz, jint reader, jint modifiers, jint key) {
-    comp_type_key((uint32_t)reader, (uint32_t)modifiers, (uint32_t)key);
+JNIEXPORT jboolean JNICALL JNI_METHOD(nativeTypeKey)(JNIEnv *env, jobject thiz, jint reader, jint modifiers,
+                                                     jint key) {
+    return comp_type_key((uint32_t)reader, (uint32_t)modifiers, (uint32_t)key) == 0 ? JNI_TRUE : JNI_FALSE;
 }

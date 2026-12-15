@@ -142,7 +142,7 @@ static int on_desktop_connect(int fd, uint32_t mask, void *data) {
 
 /* ---- the queue */
 
-static void queue_data(enum msg_type type, int32_t a, int32_t b, int32_t c, double x, double y, char *data) {
+static int queue_data(enum msg_type type, int32_t a, int32_t b, int32_t c, double x, double y, char *data) {
     int fd = atomic_load(&g_queue_fd);
     struct msg m = {.type = type, .a = a, .b = b, .c = c, .x = x, .y = y, .data = data};
     ssize_t n = -1;
@@ -150,11 +150,13 @@ static void queue_data(enum msg_type type, int32_t a, int32_t b, int32_t c, doub
         do n = write(fd, &m, sizeof(m));
         while (n < 0 && errno == EINTR);
     }
-    if (n != (ssize_t)sizeof(m)) free(data);
+    if (n == (ssize_t)sizeof(m)) return 0;
+    free(data);
+    return -1;
 }
 
-static void queue(enum msg_type type, int32_t a, int32_t b, int32_t c, double x, double y) {
-    queue_data(type, a, b, c, x, y, NULL);
+static int queue(enum msg_type type, int32_t a, int32_t b, int32_t c, double x, double y) {
+    return queue_data(type, a, b, c, x, y, NULL);
 }
 
 void comp_stop(void) { queue(MSG_STOP, 0, 0, 0, 0, 0); }
@@ -167,16 +169,17 @@ void comp_key(uint32_t key, int pressed) { queue(MSG_KEY, (int32_t)key, pressed,
 void comp_touch(enum comp_touch_action action, int id, double x, double y) { queue(MSG_TOUCH, action, id, 0, x, y); }
 uint32_t comp_typing_reader(void) { return input_reader(); }
 
-void comp_type_key(uint32_t reader, uint32_t modifiers, uint32_t key) {
-    queue(MSG_TYPE_KEY, (int32_t)modifiers, (int32_t)key, (int32_t)reader, 0, 0);
+int comp_type_key(uint32_t reader, uint32_t modifiers, uint32_t key) {
+    return queue(MSG_TYPE_KEY, (int32_t)modifiers, (int32_t)key, (int32_t)reader, 0, 0);
 }
 
-void comp_type_text(uint32_t reader, uint32_t modifiers, const char *utf8, size_t length) {
-    if (length == 0 || length > INT32_MAX) return;
+int comp_type_text(uint32_t reader, uint32_t modifiers, const char *utf8, size_t length) {
+    if (length == 0) return 0;
+    if (length > INT32_MAX) return -1;
     char *copy = malloc(length);
-    if (!copy) return;
+    if (!copy) return -1;
     memcpy(copy, utf8, length);
-    queue_data(MSG_TYPE_TEXT, (int32_t)modifiers, (int32_t)length, (int32_t)reader, 0, 0, copy);
+    return queue_data(MSG_TYPE_TEXT, (int32_t)modifiers, (int32_t)length, (int32_t)reader, 0, 0, copy);
 }
 
 static int on_queue(int fd, uint32_t mask, void *data) {

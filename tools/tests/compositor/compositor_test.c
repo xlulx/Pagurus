@@ -618,9 +618,13 @@ int main(int argc, char **argv) {
     wl_registry_destroy(registry);
     wl_display_disconnect(dpy);
 
+    CHECK(comp_type_key(0, 0, 30) == 0, "typing was not queued");
     comp_stop();
     pthread_join(thread, NULL);
     CHECK(result == 0, "comp_run returned %d", result);
+    /* What cannot be queued is reported lost, so the app does not correct it. */
+    CHECK(comp_type_key(0, 0, 30) != 0, "typing after the compositor stopped was not reported lost");
+    CHECK(comp_type_text(0, 0, "a", 1) != 0, "text after the compositor stopped was not reported lost");
     if (failures) return 1;
     printf("compositor ok\n");
     return 0;

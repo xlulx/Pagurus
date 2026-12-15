@@ -44,10 +44,10 @@ fun utf8Pieces(text: String, maxBytes: Int): List<ByteArray> {
 /**
  * Turns an input method's editing into typing. The desktop knows nothing of the text being composed, so a word
  * being composed is typed as it comes and corrected by deleting what changed. Typing goes to the pagurus-input that
- * [reader] gives: a word composed for another one, or before the desktop was touched, is not corrected but left as
- * it is, as its corrections could land elsewhere.
+ * [reader] gives: a word composed for another one, before the desktop was touched, or with an edit [type] lost (it
+ * returns false) is not corrected but left as it is, as its corrections could land elsewhere.
  */
-class SoftTyping(private val type: (Typed, Int) -> Unit, private val reader: () -> Int) {
+class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: () -> Int) {
     private var composing = ""
     private var composingReader = 0
 
@@ -57,8 +57,7 @@ class SoftTyping(private val type: (Typed, Int) -> Unit, private val reader: () 
     }
 
     fun compose(text: String) {
-        replaceComposing(text)
-        composing = text
+        composing = if (replaceComposing(text)) text else ""
     }
 
     fun finishComposing() {
@@ -78,9 +77,9 @@ class SoftTyping(private val type: (Typed, Int) -> Unit, private val reader: () 
         val composed = composing.codePointCount(0, composing.length)
         val deleted = if (chars) composedCodePoints(wanted) + (wanted - composing.length).coerceAtLeast(0) else wanted
         val kept = composed - deleted
-        composing = if (kept > 0) composing.substring(0, composing.offsetByCodePoints(0, kept)) else ""
-        repeat(deleted) { type(Typed.Key(BACKSPACE), to) }
-        repeat(after.coerceIn(0, MAX_DELETE)) { type(Typed.Key(DELETE), to) }
+        val left = if (kept > 0) composing.substring(0, composing.offsetByCodePoints(0, kept)) else ""
+        val keys = List(deleted) { Typed.Key(BACKSPACE) } + List(after.coerceIn(0, MAX_DELETE)) { Typed.Key(DELETE) }
+        composing = if (send(keys, to)) left else ""
     }
 
     fun key(typed: Typed) {
@@ -106,13 +105,17 @@ class SoftTyping(private val type: (Typed, Int) -> Unit, private val reader: () 
         return composing.codePointCount(start, composing.length)
     }
 
-    private fun replaceComposing(text: String) {
+    /** Whether all of it was typed. */
+    private fun replaceComposing(text: String): Boolean {
         val to = target()
         var common = composing.commonPrefixWith(text).length
         if (common > 0 && Character.isHighSurrogate(text[common - 1])) common--
-        repeat(composing.codePointCount(common, composing.length)) { type(Typed.Key(BACKSPACE), to) }
-        if (common < text.length) type(Typed.Text(text.substring(common)), to)
+        val backspaces = List(composing.codePointCount(common, composing.length)) { Typed.Key(BACKSPACE) }
+        return send(if (common < text.length) backspaces + Typed.Text(text.substring(common)) else backspaces, to)
     }
+
+    /** Typed in order until one is lost: what follows a lost edit would land in the wrong place. */
+    private fun send(typed: List<Typed>, to: Int): Boolean = typed.all { type(it, to) }
 
     private companion object {
         const val BACKSPACE = 14

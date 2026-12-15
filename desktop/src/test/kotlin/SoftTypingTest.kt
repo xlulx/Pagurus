@@ -9,7 +9,8 @@ class SoftTypingTest {
     private val typed = mutableListOf<Typed>()
     private val readers = mutableListOf<Int>()
     private var reader = 1
-    private val typing = SoftTyping({ it, to -> typed += it; readers += to }) { reader }
+    private var losing = false
+    private val typing = SoftTyping({ it, to -> if (!losing) typed += it; readers += to; !losing }) { reader }
 
     private fun backspaces(count: Int) = List(count) { Typed.Key(14) }
 
@@ -129,6 +130,27 @@ class SoftTypingTest {
         typing.compose("ad")
         assertEquals(listOf(Typed.Text("ab"), Typed.Text("c"), Typed.Text("ad")), typed)
         assertEquals(listOf(1, 1, 2), readers)
+    }
+
+    @Test
+    fun `a word with an edit lost before the compositor is not corrected`() {
+        typing.compose("ab")
+        losing = true
+        typing.compose("ac")
+        losing = false
+        typing.compose("ad")
+        assertEquals(listOf(Typed.Text("ab"), Typed.Text("ad")), typed)
+    }
+
+    @Test
+    fun `nothing is typed after a lost edit`() {
+        typing.compose("abc")
+        losing = true
+        typing.delete(2, 1)
+        assertEquals(listOf(1, 1), readers)
+        losing = false
+        typing.compose("x")
+        assertEquals(listOf(Typed.Text("abc"), Typed.Text("x")), typed)
     }
 
     @Test

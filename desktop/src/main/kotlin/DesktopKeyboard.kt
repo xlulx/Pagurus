@@ -14,7 +14,7 @@ import android.view.inputmethod.InputMethodManager
 
 /** The on-screen keyboard's way into the desktop: an editor that is shown only while the keyboard is asked for. */
 @SuppressLint("ViewConstructor")
-class DesktopKeyboard(context: Context, type: (Typed, Int) -> Unit, reader: () -> Int) : View(context) {
+class DesktopKeyboard(context: Context, type: (Typed, Int) -> Boolean, reader: () -> Int) : View(context) {
     private val inputMethods = context.getSystemService(InputMethodManager::class.java)
     private val typing = SoftTyping(type, reader)
 

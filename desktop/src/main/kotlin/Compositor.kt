@@ -65,11 +65,14 @@ object Compositor {
     val typingReader: Int
         get() = if (running) nativeTypingReader() else NO_READER
 
-    /** Typed into the desktop by pagurus-input, in the order given, if [reader] is still the one connected. */
-    fun type(typed: Typed, reader: Int) {
-        if (!running || reader == NO_READER) return
-        when (typed) {
-            is Typed.Text -> utf8Pieces(typed.text, TEXT_PIECE_BYTES).forEach { nativeTypeText(reader, typed.modifiers, it) }
+    /**
+     * Typed into the desktop by pagurus-input, in the order given, if [reader] is still the one connected. False when
+     * it is lost before the compositor has it: a full queue, say.
+     */
+    fun type(typed: Typed, reader: Int): Boolean {
+        if (!running || reader == NO_READER) return false
+        return when (typed) {
+            is Typed.Text -> utf8Pieces(typed.text, TEXT_PIECE_BYTES).all { nativeTypeText(reader, typed.modifiers, it) }
             is Typed.Key -> nativeTypeKey(reader, typed.modifiers, typed.code)
         }
     }
@@ -98,6 +101,6 @@ object Compositor {
     private external fun nativePointerAxis(vertical120: Int, horizontal120: Int)
     private external fun nativeKey(key: Int, pressed: Boolean)
     private external fun nativeTypingReader(): Int
-    private external fun nativeTypeText(reader: Int, modifiers: Int, utf8: ByteArray)
-    private external fun nativeTypeKey(reader: Int, modifiers: Int, key: Int)
+    private external fun nativeTypeText(reader: Int, modifiers: Int, utf8: ByteArray): Boolean
+    private external fun nativeTypeKey(reader: Int, modifiers: Int, key: Int): Boolean
 }
