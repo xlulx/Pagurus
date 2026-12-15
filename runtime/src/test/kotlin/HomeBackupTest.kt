@@ -69,7 +69,7 @@ class HomeBackupTest {
         val other = tmp.newFolder("other")
         val checking = mutableListOf<Long>()
         val progress = mutableListOf<Long>()
-        val read = HomeBackup.restore(ByteArrayInputStream(archive), copy, { start(it, other) }, { checking += it }) {
+        val read = HomeBackup.restore(ByteArrayInputStream(archive), copy, { start(it, other) }, checking = { checking += it }) {
             progress += it
         }
 
@@ -224,6 +224,7 @@ class HomeBackupTest {
         assertFalse(copy.exists())
     }
 
+    @Test
     fun `a damaged backup changes nothing`() {
         val home = tmp.newFolder("home")
         write(File(home, "notes"), "from the backup")
@@ -288,6 +289,20 @@ class HomeBackupTest {
 
         assertEquals(archive.size.toLong(), restore(archive, home))
         assertEquals("from the backup", File(home, "notes").readText())
+    }
+
+    @Test
+    fun `a backup is not copied past the space the device needs to keep free`() {
+        val home = tmp.newFolder("home")
+        val archive = backUp(home.also { write(File(it, "notes"), "x") })
+        try {
+            HomeBackup.restore(ByteArrayInputStream(archive), copy, { started += it; start(it, home) }, free = { 0 })
+            fail()
+        } catch (e: IOException) {
+            assertEquals("Not enough free space to copy the backup.", e.message)
+        }
+        assertTrue(started.isEmpty())
+        assertFalse(copy.exists())
     }
 
     @Test

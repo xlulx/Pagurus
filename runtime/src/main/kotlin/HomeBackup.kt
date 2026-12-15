@@ -43,16 +43,25 @@ object HomeBackup {
         return bytes
     }
 
-    /** [copy] is outside Linux and removed afterwards. [start] runs a command in Linux. Returns the bytes read. */
+    /**
+     * [copy] is outside Linux and removed afterwards; it stops growing while [free] space is below [SPACE_KEPT].
+     * [start] runs a command in Linux. Returns the bytes read.
+     */
     fun restore(
         input: InputStream,
         copy: File,
         start: (List<String>) -> Process,
+        free: () -> Long = { copy.absoluteFile.parentFile!!.usableSpace },
         checking: (Long) -> Unit = {},
         progress: (Long) -> Unit = {},
     ): Long = try {
         val read = try {
-            copy.outputStream().use { copy(input, it, checking) }
+            copy.outputStream().use { output ->
+                copy(input, output) {
+                    if (free() < SPACE_KEPT) throw IOException("Not enough free space to copy the backup.")
+                    checking(it)
+                }
+            }
         } catch (e: SourceException) {
             throw e.cause
         }
@@ -131,5 +140,6 @@ object HomeBackup {
     }
 
     private const val MAX_KEPT = 4096
+    private const val SPACE_KEPT = 64L shl 20
     private const val JOIN_MILLIS = 10_000L
 }

@@ -201,7 +201,8 @@ class LinuxEnvironment(
         return input.use {
             it.awaitStart()
             val copy = File(context.cacheDir, RESTORE_COPY)
-            HomeBackup.restore(it, copy, { command -> start(command, mergeErrors = false, during) }, checking, progress)
+            val run = { command: List<String> -> start(command, mergeErrors = false, during) }
+            HomeBackup.restore(it, copy, run, checking = checking, progress = progress)
         }
     }
 
