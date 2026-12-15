@@ -56,6 +56,8 @@ unfinished=$data/pagurus/desktop-install-unfinished
 
 die() { printf 'pagurus-desktop: %s\n' "$1" >&2; exit 1; }
 
+unfinished_install() { [[ -e $unfinished || -L $unfinished ]]; }
+
 missing_packages() {
   local p
   for p in "${PACKAGES[@]}"; do
@@ -66,19 +68,26 @@ missing_packages() {
 install_packages() {
   local missing yes=$1 progress=$2
   mapfile -t missing < <(missing_packages)
-  ((${#missing[@]})) || return 0
+  local as_root=()
+  ((EUID == 0)) || as_root=(sudo)
+  # An install that was stopped or cut off can leave packages half set up.
+  if ((${#missing[@]} == 0)); then
+    unfinished_install || return 0
+    "${as_root[@]}" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a || die "the packages could not be set up"
+    rm -f "$unfinished"
+    return 0
+  fi
   printf 'The desktop needs %d packages (about 160 MB to download, 650 MB on disk):\n  %s\n' "${#missing[@]}" "${missing[*]}"
   if [[ $yes != 1 ]]; then
     local answer
     read -r -p 'Install them now? [Y/n] ' answer || answer=n
     [[ -z $answer || $answer == [Yy]* ]] || die "not installed"
   fi
-  local as_root=()
-  ((EUID == 0)) || as_root=(sudo)
-  # An install that was stopped or cut off can leave packages half set up.
   local repair=(true)
-  [[ ! -e $unfinished ]] || repair=("${as_root[@]}" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a)
-  mkdir -p "${unfinished%/*}" && : >"$unfinished" || die "the packages could not be installed"
+  ! unfinished_install || repair=("${as_root[@]}" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a)
+  # Made anew, so that a link restored in its place is not followed.
+  mkdir -p "${unfinished%/*}" && rm -f "$unfinished" && (set -C && : >"$unfinished") ||
+    die "the packages could not be installed"
   if ((progress)); then
     # For the app, with no terminal to ask in.
     echo "progress 0"
@@ -528,7 +537,7 @@ scale() {
 
 status() {
   local state=installed
-  [[ -n $(missing_packages) ]] && state=missing
+  [[ -n $(missing_packages) ]] || unfinished_install && state=missing
   printf '%s %s\n' "$state" "$(cat "$kept_scale" 2>/dev/null || echo auto)"
 }
 
@@ -541,10 +550,11 @@ install_desktop() {
       *) die "usage: pagurus-desktop install [--yes] [--progress]" ;;
     esac
   done
-  if ((progress)); then
-    stoppable install_steps "$yes" 1
+  # Only the app, which answers with --yes, stops an install.
+  if ((progress && yes)); then
+    stoppable install_steps 1 1
   else
-    install_steps "$yes" 0
+    install_steps "$yes" "$progress"
   fi
 }
 

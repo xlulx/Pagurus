@@ -353,6 +353,41 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertEqual(self.logged().splitlines()[0], "dpkg --configure -a")
         self.assertFalse(self.unfinished.exists())
 
+    def test_an_install_that_did_not_finish_is_not_installed_and_installing_finishes_it(self):
+        self.fake("sudo", '"$@"')
+        self.fake("dpkg", 'echo "dpkg $*" >> "$LOG"')
+        self.unfinished.parent.mkdir(parents=True)
+        self.unfinished.touch()
+        self.assertEqual(self.run_script("status").stdout, "missing auto\n")
+        result = self.run_script("install", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.logged().splitlines(), ["dpkg --configure -a"])
+        self.assertFalse(self.unfinished.exists())
+        self.assertEqual(self.run_script("status").stdout, "installed auto\n")
+
+    def test_install_does_not_follow_a_link_in_place_of_its_mark(self):
+        self.fake_packages()
+        self.fake("apt-get", '[[ $* == *install* ]] || exit 0; exit 100')
+        target = self.root / "target"
+        target.write_text("kept\n")
+        self.unfinished.parent.mkdir(parents=True)
+        self.unfinished.symlink_to(target)
+        self.run_script("install", "--yes")
+        self.assertEqual(target.read_text(), "kept\n")
+        self.assertFalse(self.unfinished.is_symlink())
+        self.assertTrue(self.unfinished.exists())
+
+    def test_install_with_progress_asks_first_without_yes(self):
+        self.fake_packages()
+        self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"')
+        result = self.run_script("install", "--progress", stdin="n\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not installed", result.stderr)
+        self.assertEqual(self.logged(), "")
+        result = self.run_script("install", "--progress", stdin="y\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("apt-get update -q", self.logged())
+
     def test_install_for_the_app_reports_progress(self):
         self.fake_packages()
         self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"\n'
