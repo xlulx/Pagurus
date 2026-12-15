@@ -305,16 +305,19 @@ class DesktopScriptTest(unittest.TestCase):
     def test_install_does_not_start(self):
         self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
         self.fake("sudo", '"$@"')
+        self.fake("dpkg", 'echo "dpkg $*" >> "$LOG"')
         self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"')
         result = self.run_script("install", "--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.logged().splitlines(), ["apt-get update", "apt-get install -y --no-install-recommends labwc"])
+        self.assertEqual(self.logged().splitlines(), ["dpkg --configure -a", "apt-get update",
+                                                       "apt-get install -y --no-install-recommends labwc"])
         self.assertIn("Desktop tab", result.stdout)
         self.assertTrue((self.home / ".config/labwc/autostart").is_file())
 
     def test_install_for_the_app_reports_progress(self):
         self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
         self.fake("sudo", '"$@"')
+        self.fake("dpkg", 'echo "dpkg $*" >> "$LOG"')
         self.fake("apt-get", 'echo "apt-get $*" >> "$LOG"\n'
                              '[[ $* == *install* ]] || exit 0\n'
                              'printf "%s\\n" "dlstatus:1:0.0000:Retrieving" "dlstatus:3:40.5:Retrieving" Unpacking \\\n'
@@ -326,12 +329,14 @@ class DesktopScriptTest(unittest.TestCase):
             "progress 0", "progress 0", "progress 20", "Unpacking", "progress 60", "progress 100", "progress 100",
             "The desktop is installed. Open it in the Desktop tab."])
         self.assertEqual(self.logged().splitlines(), [
+            "dpkg --configure -a",
             "apt-get update -q",
             "apt-get install -y -q --no-install-recommends -o APT::Status-Fd=1 labwc"])
 
     def test_install_for_the_app_fails_when_apt_does(self):
         self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
         self.fake("sudo", '"$@"')
+        self.fake("dpkg", 'echo "dpkg $*" >> "$LOG"')
         self.fake("apt-get", '[[ $* == *install* ]] || exit 0; echo "pmstatus:labwc:50:Installing"; exit 100')
         result = self.run_script("install", "--yes", "--progress")
         self.assertEqual(result.returncode, 1)
@@ -341,6 +346,7 @@ class DesktopScriptTest(unittest.TestCase):
     def test_install_for_the_app_ends_with_apt_s_error(self):
         self.fake("dpkg-query", '[[ ${@: -1} == labwc ]] || printf installed')
         self.fake("sudo", '"$@"')
+        self.fake("dpkg", 'echo "dpkg $*" >> "$LOG"')
         self.fake("apt-get", '[[ $* == *install* ]] || exit 0; echo "E: Unable to fetch labwc" >&2; exit 100')
         result = self.run_script("install", "--yes", "--progress")
         self.assertEqual(result.returncode, 1)

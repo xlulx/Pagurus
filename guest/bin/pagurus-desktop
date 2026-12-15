@@ -73,12 +73,14 @@ install_packages() {
   fi
   local as_root=()
   ((EUID == 0)) || as_root=(sudo)
+  # dpkg --configure -a first: the app stops an install on Exit, which can leave packages half set up.
   if ((progress)); then
     # For the app, with no terminal to ask in.
     echo "progress 0"
     local log status
     log=$(mktemp) || die "the packages could not be installed"
-    { "${as_root[@]}" apt-get update -q &&
+    { "${as_root[@]}" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a &&
+      "${as_root[@]}" apt-get update -q &&
       "${as_root[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
         -o APT::Status-Fd=1 "${missing[@]}"; } 2>&1 | tee "$log" | progress_lines
     status=${PIPESTATUS[0]}
@@ -90,7 +92,8 @@ install_packages() {
     rm -f "$log"
     ((status == 0)) || die "the packages could not be installed"
   else
-    "${as_root[@]}" apt-get update && "${as_root[@]}" apt-get install -y --no-install-recommends "${missing[@]}" ||
+    "${as_root[@]}" dpkg --configure -a && "${as_root[@]}" apt-get update &&
+      "${as_root[@]}" apt-get install -y --no-install-recommends "${missing[@]}" ||
       die "the packages could not be installed"
   fi
 }
