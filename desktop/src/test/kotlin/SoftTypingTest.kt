@@ -121,6 +121,17 @@ class SoftTypingTest {
     }
 
     @Test
+    fun `a correction after an edit lost with its reader deletes nothing typed before`() {
+        typing.compose("ab")
+        // The compositor cannot queue this edit, so it drops the reader; a new one connects.
+        typing.compose("abc")
+        reader = 2
+        typing.compose("ad")
+        assertEquals(listOf(Typed.Text("ab"), Typed.Text("c"), Typed.Text("ad")), typed)
+        assertEquals(listOf(1, 1, 2), readers)
+    }
+
+    @Test
     fun `a word left after a touch is not corrected`() {
         typing.compose("ab")
         assertTrue(typing.leaveComposing())
