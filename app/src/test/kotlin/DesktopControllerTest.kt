@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -337,11 +338,12 @@ class DesktopControllerTest {
         process.print("progress 30\n")
         process.exit(0)
         installing.join(5_000)
-        assertTrue(process.inputClosed)
+        // Left open: closing it stops the install.
+        assertFalse(process.inputClosed)
         assertNull(desktop.state.installProgress)
         assertEquals(DesktopStatus.INSTALLED, desktop.state.status)
         assertFalse(desktop.state.busy)
-        assertFalse(session.installing.value)
+        waitUntil { !session.installing.value }
         assertEquals(0, launches)
     }
 
@@ -356,7 +358,7 @@ class DesktopControllerTest {
         assertEquals("E: Unable to fetch some archives", desktop.state.message)
         assertNull(desktop.state.installProgress)
         assertEquals(DesktopStatus.NOT_INSTALLED, desktop.state.status)
-        assertFalse(session.installing.value)
+        waitUntil { !session.installing.value }
     }
 
     @Test
@@ -386,14 +388,16 @@ class DesktopControllerTest {
         val installing = thread { desktop.install() }
         waitUntil { desktop.state.installProgress == 20 }
         session.stop()
-        assertTrue(process.destroyed)
+        // proot ignores SIGTERM: pagurus-desktop ends the install once its input closes.
+        assertTrue(process.inputClosed)
+        assertFalse(process.destroyed)
         process.print("E: Sub-process interrupted\n")
         process.exit(143)
         installing.join(5_000)
         assertNull(desktop.state.message)
         assertNull(desktop.state.installProgress)
         assertEquals(DesktopStatus.NOT_INSTALLED, desktop.state.status)
-        assertFalse(session.installing.value)
+        waitUntil { !session.installing.value }
     }
 
     @Test
@@ -421,10 +425,19 @@ class DesktopControllerTest {
         assertSame(process, running)
         val blocked = CountDownLatch(1)
         thread { session.blockAndStop().close(); blocked.countDown() }
-        waitUntil { process.destroyed }
+        waitUntil { process.inputClosed }
         assertFalse(blocked.await(200, TimeUnit.MILLISECONDS))
         process.exit(143)
         assertTrue(blocked.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `an install is held until it has ended, whether or not its output is read`() {
+        session.install { process }
+        assertNull(session.install { FakeProcess() })
+        process.exit(1)
+        waitUntil { !session.installing.value }
+        assertNotNull(session.install { FakeProcess() })
     }
 
     @Test

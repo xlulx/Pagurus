@@ -82,8 +82,8 @@ class DesktopSession {
 
     /**
      * `pagurus-desktop install`, as [start] starts the desktop: null when it is blocked, a stop was asked for since
-     * [stopsBefore], or the desktop or another install runs. A stop ends it; the next install repairs what it left.
-     * Whoever reads it calls [installEnded] once it has ended.
+     * [stopsBefore], or the desktop or another install runs. A stop ends it, as it ends the desktop; the next install
+     * repairs what it left. Its caller reads its output, or it stops once the pipe is full.
      */
     @Synchronized
     fun install(stopsBefore: Long = stops, launch: () -> Process): Process? {
@@ -92,12 +92,16 @@ class DesktopSession {
         val process = launch()
         installProcess = process
         _installing.value = true
+        thread(isDaemon = true, name = "desktop install") {
+            process.waitFor()
+            installEnded(process)
+        }
         onStart()
         return process
     }
 
     @Synchronized
-    fun installEnded(process: Process) {
+    private fun installEnded(process: Process) {
         if (installProcess !== process) return
         installProcess = null
         _installing.value = false
@@ -119,10 +123,14 @@ class DesktopSession {
     @Synchronized
     fun stop() {
         stops++
-        installProcess?.destroy()
+        installProcess?.let(::closeInput)
         val process = process ?: return
         if (_run.value != DesktopRun.RUNNING) return
         _run.value = DesktopRun.STOPPING
+        closeInput(process)
+    }
+
+    private fun closeInput(process: Process) {
         try {
             process.outputStream.close()
         } catch (_: IOException) {
@@ -321,13 +329,8 @@ class DesktopController(
                 flow {
                     val process = session.install(stops, startInstall) ?: return@flow
                     started = true
-                    try {
-                        process.outputStream.close()
-                        process.inputStream.bufferedReader().useLines { lines -> lines.forEach { emit(it) } }
-                        exit = process.waitFor()
-                    } finally {
-                        session.installEnded(process)
-                    }
+                    process.inputStream.bufferedReader().useLines { lines -> lines.forEach { emit(it) } }
+                    exit = process.waitFor()
                 }.flowOn(io).collect { line ->
                     val percent = desktopInstallProgress(line)
                     when {
