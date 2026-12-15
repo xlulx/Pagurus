@@ -7,6 +7,7 @@ import android.provider.DocumentsContract
 import android.system.Os
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -185,21 +186,27 @@ class LinuxEnvironment(
         uri: Uri,
         maintain: () -> LinuxGate.Maintenance,
         inLinux: (Uri) -> File? = { null },
+        checking: (Long) -> Unit = {},
         progress: (Long) -> Unit,
     ): Long {
         val during = maintain()
-        // A source that stops sending must not keep Linux closed.
-        val opening = CancellationSignal()
-        val input = StalledInput(RESTORE_IDLE_MS, cancelOpen = opening::cancel) {
-            inLinux(uri)?.inputStream()
-                ?: context.contentResolver.openAssetFileDescriptor(uri, "r", opening)?.createInputStream()
-                ?: throw IOException("cannot open $uri")
+        fun open(): InputStream {
+            // A source that stops sending must not keep Linux closed.
+            val opening = CancellationSignal()
+            val input = StalledInput(RESTORE_IDLE_MS, cancelOpen = opening::cancel) {
+                inLinux(uri)?.inputStream()
+                    ?: context.contentResolver.openAssetFileDescriptor(uri, "r", opening)?.createInputStream()
+                    ?: throw IOException("cannot open $uri")
+            }
+            try {
+                input.awaitStart()
+            } catch (e: Throwable) {
+                input.close()
+                throw e
+            }
+            return input
         }
-        return input.use {
-            it.awaitStart()
-            val stage = HomeBackup.stage(installer.rootfsDir, File(baseDir, "restore-stage"))
-            HomeBackup.restore(stage, { command -> start(command, mergeErrors = false, during) }, it, progress)
-        }
+        return HomeBackup.restore(::open, { start(it, mergeErrors = false, during) }, checking, progress)
     }
 
     /** For changes the app makes to Linux files itself; refused like [start]. */
