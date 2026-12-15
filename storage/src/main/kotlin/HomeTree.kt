@@ -61,10 +61,11 @@ class HomeTree(private val rootfs: File, val home: String) {
     fun move(id: String, targetParentId: String): String = moveTo(id, targetParentId, id.substringAfterLast('/'))
 
     fun delete(id: String) {
-        val file = location(id)
-        if (!exists(file)) throw FileNotFoundException(id)
-        FileTrees.deleteRecursively(file)
-        Files.deleteIfExists(metaFile(file).toPath())
+        FileTrees.withPinnedParent(rootfs, location(id)) { file ->
+            if (!exists(file)) throw FileNotFoundException(id)
+            FileTrees.deleteRecursively(file)
+            Files.deleteIfExists(metaFile(file).toPath())
+        }
     }
 
     private fun moveTo(id: String, targetParentId: String, name: String): String {

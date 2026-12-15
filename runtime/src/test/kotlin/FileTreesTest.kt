@@ -1,17 +1,31 @@
 package io.github.xlulx.pagurus.runtime
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.attribute.PosixFilePermissions
 
 class FileTreesTest {
     @get:Rule val tmp = TemporaryFolder()
+
+    @Test
+    fun `parent traversal refuses a replaced intermediate directory`() {
+        val root = tmp.newFolder("root")
+        val resolved = File(root, "home/user/document")
+        val other = tmp.newFolder("other")
+        Files.createSymbolicLink(File(root, "home").toPath(), other.toPath())
+        File(other, "user").mkdir()
+        assertThrows(IOException::class.java) {
+            FileTrees.withPinnedParent(root, resolved) { error("unexpected parent") }
+        }
+    }
 
     @Test
     fun `folders the guest closed to everyone are removed too, and links are not followed`() {

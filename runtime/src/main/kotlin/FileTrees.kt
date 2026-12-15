@@ -21,9 +21,22 @@ object FileTrees {
         deleteEntry(root.toPath())
     }
 
+    /** Resolve each parent from the pinned root. The final entry and its metadata share the same parent. */
+    fun withPinnedParent(root: File, file: File, action: (File) -> Unit) {
+        val relative = root.toPath().relativize(file.toPath())
+        require(relative.toString().isNotEmpty() && relative.none { it.toString() == ".." })
+        fun descend(parent: Path, index: Int) {
+            withDirectory(parent, repair = false) { directory ->
+                val child = directory.resolve(relative.getName(index))
+                if (index == relative.nameCount - 1) action(child.toFile()) else descend(child, index + 1)
+            }
+        }
+        descend(root.toPath(), 0)
+    }
+
     private fun deleteEntry(path: Path) {
         if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-            withDirectory(path) { directory ->
+            withDirectory(path, repair = true) { directory ->
                 Files.newDirectoryStream(directory).use { entries ->
                     for (entry in entries) deleteEntry(entry)
                 }
@@ -36,13 +49,16 @@ object FileTrees {
     // replacement link cannot redirect either permission repair or child lookup.
     private const val O_PATH = 0x200000
 
-    private fun withDirectory(path: Path, visit: (Path) -> Unit) {
+    private fun withDirectory(path: Path, repair: Boolean, visit: (Path) -> Unit) {
         if (System.getProperty("java.vm.name") != "Dalvik") {
             // Host tests run without android.system.Os.
-            val dir = path.toFile()
-            dir.setReadable(true, true)
-            dir.setWritable(true, true)
-            dir.setExecutable(true, true)
+            if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) throw IOException("directory changed: $path")
+            if (repair) {
+                val dir = path.toFile()
+                dir.setReadable(true, true)
+                dir.setWritable(true, true)
+                dir.setExecutable(true, true)
+            }
             visit(path)
             return
         }
@@ -58,7 +74,7 @@ object FileTrees {
                 val mode = Os.fstat(it.fileDescriptor).st_mode
                 if (!OsConstants.S_ISDIR(mode)) throw IOException("directory changed: $path")
                 val owner = OsConstants.S_IRWXU
-                if (mode and owner != owner) Os.chmod(directory.path, mode or owner)
+                if (repair && mode and owner != owner) Os.chmod(directory.path, mode or owner)
                 visit(directory.toPath())
             }
         } catch (e: ErrnoException) {
