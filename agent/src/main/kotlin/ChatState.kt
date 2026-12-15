@@ -72,6 +72,8 @@ data class ChatState(
     val running: Boolean = true,
     /** From a replayed message to the end of its turn. */
     val turnRunning: Boolean = false,
+    /** Accepted sends still owned by the writer, including any attachment copies. */
+    internal val preparing: Set<String> = emptySet(),
     private val nextKey: Int = 0,
 ) {
     val topLevel: List<ChatItem>
@@ -99,7 +101,7 @@ data class ChatState(
     fun withdrawn(key: String): ChatState {
         val left = items.filterNot { it.key == key }
         val pending = left.any { it is ChatItem.UserMessage && !it.delivered }
-        return copy(items = left, working = working && (turnRunning || pending))
+        return copy(items = left, preparing = preparing - key, working = working && (turnRunning || pending))
     }
 
     /** Claude Code did not start: a message sent since still waits for it. */
@@ -155,7 +157,9 @@ data class ChatState(
         // The oldest message not yet given to the agent; a turn runs from here on.
         is AgentEvent.UserReplayed -> {
             val index = items.indexOfFirst { it is ChatItem.UserMessage && !it.delivered }
-            val delivered = if (index < 0) this else copy(items = items.toMutableList().apply { set(index, (items[index] as ChatItem.UserMessage).copy(delivered = true)) })
+            val delivered = if (index < 0) this else copy(items = items.toMutableList().apply {
+                set(index, (items[index] as ChatItem.UserMessage).copy(delivered = true))
+            })
             delivered.copy(working = true, turnRunning = true)
         }
         is AgentEvent.UserText -> {
@@ -167,7 +171,7 @@ data class ChatState(
         is AgentEvent.RateLimit -> copy(rateLimited = event.takeIf { it.status != "allowed" && it.status.isNotEmpty() })
         is AgentEvent.TurnEnded -> {
             val ended = finishStreaming().copy(
-                working = false,
+                working = preparing.isNotEmpty() || queued.isNotEmpty(),
                 turnRunning = false,
                 permissions = emptyList(),
                 sessionId = event.sessionId ?: sessionId,
@@ -181,7 +185,12 @@ data class ChatState(
             }
         }
         is AgentEvent.Exited -> {
-            val ended = finishStreaming().allDelivered().copy(working = false, turnRunning = false, permissions = emptyList(), running = false)
+            val ended = finishStreaming().allDelivered().copy(
+                working = preparing.isNotEmpty(),
+                turnRunning = false,
+                permissions = emptyList(),
+                running = false,
+            )
             if (event.code == 0) ended else ended.add(ChatItem.Notice(ended.key(), exitText(event), isError = true))
         }
         is AgentEvent.ControlResponse -> if (event.error == null) this else add(ChatItem.Notice(key(), event.error, isError = true))
@@ -310,7 +319,9 @@ data class ChatState(
     }
 
     private fun allDelivered(): ChatState =
-        copy(items = items.map { if (it is ChatItem.UserMessage && !it.delivered) it.copy(delivered = true) else it })
+        copy(items = items.map {
+            if (it is ChatItem.UserMessage && !it.delivered && it.key !in preparing) it.copy(delivered = true) else it
+        })
 
     private fun finishStreaming(): ChatState = copy(
         items = items.map {

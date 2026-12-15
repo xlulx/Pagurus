@@ -141,6 +141,35 @@ class AgentChatTest {
     }
 
     @Test
+    fun `idle cleanup queued while a replacement starts closes only the old session`() {
+        val starting = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val replacement = StayingClaude("hello")
+        val first = ProcessBuilder("sh", "-c", "read line").start()
+        var starts = 0
+        val chat = AgentChat({ command ->
+            if (++starts == 1) first else {
+                starting.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                replacement.start(command)
+            }
+        })
+        try {
+            chat.send("one")
+            awaitState(chat) { !it.working && !first.isAlive }
+            chat.send("two")
+            assertTrue(starting.await(10, TimeUnit.SECONDS))
+            chat.closeIdleSession()
+            release.countDown()
+            chat.drain()
+            assertFalse(replacement.processes.single().waitFor(200, TimeUnit.MILLISECONDS))
+        } finally {
+            release.countDown()
+            chat.close()
+        }
+    }
+
+    @Test
     fun `closing while Claude Code starts for a sent message closes the session it starts`() {
         val starting = java.util.concurrent.CountDownLatch(1)
         val go = java.util.concurrent.CountDownLatch(1)

@@ -9,6 +9,7 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class ConversationsTest {
@@ -194,6 +195,40 @@ class ConversationsTest {
         conversations.newChat()
         assertEquals(ChatOptions(model = "opus", effort = "max"), conversations.currentOptions)
         shell.flags.forEach { it.createNewFile() }
+    }
+
+    @Test
+    fun `an earlier process exit does not allow deletion during attachment preparation`() {
+        val shell = PausingClaude(pausedBeforeResult("hello"))
+        val conversations = Conversations(shell)
+        conversations.send("hello")
+        val chat = conversations.current
+        await("the session starts") { chat.state.sessionId != null }
+        val id = chat.state.sessionId!!
+        val copying = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val preparation = object : Preparation {
+            override fun run() {
+                copying.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+
+            override fun notSent(reason: String) = Unit
+            override fun close() = Unit
+        }
+        conversations.send("next", preparation = preparation)
+        try {
+            assertTrue(copying.await(10, TimeUnit.SECONDS))
+            conversations.newChat()
+            shell.finish(0)
+            await("the process exits") { !chat.state.running }
+            assertTrue(conversations.isWorking(id))
+            assertFalse(conversations.forget(id))
+        } finally {
+            release.countDown()
+        }
+        chat.drain()
+        assertTrue(conversations.forget(id))
     }
 
     @Test

@@ -174,7 +174,7 @@ class Conversations(
                 park(chat)
             } else {
                 // A background turn ended: its process is not needed until the conversation is opened again.
-                chat.close()
+                chat.closeIdleSession()
                 if (chat !in unseen) unseen.add(chat)
             }
         }

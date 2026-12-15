@@ -56,7 +56,11 @@ class AgentChat(
         }
         val wasWorking = state.working
         var key = ""
-        update { it.userSent(message).also { sent -> key = sent.items.last().key } }
+        update {
+            val sent = it.userSent(message)
+            key = sent.items.last().key
+            sent.copy(preparing = sent.preparing + key)
+        }
         io.execute {
             try {
                 var running = synchronized(lock) { session?.takeIf { it.isRunning } }
@@ -70,21 +74,17 @@ class AgentChat(
                     preparation?.notSent(refused)
                     return@execute
                 }
-                if (preparation != null) {
-                    val shown = synchronized(lock) { generation }
-                    val failed = try {
-                        preparation.run()
-                        // It can take a while: Claude Code may have ended meanwhile.
-                        if (current.isRunning) null else "${harness.name} ended before the message was sent"
-                    } catch (e: Exception) {
-                        e.message ?: e.javaClass.simpleName
+                val shown = synchronized(lock) { generation }
+                try {
+                    preparation?.run()
+                    update(shown) {
+                        check(current.isRunning) { "${harness.name} ended before the message was sent" }
+                        it.copy(preparing = it.preparing - key)
                     }
-                    if (failed != null) {
-                        // Never written, so no replay will name it: it leaves the conversation, which goes on as it was.
-                        update(shown) { it.withdrawn(key) }
-                        preparation.notSent(failed)
-                        return@execute
-                    }
+                } catch (e: Exception) {
+                    update(shown) { it.withdrawn(key) }
+                    preparation?.notSent(e.message ?: e.javaClass.simpleName)
+                    return@execute
                 }
                 write { current.send(message) }
             } finally {
@@ -154,6 +154,11 @@ class AgentChat(
         io.execute { old?.close() }
     }
 
+    internal fun closeIdleSession() {
+        val idle = synchronized(lock) { session } ?: return
+        io.execute { idle.close() }
+    }
+
     /** Also closes a session that a send queued earlier is still starting. */
     fun close() {
         io.execute { synchronized(lock) { session }?.close() }
@@ -172,7 +177,7 @@ class AgentChat(
 
     /** On failure the message [key] leaves the conversation, and [failed] gets the reason. */
     private fun start(held: AutoCloseable?, key: String, failed: (String) -> Unit): AgentConnection? {
-        val myGeneration = synchronized(lock) { generation }
+        val myGeneration = synchronized(lock) { ++generation }
         restartForEffort = false
         val starting = if (held == null) shell else GuestShell.Holding(shell, held)
         return try {
