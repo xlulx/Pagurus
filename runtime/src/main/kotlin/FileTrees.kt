@@ -1,14 +1,15 @@
 package io.github.xlulx.pagurus.runtime
 
+import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.SimpleFileVisitor
-import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 
 object FileTrees {
@@ -17,46 +18,52 @@ object FileTrees {
      * out of it.
      */
     fun deleteRecursively(root: File) {
-        val path = root.toPath()
-        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return
-        if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-            Files.delete(path)
-            return
-        }
-        openUp(path)
-        // walkFileTree does not follow symlinks unless asked to.
-        Files.walkFileTree(path, object : SimpleFileVisitor<Path>() {
-            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-                // The walker opens a folder before it visits it: its subfolders are opened up first.
-                Files.newDirectoryStream(dir).use { entries ->
-                    for (entry in entries) if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) openUp(entry)
-                }
-                return FileVisitResult.CONTINUE
-            }
-
-            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                Files.delete(file)
-                return FileVisitResult.CONTINUE
-            }
-
-            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
-                Files.deleteIfExists(file)
-                return FileVisitResult.CONTINUE
-            }
-
-            override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
-                if (exc != null) throw exc
-                Files.delete(dir)
-                return FileVisitResult.CONTINUE
-            }
-        })
+        deleteEntry(root.toPath())
     }
 
-    /** So that it can be listed and emptied, whatever mode the archive or the guest gave it. */
-    private fun openUp(dir: Path) {
-        dir.toFile().setWritable(true, true)
-        dir.toFile().setExecutable(true, true)
-        dir.toFile().setReadable(true, true)
+    private fun deleteEntry(path: Path) {
+        if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+            withDirectory(path) { directory ->
+                Files.newDirectoryStream(directory).use { entries ->
+                    for (entry in entries) deleteEntry(entry)
+                }
+            }
+        }
+        Files.deleteIfExists(path)
+    }
+
+    // O_PATH opens even mode-000 directories. Keep the descriptor through traversal so a
+    // replacement link cannot redirect either permission repair or child lookup.
+    private const val O_PATH = 0x200000
+
+    private fun withDirectory(path: Path, visit: (Path) -> Unit) {
+        if (System.getProperty("java.vm.name") != "Dalvik") {
+            // Host tests run without android.system.Os.
+            val dir = path.toFile()
+            dir.setReadable(true, true)
+            dir.setWritable(true, true)
+            dir.setExecutable(true, true)
+            visit(path)
+            return
+        }
+        try {
+            val fd = Os.open(path.toString(), O_PATH or OsConstants.O_NOFOLLOW, 0)
+            val pinned = try {
+                ParcelFileDescriptor.dup(fd)
+            } finally {
+                Os.close(fd)
+            }
+            pinned.use {
+                val directory = File("/proc/self/fd/${it.fd}")
+                val mode = Os.fstat(it.fileDescriptor).st_mode
+                if (!OsConstants.S_ISDIR(mode)) throw IOException("directory changed: $path")
+                val owner = OsConstants.S_IRWXU
+                if (mode and owner != owner) Os.chmod(directory.path, mode or owner)
+                visit(directory.toPath())
+            }
+        } catch (e: ErrnoException) {
+            throw IOException("cannot open directory $path", e)
+        }
     }
 
     fun sha256(input: InputStream): String {
