@@ -73,6 +73,10 @@ static void *type_input(void *arg) {
             comp_type_text(reader, modifiers, line + at, strlen(line + at));
         else if (sscanf(line, "key %u %u", &modifiers, &code) == 2)
             comp_type_key(reader, modifiers, code);
+        else if (strcmp(line, "reader") == 0) {
+            printf("reader %u\n", reader);
+            fflush(stdout);
+        }
     }
     return NULL;
 }

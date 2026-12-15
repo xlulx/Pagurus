@@ -8,6 +8,7 @@ Run: python3 -m unittest discover -s tools/tests
 import os
 import select
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -29,7 +30,7 @@ def run(*args, env=None, timeout=300):
 
 
 def read_lines_until(proc, wanted, seconds):
-    """Lines proc prints until one equals wanted or the time runs out.
+    """Lines proc prints until one equals wanted (or, when wanted is a function, one it accepts) or the time runs out.
 
     Reads proc's output pipe directly: select() does not see what Python's own buffer already holds. What follows
     the wanted line is kept for the next call."""
@@ -40,7 +41,7 @@ def read_lines_until(proc, wanted, seconds):
         while b"\n" in pending:
             line, pending = pending.split(b"\n", 1)
             lines.append(line.decode().strip())
-            if lines[-1] == wanted:
+            if wanted(lines[-1]) if callable(wanted) else lines[-1] == wanted:
                 proc.unread = pending
                 return lines
         left = deadline - time.monotonic()
@@ -147,6 +148,34 @@ class CompositorTest(unittest.TestCase):
             serve.stdin.close()
             serve.stdout.close()
 
+
+    def test_a_reader_that_stops_reading_is_dropped_with_what_was_typed(self):
+        runtime = self.runtime_dir("run-stuck")
+        serve = subprocess.Popen([str(self.build / "compositor_serve"), str(runtime), "60"], text=True,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        stuck = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            self.assertIn("ready", read_lines_until(serve, "ready", 10))
+            stuck.connect(str(runtime / "pagurus-input"))
+            self.assertNotEqual(self.reader(serve), "reader 0")
+            # More than the compositor keeps for a reader, and more than the socket holds.
+            serve.stdin.write(f"text 0 {'a' * 4000}\n" * 600)
+            serve.stdin.flush()
+            deadline = time.monotonic() + 10
+            while self.reader(serve) != "reader 0" and time.monotonic() < deadline:
+                time.sleep(0.1)
+            self.assertEqual(self.reader(serve), "reader 0")
+        finally:
+            stuck.close()
+            serve.terminate()
+            serve.wait(10)
+            serve.stdin.close()
+            serve.stdout.close()
+
+    def reader(self, serve):
+        serve.stdin.write("reader\n")
+        serve.stdin.flush()
+        return read_lines_until(serve, lambda line: line.startswith("reader "), 5)[-1]
 
 def wait_for(condition, seconds):
     deadline = time.monotonic() + seconds

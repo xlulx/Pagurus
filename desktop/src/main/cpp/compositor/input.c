@@ -12,7 +12,8 @@
 
 #include "internal.h"
 
-/* Beyond this the reader is stuck: what is typed after it is dropped. */
+/* Beyond this the reader is stuck and is dropped. Losing an edit must change the reader id: the app then leaves its
+ * composition instead of correcting text that never arrived. */
 #define PENDING_MAX (1024 * 1024)
 
 static int g_listen_fd = -1, g_fd = -1;
@@ -116,11 +117,15 @@ static void send_message(uint32_t reader, char kind, uint32_t modifiers, const c
     }
     size_t size = 9 + length;
     if (length > PENDING_MAX || g_pending_length + size > PENDING_MAX) {
-        comp_log("pagurus-input is not reading: typing dropped");
+        comp_log("pagurus-input is not reading: dropped");
+        drop_reader();
         return;
     }
     char *pending = realloc(g_pending, g_pending_length + size);
-    if (!pending) return;
+    if (!pending) {
+        drop_reader();
+        return;
+    }
     g_pending = pending;
     char *at = g_pending + g_pending_length;
     at[0] = kind;
