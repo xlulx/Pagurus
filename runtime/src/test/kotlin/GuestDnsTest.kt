@@ -154,6 +154,28 @@ class GuestDnsTest {
     }
 
     @Test
+    fun `losing a network does not replace what a launch on the next one wrote`() {
+        val probes = Probes()
+        val tracker = probes.tracker()
+        tracker.reported("a", listOf("10.0.0.1"))
+        probes.pending.removeFirst().run()
+        tracker.inTurn { tracker.launched("b") }
+        tracker.lost("a")
+        assertEquals(listOf("a"), probes.published.map { it.note })
+    }
+
+    @Test
+    fun `a launch on another network outdates a probe still running`() {
+        val probes = Probes()
+        val tracker = probes.tracker()
+        tracker.reported("a", listOf("10.0.0.1"))
+        tracker.launched("b")
+        tracker.launched("a".takeIf { false })
+        probes.pending.removeFirst().run()
+        assertEquals(emptyList<String>(), probes.published.map { it.note })
+    }
+
+    @Test
     fun `a probe that ends after a newer network's is not published`() {
         val probes = Probes()
         val tracker = probes.tracker()

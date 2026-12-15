@@ -103,17 +103,32 @@ object GuestDns {
     private val probes = Executors.newCachedThreadPool { Thread(it, "dns-probe").apply { isDaemon = true } }
     private var tracker: DnsTracker<Network>? = null
 
+    /** With no network nothing is reachable, and public servers would be asked first once one comes. */
+    private fun servers(network: Network?, android: List<String>): Choice =
+        if (network == null) NO_NETWORK else tracker?.cached(network, android) ?: choose(android, null)
+
     fun servers(context: Context): Choice {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return choose(emptyList(), null)
         val network = manager.activeNetwork
-        val android = network?.let { manager.getLinkProperties(it) }?.dnsServers?.map(::text).orEmpty()
-        return tracker?.cached(network, android) ?: choose(android, null)
+        return servers(network, android(manager, network))
     }
 
-    /** [write] runs in turn with the watcher's: a choice read before one it publishes is never written after it. */
+    private fun android(manager: ConnectivityManager, network: Network?): List<String> =
+        network?.let { manager.getLinkProperties(it) }?.dnsServers?.map(::text).orEmpty()
+
+    /**
+     * [write] runs in turn with the watcher's: a choice read before one it publishes is never written after it, and the
+     * watcher then knows the network it was for, so news of an earlier network does not replace it.
+     */
     fun install(context: Context, write: (Choice) -> Unit) {
-        val watching = tracker ?: return write(servers(context))
-        watching.inTurn { write(servers(context)) }
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return write(choose(emptyList(), null))
+        fun launch() {
+            val network = manager.activeNetwork
+            tracker?.launched(network)
+            write(servers(network, android(manager, network)))
+        }
+        val watching = tracker ?: return launch()
+        watching.inTurn { launch() }
     }
 
     @Synchronized
@@ -186,6 +201,14 @@ internal class DnsTracker<N>(
         if (latestNetwork == network) {
             latest++
             changed(GuestDns.NO_NETWORK)
+        }
+    }
+
+    /** A launch wrote [network]'s servers: a probe still running for another network no longer holds. */
+    fun launched(network: N?) = synchronized(lock) {
+        if (network != null && network != latestNetwork) {
+            latest++
+            latestNetwork = network
         }
     }
 
