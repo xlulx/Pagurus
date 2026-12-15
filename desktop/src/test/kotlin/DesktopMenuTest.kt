@@ -84,4 +84,18 @@ class DesktopMenuTest {
         text("2×").performClick()
         assertEquals(listOf("scale null", "scale 2.0"), done)
     }
+
+    @Test
+    fun `a scale chip compares with the scale when tapped, not when shown`() {
+        var current: Float? = 2f
+        val changing = object : DesktopHost {
+            override val scales = listOf(null, 1f, 2f)
+            override val scale get() = current
+            override fun setScale(scale: Float?) = Unit
+        }
+        menu.open(changing, keyboard = true)
+        current = 1f
+        text("2×").performClick()
+        assertEquals(listOf("scale 2.0"), done)
+    }
 }

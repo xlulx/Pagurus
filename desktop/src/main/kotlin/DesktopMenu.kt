@@ -103,7 +103,7 @@ class DesktopMenu(context: Context, private val actions: DesktopMenuActions) : F
                 isSelected = selected
                 setOnClickListener {
                     close()
-                    if (!selected) actions.scale(scale)
+                    if (scale != host.scale) actions.scale(scale)
                 }
             }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(6) })
         }
