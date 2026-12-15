@@ -51,8 +51,6 @@ wallpaper=$data/pagurus/wallpaper.png
 menu_icon=$data/pagurus/menu.svg
 theme=$data/themes/Pagurus/labwc
 kept_scale=$config/pagurus/desktop-scale
-# Exists while an install runs, and after one that did not finish.
-unfinished=$data/pagurus/desktop-install-unfinished
 
 die() { printf 'pagurus-desktop: %s\n' "$1" >&2; exit 1; }
 
@@ -63,7 +61,8 @@ confirm() {
   [[ -z $answer || $answer == [Yy]* ]] || die "not installed"
 }
 
-unfinished_install() { [[ -e $unfinished || -L $unfinished ]]; }
+# dpkg's own record of an install that was stopped or cut off, which apt refuses to go on from.
+unfinished_install() { [[ -n $(dpkg --audit 2>/dev/null) ]]; }
 
 missing_packages() {
   local p
@@ -74,28 +73,16 @@ missing_packages() {
 
 install_packages() {
   local missing yes=$1 progress=$2
-  # One install at a time, from the app or a terminal: they share the mark.
-  mkdir -p "${unfinished%/*}" && exec 9<"${unfinished%/*}" && flock -n 9 ||
-    die "another install of the desktop runs"
   mapfile -t missing < <(missing_packages)
+  ((${#missing[@]})) || return 0
   local as_root=() repair=(true)
   ((EUID == 0)) || as_root=(sudo)
-  # An install that was stopped or cut off can leave packages half set up.
-  ! unfinished_install || repair=("${as_root[@]}" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a)
-  if ((${#missing[@]} == 0)); then
-    unfinished_install || return 0
-    echo "An earlier install of the desktop did not finish."
-    confirm "Finish setting up its packages now?" "$yes"
-    "${repair[@]}" || die "the packages could not be set up"
-    rm -f "$unfinished"
-    return 0
-  fi
   printf 'The desktop needs %d packages (about 160 MB to download, 650 MB on disk):\n  %s\n' "${#missing[@]}" "${missing[*]}"
+  if unfinished_install; then
+    echo "An install that was stopped left packages half set up: they are set up first."
+    repair=("${as_root[@]}" env DEBIAN_FRONTEND=noninteractive dpkg --configure -a)
+  fi
   confirm "Install them now?" "$yes"
-  # Replaced at once, so that it is never missing and a link restored in its place is not followed.
-  local mark
-  mark=$(mktemp "$unfinished.XXXXXX") && mv -fT "$mark" "$unfinished" ||
-    die "the packages could not be installed"
   if ((progress)); then
     # For the app, with no terminal to ask in.
     echo "progress 0"
@@ -118,7 +105,6 @@ install_packages() {
       "${as_root[@]}" apt-get install -y --no-install-recommends "${missing[@]}" ||
       die "the packages could not be installed"
   fi
-  rm -f "$unfinished"
 }
 
 # The app stops an install by closing its standard input, as proot ignores
@@ -545,7 +531,7 @@ scale() {
 
 status() {
   local state=installed
-  [[ -n $(missing_packages) ]] || unfinished_install && state=missing
+  [[ -n $(missing_packages) ]] && state=missing
   printf '%s %s\n' "$state" "$(cat "$kept_scale" 2>/dev/null || echo auto)"
 }
 
