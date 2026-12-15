@@ -282,6 +282,21 @@ class DesktopControllerTest {
     }
 
     @Test
+    fun `Auto chosen during other work is a choice too`() {
+        status = "installed 1"
+        val desktop = controller()
+        desktop.refresh()
+        reading = {
+            desktop.scale(null)
+            assertNull(desktop.chosenScale)
+            desktop.scale(1f)
+        }
+        desktop.refresh()
+        assertEquals(listOf("scale", "1"), commands.last())
+        assertEquals(1f, desktop.state.scale)
+    }
+
+    @Test
     fun `a scale chosen while Linux files change is forgotten`() {
         val desktop = controller()
         reading = { desktop.scale(2f); desktop.forgetStatus() }

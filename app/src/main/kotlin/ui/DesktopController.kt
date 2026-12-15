@@ -270,7 +270,7 @@ class DesktopController(
 
     /** The scale chosen last: one still to be applied, or else the kept one. */
     val chosenScale: Float?
-        get() = chosen?.scale ?: state.scale
+        get() = chosen.let { if (it != null) it.scale else state.scale }
 
     /** Chosen while other work runs, as from the desktop's menu: it follows that work, the latest choice only. */
     fun scale(scale: Float?) {
