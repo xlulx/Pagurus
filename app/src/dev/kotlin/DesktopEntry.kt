@@ -1,13 +1,17 @@
 package io.github.xlulx.pagurus
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.view.Display
 import io.github.xlulx.pagurus.desktop.Compositor
 import io.github.xlulx.pagurus.desktop.DesktopActivity
+import io.github.xlulx.pagurus.desktop.DesktopHost
 import io.github.xlulx.pagurus.desktop.DesktopInput
 import io.github.xlulx.pagurus.runtime.DesktopBridge
+import io.github.xlulx.pagurus.ui.DESKTOP_SCALES
+import io.github.xlulx.pagurus.ui.DesktopController
 import java.io.File
 
 /** The experimental desktop, in this build. */
@@ -26,7 +30,10 @@ object DesktopEntry {
     }
 
     fun show(context: Context) {
-        context.startActivity(Intent(context, DesktopActivity::class.java))
+        DesktopActivity.host = ScaleHost(DesktopController.get(context))
+        val intent = Intent(context, DesktopActivity::class.java)
+        if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
     }
 
     /** The folder new terminals get, while the compositor runs. */
@@ -34,4 +41,10 @@ object DesktopEntry {
         if (Compositor.running) DesktopBridge.runtimeDir(context.filesDir) else null
 
     private const val DEFAULT_REFRESH_HZ = 60f
+
+    private class ScaleHost(private val controller: DesktopController) : DesktopHost {
+        override val scales: List<Float?> = DESKTOP_SCALES
+        override val scale: Float? get() = controller.state.scale
+        override fun setScale(scale: Float?) = controller.scale(scale)
+    }
 }

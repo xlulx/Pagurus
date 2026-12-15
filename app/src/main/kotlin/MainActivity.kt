@@ -24,6 +24,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,7 +96,7 @@ private fun PagurusApp(settings: AppSettings) {
     val linux = rememberLinuxController()
     val agent = rememberAgentController()
     val diagnostics = rememberDiagnostics(linux.environment) { agent.state.status }
-    val desktop = rememberDesktopController(linux)
+    val desktop = rememberDesktopController()
     LaunchedEffect(linux.state.installedVersion) { agent.refresh() }
     var destination by rememberSaveable { mutableStateOf(Destination.TERMINAL) }
     val linuxBusy = linux.state.busy != null
@@ -143,6 +144,13 @@ private fun PagurusApp(settings: AppSettings) {
         destination = Destination.TERMINAL
     }
     desktop.starting = { askForNotifications() }
+    // The controller outlives this screen.
+    DisposableEffect(desktop) {
+        onDispose {
+            desktop.install = {}
+            desktop.starting = {}
+        }
+    }
 
     val chat = @Composable { modifier: Modifier -> AgentRoute(linux, agent, modifier) }
     val terminal = @Composable { modifier: Modifier -> TerminalPane(linux, settings, { newTab() }, modifier) }

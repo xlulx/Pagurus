@@ -1,0 +1,113 @@
+package io.github.xlulx.pagurus.desktop
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Build
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+
+/** The on-screen keyboard's way into the desktop: an editor that is shown only while the keyboard is asked for. */
+@SuppressLint("ViewConstructor")
+class DesktopKeyboard(context: Context, type: (Typed) -> Unit) : View(context) {
+    private val inputMethods = context.getSystemService(InputMethodManager::class.java)
+    private val typing = SoftTyping(type)
+
+    /** Asked for: Android may still have hidden it (with Back, say). */
+    var shown = false
+        private set
+
+    init {
+        isFocusable = false
+        isFocusableInTouchMode = false
+    }
+
+    /** Whether the keyboard is on screen; when Android cannot tell (before 11), whether it was asked for. */
+    val visible: Boolean
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            shown && rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+        } else {
+            shown
+        }
+
+    fun toggle() = if (visible) hide() else show()
+
+    fun show() {
+        shown = true
+        isFocusable = true
+        isFocusableInTouchMode = true
+        requestFocus()
+        inputMethods.restartInput(this)
+        inputMethods.showSoftInput(this, 0)
+    }
+
+    fun hide() {
+        inputMethods.hideSoftInputFromWindow(windowToken, 0)
+        shown = false
+        clearFocus()
+        isFocusable = false
+        isFocusableInTouchMode = false
+    }
+
+    override fun onCheckIsTextEditor(): Boolean = shown
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        if (!shown) return null
+        // The desktop shows no suggestions: a word an input method composes is typed and corrected as it changes.
+        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION or
+            EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        return Connection()
+    }
+
+    private inner class Connection : BaseInputConnection(this, false) {
+        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            typing.commit(text?.toString().orEmpty())
+            return true
+        }
+
+        override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            typing.compose(text?.toString().orEmpty())
+            return true
+        }
+
+        override fun finishComposingText(): Boolean {
+            typing.finishComposing()
+            return true
+        }
+
+        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+            typing.delete(beforeLength, afterLength)
+            return true
+        }
+
+        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+            typing.delete(beforeLength, afterLength)
+            return true
+        }
+
+        override fun sendKeyEvent(event: KeyEvent): Boolean {
+            if (event.action != KeyEvent.ACTION_DOWN) return true
+            val character = event.getUnicodeChar(event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK).inv())
+            DesktopInput.softKey(event.keyCode, event.metaState, character)?.let(typing::key)
+            return true
+        }
+
+        override fun performEditorAction(editorAction: Int): Boolean {
+            typing.key(Typed.Key(DesktopInput.softKeyCode(KeyEvent.KEYCODE_ENTER)))
+            return true
+        }
+
+        override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence = ""
+
+        override fun getTextAfterCursor(length: Int, flags: Int): CharSequence = ""
+
+        override fun getSelectedText(flags: Int): CharSequence? = null
+    }
+}

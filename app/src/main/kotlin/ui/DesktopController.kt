@@ -1,20 +1,20 @@
 package io.github.xlulx.pagurus.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import io.github.xlulx.pagurus.DesktopEntry
 import io.github.xlulx.pagurus.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -342,8 +342,39 @@ class DesktopController(
         }
     }
 
-    private companion object {
-        const val COMMAND_SECONDS = 15L
+    companion object {
+        private const val COMMAND_SECONDS = 15L
+
+        // The application context lives as long as the process.
+        @SuppressLint("StaticFieldLeak")
+        @Volatile private var instance: Pair<Context, DesktopController>? = null
+
+        /** One per process, as the desktop is: the desktop's own menu changes its scale too. */
+        fun get(context: Context): DesktopController {
+            val app = context.applicationContext
+            // Only tests have more than one application.
+            instance?.takeIf { it.first === app }?.let { return it.second }
+            return synchronized(this) {
+                instance?.takeIf { it.first === app }?.second ?: create(app).also { instance = app to it }
+            }
+        }
+
+        private fun create(context: Context): DesktopController {
+            val linux = LinuxController.get(context)
+            return DesktopController(
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+                command = { args, seconds -> runDesktopScript(linux, args, seconds) },
+                launch = { linux.environment.start(listOf(DESKTOP_SCRIPT, "run"), desktop = true) },
+                prepare = { DesktopEntry.startCompositor(context) },
+                show = { DesktopEntry.show(context) },
+                messages = DesktopMessages(
+                    failed = context.getString(R.string.desktop_start_failed),
+                    stopped = context.getString(R.string.desktop_ended),
+                    scaleFailed = context.getString(R.string.desktop_scale_failed),
+                    linuxBusy = context.getString(R.string.desktop_linux_busy),
+                ),
+            )
+        }
     }
 }
 
@@ -372,24 +403,7 @@ private fun runDesktopScript(linux: LinuxController, args: List<String>, timeout
 private const val READ_MS = 2_000L
 
 @Composable
-fun rememberDesktopController(linux: LinuxController): DesktopController {
+fun rememberDesktopController(): DesktopController {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val messages = DesktopMessages(
-        failed = stringResource(R.string.desktop_start_failed),
-        stopped = stringResource(R.string.desktop_ended),
-        scaleFailed = stringResource(R.string.desktop_scale_failed),
-        linuxBusy = stringResource(R.string.desktop_linux_busy),
-    )
-    return remember {
-        val app: Context = context.applicationContext
-        DesktopController(
-            scope = scope,
-            command = { args, seconds -> runDesktopScript(linux, args, seconds) },
-            launch = { linux.environment.start(listOf(DESKTOP_SCRIPT, "run"), desktop = true) },
-            prepare = { DesktopEntry.startCompositor(app) },
-            show = { DesktopEntry.show(context) },
-            messages = messages,
-        )
-    }
+    return remember { DesktopController.get(context) }
 }
