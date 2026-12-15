@@ -122,7 +122,11 @@ class ChatPaneTest {
                 Surface {
                     ChatPane(
                         state,
-                        ChatActions(send = { sent += it; state = state.userSent(it) }, stop = { sent += "stop" }, editDraft = { draft = it }),
+                        ChatActions(
+                            send = { sent += it; state = state.userSent(it); draft = "" },
+                            stop = { sent += "stop" },
+                            editDraft = { draft = it },
+                        ),
                         draft = draft,
                     )
                 }
@@ -138,6 +142,19 @@ class ChatPaneTest {
         compose.onNodeWithContentDescription("Send").performClick()
         compose.onNodeWithText("Queued").assertIsDisplayed()
         assertEquals(listOf("list the files", "stop", "and count them"), sent)
+    }
+
+    @Test
+    fun `a message that is not sent stays in the box`() {
+        var draft by mutableStateOf("")
+        compose.setContent {
+            PagurusTheme {
+                Surface { ChatPane(ChatState(), ChatActions(send = {}, editDraft = { draft = it }), draft = draft) }
+            }
+        }
+        compose.onNodeWithText("Message the agent").performTextInput("list the files")
+        compose.onNodeWithContentDescription("Send").performClick()
+        assertEquals("list the files", draft)
     }
 
     @Test

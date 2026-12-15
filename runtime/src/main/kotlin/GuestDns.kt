@@ -77,30 +77,35 @@ object GuestDns {
 
     private const val HEADER_SIZE = 12
 
-    @Volatile private var current: Pair<List<String>, Choice>? = null
-    private var watching = false
     private val probes = Executors.newCachedThreadPool { Thread(it, "dns-probe").apply { isDaemon = true } }
+    private var tracker: DnsTracker<Network>? = null
 
     fun servers(context: Context): Choice {
-        val android = androidServers(context)
-        current?.let { (checked, choice) -> if (checked == android) return choice }
-        return choose(android, null)
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return choose(emptyList(), null)
+        val network = manager.activeNetwork
+        val android = network?.let { manager.getLinkProperties(it) }?.dnsServers?.mapNotNull { it.hostAddress }.orEmpty()
+        return tracker?.cached(network, android) ?: choose(android, null)
+    }
+
+    /** [write] runs in turn with the watcher's: a choice read before one it publishes is never written after it. */
+    fun install(context: Context, write: (Choice) -> Unit) {
+        val watching = tracker ?: return write(servers(context))
+        watching.inTurn { write(servers(context)) }
     }
 
     @Synchronized
     fun watch(context: Context, changed: (Choice) -> Unit) {
-        if (watching) return
+        if (tracker != null) return
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return
-        watching = true
+        val watching = DnsTracker<Network>(
+            probe = { network, android -> choose(android, answering(android, network)) },
+            run = probes::execute,
+            changed = changed,
+        )
+        tracker = watching
         manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
-                val android = properties.dnsServers.mapNotNull { it.hostAddress }
-                if (current?.first == android) return
-                probes.execute {
-                    val choice = choose(android, answering(android, network))
-                    current = android to choice
-                    changed(choice)
-                }
+                watching.reported(network, properties.dnsServers.mapNotNull { it.hostAddress })
             }
         })
     }
@@ -112,9 +117,50 @@ object GuestDns {
             }
         }.filter { (_, answered) -> answered.get() }.map { it.first }.toSet()
 
-    private fun androidServers(context: Context): List<String> {
-        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return emptyList()
-        val network = manager.activeNetwork ?: return emptyList()
-        return manager.getLinkProperties(network)?.dnsServers?.mapNotNull { it.hostAddress }.orEmpty()
+}
+
+/**
+ * A choice holds for one network and the servers it reported: another network can report the same addresses and
+ * answer differently. Only the latest report's choice is published, whichever probe finishes first.
+ */
+internal class DnsTracker<N>(
+    private val probe: (N, List<String>) -> GuestDns.Choice,
+    private val run: (Runnable) -> Unit,
+    private val changed: (GuestDns.Choice) -> Unit,
+) {
+    private class Checked<N>(val network: N, val servers: List<String>, val choice: GuestDns.Choice)
+
+    private val lock = Any()
+    private var latest = 0
+
+    @Volatile private var current: Checked<N>? = null
+
+    fun cached(network: N?, servers: List<String>): GuestDns.Choice? =
+        current?.takeIf { it.network == network && it.servers == servers }?.choice
+
+    fun <T> inTurn(block: () -> T): T = synchronized(lock, block)
+
+    fun reported(network: N, servers: List<String>) {
+        val mine = synchronized(lock) {
+            // Also outdates a probe still running for another network: what was published last holds again.
+            latest++
+            // Published again: a launch on another network may have written its own choice since.
+            cached(network, servers)?.let {
+                changed(it)
+                return
+            }
+            latest
+        }
+        run(
+            Runnable {
+                val choice = probe(network, servers)
+                // Published under the lock, so an older choice can never follow a newer one.
+                synchronized(lock) {
+                    if (mine != latest) return@Runnable
+                    current = Checked(network, servers, choice)
+                    changed(choice)
+                }
+            },
+        )
     }
 }

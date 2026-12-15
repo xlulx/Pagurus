@@ -10,6 +10,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 
 class RootfsInstallerTest {
@@ -188,6 +189,151 @@ class RootfsInstallerTest {
             assertTrue(File(base, "rootfs.staging/usr/bin/bash").isFile)
         }
         assertEquals(1, ran)
+    }
+
+    @Test
+    fun `if the new rootfs cannot move into place, the previous one comes back with its home and version`() {
+        val (first, firstSha) = archive("first")
+        installer.install(first, firstSha, "1")
+        File(base, "rootfs/root/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
+        File(base, "rootfs/etc/installed-package").writeText("x")
+        val (second, secondSha) = archive("second")
+
+        assertThrows(IOException::class.java) {
+            installer.install(second, secondSha, "2") { FileTrees.deleteRecursively(File(base, "rootfs.staging")) }
+        }
+        assertEquals("1", installer.installed()?.version)
+        assertEquals("#!bash first", File(base, "rootfs/usr/bin/bash").readText())
+        assertEquals("mine", File(base, "rootfs/root/notes").readText())
+        assertTrue(File(base, "rootfs/etc/installed-package").exists())
+        assertEquals(listOf("rootfs", "rootfs.properties"), base.list()!!.sorted())
+    }
+
+    @Test
+    fun `a relative home link into another kept directory survives an update`() {
+        val (first, sha) = archive()
+        installer.install(first, sha, "1")
+        val root = installer.rootfsDir
+        File(root, "root/users").mkdirs()
+        File(root, "root/users/notes").writeText("mine")
+        val home = File(root, "home").toPath()
+        Files.createSymbolicLink(home, home.fileSystem.getPath("root/users"))
+        installer.install(first, sha, "2")
+        assertEquals("root/users", Files.readSymbolicLink(home).toString())
+        assertEquals("mine", File(root, "home/notes").readText())
+        assertEquals("2", installer.installed()?.version)
+    }
+
+    @Test
+    fun `an update refuses a home link into the hard link store and restores the old rootfs`() {
+        val (first, sha) = archive()
+        installer.install(first, sha, "1")
+        val root = installer.rootfsDir
+        val stored = File(root, ".l2s/users/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
+        val home = File(root, "home").toPath()
+        Files.createSymbolicLink(home, home.fileSystem.getPath(".l2s/users"))
+        assertThrows(IOException::class.java) { installer.install(first, sha, "2") }
+        assertEquals(".l2s/users", Files.readSymbolicLink(home).toString())
+        assertEquals("mine", stored.readText())
+        assertEquals("1", installer.installed()?.version)
+    }
+
+    @Test
+    fun `a failed move restores a relative home link before the marker`() {
+        val (first, sha) = archive()
+        installer.install(first, sha, "1")
+        val root = installer.rootfsDir
+        File(root, "users/pagurus").mkdirs()
+        val home = File(root, "home").toPath()
+        Files.createSymbolicLink(home, home.fileSystem.getPath("users"))
+        File(root, ".l2s").mkdirs()
+        val broken = failingMove("rootfs/.l2s", "rootfs.keep/.l2s")
+        assertThrows(IOException::class.java) { broken.install(first, sha, "2") }
+        assertEquals("users", Files.readSymbolicLink(home).toString())
+        assertTrue(File(root, "home/pagurus").isDirectory)
+        assertEquals("1", installer.installed()?.version)
+    }
+
+    /** Fails that move once: the rollback's own move of it goes through. */
+    private fun failingMove(from: String, to: String): RootfsInstaller {
+        var failed = false
+        return RootfsInstaller(base) { a, b ->
+            if (!failed && a == File(base, from) && b == File(base, to)) {
+                failed = true
+                false
+            } else {
+                a.renameTo(b)
+            }
+        }
+    }
+
+    @Test
+    fun `a leftover rootfs_old is never put in place of the installed rootfs`() {
+        val (first, firstSha) = archive("first")
+        installer.install(first, firstSha, "1")
+        File(base, "rootfs/root/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
+        File(base, "rootfs.old/usr/bin/bash").apply { parentFile!!.mkdirs(); writeText("#!bash stale") }
+        val (second, secondSha) = archive("second")
+
+        assertThrows(IOException::class.java) {
+            failingMove("rootfs/root", "rootfs.keep/root").install(second, secondSha, "2")
+        }
+        assertEquals("1", installer.installed()?.version)
+        assertEquals("#!bash first", File(base, "rootfs/usr/bin/bash").readText())
+        assertEquals("mine", File(base, "rootfs/root/notes").readText())
+        assertFalse(File(base, "rootfs.keep").exists())
+    }
+
+    @Test
+    fun `a rolled back update leaves home without the new image's folders`() {
+        val (first, firstSha) = archive("first")
+        installer.install(first, firstSha, "1")
+        File(base, "rootfs/home/pagurus/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
+        File(base, "rootfs/.l2s").mkdirs()
+        val second = TestArchive.minimalRootfs("second").dir("./home").dir("./home/newuser")
+            .file("./home/newuser/.profile", "new").writeTo(File(tmp.root, "second.tar.xz"))
+
+        assertThrows(IOException::class.java) {
+            failingMove("rootfs.keep/.l2s", "rootfs/.l2s").install(second, FileTrees.sha256(second), "2")
+        }
+        assertEquals("1", installer.installed()?.version)
+        assertEquals("#!bash first", File(base, "rootfs/usr/bin/bash").readText())
+        assertEquals(listOf("pagurus"), File(base, "rootfs/home").list()!!.toList())
+        assertEquals("mine", File(base, "rootfs/home/pagurus/notes").readText())
+        assertTrue(File(base, "rootfs/.l2s").isDirectory)
+        assertEquals(listOf("rootfs", "rootfs.properties"), base.list()!!.sorted())
+    }
+
+    @Test
+    fun `a rolled back update from a rootfs without home has none again`() {
+        val (first, firstSha) = archive("first")
+        installer.install(first, firstSha, "1")
+        File(base, "rootfs/.l2s").mkdirs()
+        val second = TestArchive.minimalRootfs("second").dir("./home").dir("./home/newuser")
+            .file("./home/newuser/.profile", "new").writeTo(File(tmp.root, "second.tar.xz"))
+
+        assertThrows(IOException::class.java) {
+            failingMove("rootfs.keep/.l2s", "rootfs/.l2s").install(second, FileTrees.sha256(second), "2")
+        }
+        assertEquals("1", installer.installed()?.version)
+        assertFalse(File(base, "rootfs/home").exists())
+        assertTrue(File(base, "rootfs/.l2s").isDirectory)
+        assertEquals(listOf("rootfs", "rootfs.properties"), base.list()!!.sorted())
+    }
+
+    @Test
+    fun `a first install that fails leaves the kept homes for the next one`() {
+        File(base, "rootfs.keep/root/notes").apply { parentFile!!.mkdirs(); writeText("mine") }
+        File(base, "rootfs.keep/.l2s").mkdirs()
+        val (file, sha) = archive()
+
+        assertThrows(IOException::class.java) { failingMove("rootfs.keep/.l2s", "rootfs/.l2s").install(file, sha, "1") }
+        assertNull(installer.installed())
+        assertFalse(File(base, "rootfs").exists())
+        assertEquals("mine", File(base, "rootfs.keep/root/notes").readText())
+
+        installer.install(file, sha, "1")
+        assertEquals("mine", File(base, "rootfs/root/notes").readText())
     }
 
     @Test

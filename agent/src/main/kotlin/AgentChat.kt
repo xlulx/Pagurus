@@ -3,6 +3,15 @@ package io.github.xlulx.pagurus.agent
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
+/** What a message needs in Linux before Claude Code reads it, such as its attachments. Closed whether it ran or not. */
+interface Preparation : AutoCloseable {
+    /** Throws, with the reason, if the message cannot go. */
+    fun run()
+
+    /** It could not go, as [reason] says: the message has left the conversation, and goes back to who wrote it. */
+    fun notSent(reason: String)
+}
+
 /** Thread-safe; [onChange] runs under a lock and must not block. */
 class AgentChat(
     private val shell: GuestShell,
@@ -33,19 +42,52 @@ class AgentChat(
     @Volatile
     private var restartForEffort = false
 
-    fun send(text: String) {
+    /**
+     * [held]: a use of Linux the caller took when the message was written, so that no maintenance begins before Claude
+     * Code has started for it. [preparation] runs once Claude Code runs for it, just before it is written. Both are
+     * closed here once they are no longer needed.
+     */
+    fun send(text: String, held: AutoCloseable? = null, preparation: Preparation? = null) {
         val message = text.trim()
-        if (message.isEmpty()) return
+        if (message.isEmpty()) {
+            preparation?.close()
+            held?.close()
+            return
+        }
         val wasWorking = state.working
-        update { it.userSent(message) }
+        var key = ""
+        update {
+            val sent = it.userSent(message)
+            key = sent.items.last().key
+            sent.copy(preparing = sent.preparing + key)
+        }
         io.execute {
-            var running = synchronized(lock) { session?.takeIf { it.isRunning } }
-            if (running != null && restartForEffort && !wasWorking) {
-                restart(running)
-                running = null
+            try {
+                val running = synchronized(lock) { session?.takeIf { it.isRunning } }
+                val restart = running != null && restartForEffort && !wasWorking
+                var refused = "${harness.name} did not start"
+                val current = running?.takeUnless { restart } ?: start(held, key, restart) { refused = it }
+                if (current == null) {
+                    preparation?.notSent(refused)
+                    return@execute
+                }
+                val shown = synchronized(lock) { generation }
+                try {
+                    preparation?.run()
+                    update(shown) {
+                        check(current.isRunning) { "${harness.name} ended before the message was sent" }
+                        it.copy(preparing = it.preparing - key)
+                    }
+                } catch (e: Exception) {
+                    update(shown) { it.withdrawn(key) }
+                    preparation?.notSent(e.message ?: e.javaClass.simpleName)
+                    return@execute
+                }
+                write { current.send(message) }
+            } finally {
+                preparation?.close()
+                held?.close()
             }
-            val current = running ?: start() ?: return@execute
-            write { current.send(message) }
         }
     }
 
@@ -73,10 +115,19 @@ class AgentChat(
         }
     }
 
-    /** Null without a home. A new conversation gets its id here. */
-    fun folder(): String? = synchronized(lock) {
+    /** The conversation's id from the start: a new one gets the id Claude Code will be given. */
+    val id: String get() = synchronized(lock) { state.sessionId ?: newId() }
+
+    /** Nothing sent yet, so nothing to keep but what is being written. */
+    val unstarted: Boolean get() = state.let { it.sessionId == null && it.items.isEmpty() && !it.working }
+
+    /** Claude Code never started for it, so it is in no history: only kept, it can be shown again. */
+    val neverStarted: Boolean get() = state.let { it.sessionId == null && !it.working }
+
+    /** Its own folder, deleted with it, whatever folder it works in. Null without a home. */
+    fun attachmentFolder(): String? {
         val home = options.home ?: return null
-        if (state.sessionId != null) state.cwd ?: home else harness.conversationFolder(home, newId())
+        return harness.conversationFolder(home, id)
     }
 
     fun interrupt() {
@@ -100,27 +151,38 @@ class AgentChat(
         io.execute { old?.close() }
     }
 
+    internal fun closeIdleSession() {
+        val idle = synchronized(lock) { session } ?: return
+        io.execute { idle.close() }
+    }
+
+    /** Also closes a session that a send queued earlier is still starting. */
     fun close() {
-        val old = synchronized(lock) { session }
-        io.execute { old?.close() }
+        io.execute { synchronized(lock) { session }?.close() }
     }
 
-    /** Runs on [io]. */
-    private fun restart(running: AgentConnection) {
-        synchronized(lock) {
-            // Its exit is not news: the conversation goes on in the next process.
-            generation++
-            if (session === running) session = null
+    /** On failure the message [key] leaves the conversation, and [failed] gets the reason. */
+    private fun start(held: AutoCloseable?, key: String, restart: Boolean, failed: (String) -> Unit): AgentConnection? {
+        val (previous, before) = synchronized(lock) { session to generation }
+        if (previous != null) {
+            if (restart) previous.close()
+            // A dead process can still have final messages buffered in stdout.
+            if (!previous.awaitExit(RESTART_WAIT_MS)) {
+                val reason = "Still waiting for ${harness.name} to finish its previous session"
+                update(before) { it.withdrawn(key).failed(reason) }
+                failed(reason)
+                return null
+            }
         }
-        running.close()
-        running.awaitExit(RESTART_WAIT_MS)
-    }
-
-    private fun start(): AgentConnection? {
-        val myGeneration = synchronized(lock) { generation }
+        val myGeneration = synchronized(lock) {
+            if (generation != before) return null
+            session = null
+            ++generation
+        }
         restartForEffort = false
+        val starting = if (held == null) shell else GuestShell.Holding(shell, held)
         return try {
-            val started = harness.startChat(shell, startOptions()) { event ->
+            val started = harness.startChat(starting, startOptions()) { event ->
                 if (event is AgentEvent.RateLimit && event.windows.isNotEmpty()) onUsage(event.windows)
                 update(myGeneration) { it.reduce(event) }
             }
@@ -133,7 +195,9 @@ class AgentChat(
             }
             started
         } catch (e: Exception) {
-            update(myGeneration) { it.failed("Could not start ${harness.name}: ${e.message ?: e.javaClass.simpleName}") }
+            val reason = "Could not start ${harness.name}: ${e.message ?: e.javaClass.simpleName}"
+            update(myGeneration) { it.withdrawn(key).failed(reason) }
+            failed(reason)
             null
         }
     }

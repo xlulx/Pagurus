@@ -6,6 +6,13 @@ import java.util.concurrent.TimeUnit
 /** stdout and stderr merged. */
 fun interface GuestShell {
     fun start(command: List<String>): Process
+
+    /** Started under [held], a use of Linux the caller took earlier: not refused while it is held. */
+    fun start(command: List<String>, held: AutoCloseable): Process = start(command)
+
+    class Holding(private val shell: GuestShell, private val held: AutoCloseable) : GuestShell {
+        override fun start(command: List<String>): Process = shell.start(command, held)
+    }
 }
 
 internal class AgentSetup(private val shell: GuestShell) {

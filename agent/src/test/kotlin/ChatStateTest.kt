@@ -33,6 +33,61 @@ class ChatStateTest {
     }
 
     @Test
+    fun `a message withdrawn during a turn leaves the turn and the next message's replay alone`() {
+        var state = ChatState().userSent("A").reduce(AgentEvent.UserReplayed("A"))
+        state = state.userSent("B")
+        val b = state.items.last().key
+        state = state.withdrawn(b)
+        assertTrue(state.working)
+        assertEquals(listOf("A"), state.items.map { (it as ChatItem.UserMessage).text })
+
+        state = state.userSent("C").reduce(AgentEvent.UserReplayed("C"))
+        assertFalse((state.items.last() as ChatItem.UserMessage).queued)
+    }
+
+    @Test
+    fun `a message withdrawn while a later one is on its way leaves that one working`() {
+        var state = ChatState().userSent("A")
+        val a = state.items.last().key
+        state = state.userSent("C").withdrawn(a)
+        assertTrue(state.working)
+        assertEquals(listOf("C"), state.items.map { (it as ChatItem.UserMessage).text })
+    }
+
+    @Test
+    fun `a message withdrawn with no turn running leaves nothing working`() {
+        val state = ChatState().userSent("A")
+        val withdrawn = state.withdrawn(state.items.last().key)
+        assertFalse(withdrawn.working)
+        assertTrue(withdrawn.items.isEmpty())
+    }
+
+    @Test
+    fun `two messages withdrawn one after the other with no turn running leave nothing working`() {
+        var state = ChatState().userSent("A")
+        val a = state.items.last().key
+        state = state.userSent("B")
+        val b = state.items.last().key
+        state = state.withdrawn(a)
+        assertTrue(state.working)
+        state = state.withdrawn(b)
+        assertFalse(state.working)
+        assertTrue(state.items.isEmpty())
+    }
+
+    @Test
+    fun `a failed start leaves a message sent since working, until it fails too`() {
+        var state = ChatState().userSent("A")
+        val a = state.items.last().key
+        state = state.userSent("B")
+        val b = state.items.last().key
+        state = state.withdrawn(a).failed("Could not start")
+        assertTrue(state.working)
+        state = state.withdrawn(b).failed("Could not start")
+        assertFalse(state.working)
+    }
+
+    @Test
     fun `a tool call gets its input and output`() {
         val state = Fixtures.replay("read-file")
         val kinds = state.items.map { it::class.simpleName }
@@ -214,6 +269,17 @@ class ChatStateTest {
         assertFalse(state.working)
         assertTrue(state.items.any { it is ChatItem.Notice && it.text == "[Request interrupted by user]" })
         assertTrue((state.items.last() as ChatItem.AssistantText).text.contains("BANANA"))
+    }
+
+    @Test
+    fun `a new process acknowledges only messages still being prepared when the old one ended`() {
+        val accepted = ChatState().userSent("first").userSent("next")
+        val next = accepted.items.last().key
+        val settled = accepted.copy(preparing = setOf(next)).reduce(AgentEvent.Exited(0, emptyList()))
+        assertEquals(listOf("next"), settled.queued.map { it.text })
+        assertTrue(settled.working)
+        val replayed = settled.copy(preparing = emptySet()).reduce(AgentEvent.UserReplayed("next"))
+        assertTrue(replayed.queued.isEmpty())
     }
 
     @Test

@@ -88,12 +88,6 @@ internal object Transcripts {
         }
     }
 
-    fun delete(directory: File, id: String): Boolean {
-        if (!SESSION_FILE.matches("$id.jsonl")) return false
-        File(directory, id).takeIf { it.isDirectory }?.deleteRecursively()
-        return File(directory, "$id.jsonl").delete()
-    }
-
     /** As Claude Code does: a `custom-title` line appended to the transcript. */
     fun rename(directory: File, id: String, title: String): Boolean {
         if (!SESSION_FILE.matches("$id.jsonl")) return false

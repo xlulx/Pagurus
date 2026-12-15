@@ -9,6 +9,7 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class ConversationsTest {
@@ -108,6 +109,41 @@ class ConversationsTest {
     }
 
     @Test
+    fun `a new chat left before its first message is the next new chat`() {
+        val conversations = Conversations(PausingClaude())
+        val unstarted = conversations.current
+        val id = unstarted.id
+        conversations.newChat()
+        assertSame(unstarted, conversations.current)
+
+        conversations.open(ChatState(sessionId = "b"))
+        assertEquals("b", conversations.current.id)
+        conversations.newChat()
+        assertSame(unstarted, conversations.current)
+        assertEquals(id, conversations.current.id)
+    }
+
+    @Test
+    fun `deleting the conversation on screen shows the new chat that was left`() {
+        val conversations = Conversations(PausingClaude())
+        val unstarted = conversations.current
+        conversations.open(ChatState(sessionId = "b"))
+        assertTrue(conversations.forget("b"))
+        assertSame(unstarted, conversations.current)
+    }
+
+    @Test
+    fun `a message for a conversation that was left is not sent`() {
+        val shell = PausingClaude()
+        val conversations = Conversations(shell)
+        val left = conversations.current
+        conversations.open(ChatState(sessionId = "b"))
+        assertFalse(conversations.send("hello", to = left))
+        assertTrue(conversations.state.items.isEmpty())
+        assertTrue(shell.processes.isEmpty())
+    }
+
+    @Test
     fun `no new turn starts past the limit, but a queued message can be sent`() {
         val shell = PausingClaude(pausedBeforeResult("hello"), pausedBeforeResult("two-turns"))
         val conversations = Conversations(shell, maxWorking = 1)
@@ -162,6 +198,40 @@ class ConversationsTest {
     }
 
     @Test
+    fun `an earlier process exit does not allow deletion during attachment preparation`() {
+        val shell = PausingClaude(pausedBeforeResult("hello"))
+        val conversations = Conversations(shell)
+        conversations.send("hello")
+        val chat = conversations.current
+        await("the session starts") { chat.state.sessionId != null }
+        val id = chat.state.sessionId!!
+        val copying = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val preparation = object : Preparation {
+            override fun run() {
+                copying.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+
+            override fun notSent(reason: String) = Unit
+            override fun close() = Unit
+        }
+        conversations.send("next", preparation = preparation)
+        try {
+            assertTrue(copying.await(10, TimeUnit.SECONDS))
+            conversations.newChat()
+            shell.finish(0)
+            await("the process exits") { !chat.state.running }
+            assertTrue(conversations.isWorking(id))
+            assertFalse(conversations.forget(id))
+        } finally {
+            release.countDown()
+        }
+        chat.drain()
+        assertTrue(conversations.forget(id))
+    }
+
+    @Test
     fun `a conversation is let go before it is deleted, but not while it works`() {
         val shell = PausingClaude(pausedBeforeResult("hello"), "two-turns" to untilResult())
         val conversations = Conversations(shell)
@@ -178,5 +248,85 @@ class ConversationsTest {
         await("its process is closed") { !shell.processes[0].isAlive }
         assertFalse(conversations.switchTo(working))
         assertTrue(conversations.forget("not-open"))
+    }
+
+    @Test
+    fun `a new chat left before its first message is the next new chat, with the same id`() {
+        val conversations = Conversations(GuestShell { error("nothing is sent") })
+        val first = conversations.current
+        conversations.newChat()
+        assertSame(first, conversations.current)
+        conversations.open(ChatState(sessionId = "b"))
+        conversations.newChat()
+        assertSame(first, conversations.current)
+    }
+
+    @Test
+    fun `a new chat whose Claude Code could not start is the next new chat, saying why`() {
+        val conversations = Conversations(GuestShell { throw java.io.IOException("Linux is busy") })
+        val failed = conversations.current
+        conversations.send("hi")
+        failed.drain()
+        assertTrue((failed.state.items.last() as ChatItem.Notice).isError)
+        conversations.open(ChatState(sessionId = "b"))
+        conversations.newChat()
+        assertSame(failed, conversations.current)
+        assertTrue((failed.state.items.single() as ChatItem.Notice).isError)
+    }
+
+    @Test
+    fun `new chats left before they started are all kept, and come back oldest first`() {
+        val conversations = Conversations(GuestShell { throw java.io.IOException("Linux is busy") })
+        val failed = conversations.current
+        conversations.send("hi")
+        failed.drain()
+        conversations.newChat()
+        val empty = conversations.current
+        conversations.open(ChatState(sessionId = "h"))
+        conversations.newChat()
+        assertSame(failed, conversations.current)
+        conversations.newChat()
+        assertSame(empty, conversations.current)
+    }
+
+    @Test
+    fun `a new chat left while it starts, which then cannot, is the next new chat`() {
+        val go = java.util.concurrent.CountDownLatch(1)
+        val conversations = Conversations(GuestShell {
+            go.await(5, TimeUnit.SECONDS)
+            throw java.io.IOException("Linux is busy")
+        })
+        val failed = conversations.current
+        conversations.send("hi")
+        conversations.open(ChatState(sessionId = "h"))
+        go.countDown()
+        failed.drain()
+        await("it has failed") { !failed.state.working }
+        conversations.newChat()
+        assertSame(failed, conversations.current)
+        assertTrue((failed.state.items.single() as ChatItem.Notice).isError)
+    }
+
+    @Test
+    fun `a new chat from an empty one shows a chat that could not start`() {
+        val go = java.util.concurrent.CountDownLatch(1)
+        val conversations = Conversations(GuestShell {
+            go.await(5, TimeUnit.SECONDS)
+            throw java.io.IOException("Linux is busy")
+        })
+        val failed = conversations.current
+        conversations.send("hi")
+        conversations.newChat()
+        val empty = conversations.current
+        assertFalse(conversations.hasSpare)
+        go.countDown()
+        failed.drain()
+        await("it has failed") { conversations.hasSpare }
+        conversations.newChat()
+        assertSame(failed, conversations.current)
+        conversations.newChat()
+        assertSame(empty, conversations.current)
+        // Still unsent, so it waits again.
+        assertTrue(conversations.hasSpare)
     }
 }

@@ -2,11 +2,15 @@ package io.github.xlulx.pagurus.agent
 
 import java.io.IOException
 import java.io.InputStream
+import java.util.UUID
 
 object Attachments {
     const val DIR = "attachments"
 
     fun dir(folder: String): String = "$folder/$DIR"
+
+    /** A folder of its own for one message's files, so that their names are free and known before they are copied. */
+    fun messageDir(folder: String): String = "${dir(folder)}/${UUID.randomUUID().toString().take(8)}"
 
     /** No path, not hidden, not empty. */
     fun safeName(name: String?): String {
@@ -22,9 +26,9 @@ object Attachments {
         return (2..Int.MAX_VALUE).asSequence().map { "$stem ($it)$ext" }.first { !taken(it) }
     }
 
-    /** Through a guest shell, so the file belongs to the user the agent runs as. */
+    /** Through a guest shell, so the file belongs to the user the agent runs as. Never over a file already there. */
     fun copy(shell: GuestShell, dir: String, name: String, input: InputStream) {
-        val process = shell.start(listOf("/bin/sh", "-c", "mkdir -p -- \"\$1\" && cat > \"\$1/\$2\"", "sh", dir, name))
+        val process = shell.start(listOf("/bin/sh", "-c", "mkdir -p -- \"\$1\" && set -C && cat > \"\$1/\$2\"", "sh", dir, name))
         val output = StringBuilder()
         val reader = Thread({ output.append(process.inputStream.bufferedReader().readText()) }, "attachment-copy")
         reader.isDaemon = true

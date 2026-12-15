@@ -4,6 +4,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -48,7 +49,7 @@ class AgentHarnessTest {
                 override fun setPermissionMode(mode: PermissionMode) = Unit
                 override fun setModel(model: String?) = Unit
                 override fun close() = Unit
-                override fun awaitExit(timeoutMs: Long) = Unit
+                override fun awaitExit(timeoutMs: Long) = true
             }
         }
     }
@@ -60,7 +61,8 @@ class AgentHarnessTest {
         val agent = FakeAgent()
         val conversations = Conversations(noShell, { ChatOptions(home = "/home/pagurus") }, harness = agent)
         // Known before the first message, e.g. to copy attached files there.
-        val folder = conversations.currentFolder()
+        val id = conversations.current.id
+        val folder = conversations.current.attachmentFolder()
         conversations.send("hi")
         conversations.current.drain()
 
@@ -68,6 +70,7 @@ class AgentHarnessTest {
         val options = agent.started.single()
         assertEquals("/home/pagurus/fake/${options.sessionId}", options.cwd)
         assertEquals(folder, options.cwd)
+        assertEquals(id, options.sessionId)
     }
 
     @Test
@@ -77,6 +80,27 @@ class AgentHarnessTest {
         chat.drain()
         val notice = chat.state.items.last() as ChatItem.Notice
         assertEquals("Could not start Fake Agent: no such agent", notice.text)
+        assertFalse(chat.state.working)
+    }
+
+    @Test
+    fun `deleting a transcript refuses a project reached through a directory link`() {
+        val rootfs = File(dir, "rootfs")
+        val home = "/home/pagurus"
+        val id = "22222222-2222-2222-2222-222222222222"
+        val cwd = ClaudeCode.conversationFolder(home, id)
+        val project = Transcripts.directory(rootfs, home, cwd)
+        val draft = File(rootfs, "${cwd.removePrefix("/")}/draft.txt").apply {
+            parentFile!!.mkdirs()
+            writeText("working copy")
+        }
+        val other = File(dir, "other").apply { mkdirs() }
+        val transcript = File(other, "$id.jsonl").apply { writeText("keep") }
+        project.parentFile!!.mkdirs()
+        Files.createSymbolicLink(project.toPath(), other.toPath())
+        assertThrows(IOException::class.java) { ClaudeCode.deleteConversation(rootfs, home, id) }
+        assertEquals("keep", transcript.readText())
+        assertEquals("working copy", draft.readText())
     }
 
     @Test
@@ -99,7 +123,11 @@ class AgentHarnessTest {
         assertEquals("Greeting", ClaudeCode.conversations(rootfs, home).single().title)
 
         assertFalse(ClaudeCode.isConversationId("../$id"))
+        val workspace = File(rootfs, "home/pagurus/agents/$id").apply { mkdirs() }
+        val sidecar = File(project, "$id/subagents/note").apply { parentFile!!.mkdirs(); writeText("sidecar") }
         ClaudeCode.deleteConversation(rootfs, home, id)
+        assertFalse(workspace.exists())
+        assertFalse(sidecar.exists())
         assertTrue(ClaudeCode.conversations(rootfs, home).isEmpty())
         assertNull(ClaudeCode.loadConversation(rootfs, home, id))
         assertFalse("an emptied project goes too", project.exists())

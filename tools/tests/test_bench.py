@@ -133,7 +133,7 @@ class BenchTest(unittest.TestCase):
         self.write_script(gradle, f'echo "gradle $*" >>"{self.tmp}/stub.log"')
         zip_path = Path(shutil.make_archive(str(self.tmp / "gradle"), "zip", dist))
         (self.tmp / "gradle.sha256").write_text(checksum or hashlib.sha256(zip_path.read_bytes()).hexdigest())
-        path = self.make_bin(BASE_TOOLS + ["cp", "python3", "unzip"], ["sudo", "apt-get", "rg", "npm", "javac"])
+        path = self.make_bin(BASE_TOOLS + ["cp", "unzip"], ["sudo", "apt-get", "rg", "npm", "javac", "python3"])
         self.write_script(Path(path) / "curl", f"""
 out=; url=
 while (( $# )); do case $1 in -o) out=$2; shift ;; -*) ;; *) url=$1 ;; esac; shift; done

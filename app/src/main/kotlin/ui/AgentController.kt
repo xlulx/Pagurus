@@ -1,12 +1,12 @@
 package io.github.xlulx.pagurus.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
@@ -18,6 +18,7 @@ import io.github.xlulx.pagurus.agent.GuestShell
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -131,13 +132,31 @@ class AgentController(
             state = state.copy(status = status, busy = null, downloaded = null, signInUrl = null, error = error)
         }
     }
+
+    companion object {
+        @SuppressLint("StaticFieldLeak")
+        @Volatile private var instance: Pair<Context, AgentController>? = null
+
+        /** One per process, like [LinuxController]: an install or sign-in outlives any screen. */
+        fun get(context: Context): AgentController {
+            val app = context.applicationContext
+            instance?.takeIf { it.first === app }?.let { return it.second }
+            return synchronized(this) {
+                instance?.takeIf { it.first === app }?.second ?: create(app).also { instance = app to it }
+            }
+        }
+
+        private fun create(context: Context) = AgentController(
+            LinuxController.get(context).environment,
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        ) { url -> openInBrowser(context, url) }
+    }
 }
 
 @Composable
-fun rememberAgentController(linux: LinuxController): AgentController {
+fun rememberAgentController(): AgentController {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    return remember { AgentController(linux.environment, scope) { url -> openInBrowser(context, url) } }
+    return remember { AgentController.get(context) }
 }
 
 private fun openInBrowser(context: Context, url: String) {

@@ -12,8 +12,8 @@ class DesktopEntryTest {
     private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
 
     @Test
-    fun `only test builds open the desktop`() {
-        assertEquals(BuildConfig.FLAVOR == "dev", DesktopEntry.opener(context) != null)
+    fun `only test builds have the desktop`() {
+        assertEquals(BuildConfig.FLAVOR == "dev", DesktopEntry.available)
     }
 
     @Test

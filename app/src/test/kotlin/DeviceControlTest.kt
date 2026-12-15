@@ -2,6 +2,8 @@ package io.github.xlulx.pagurus
 
 import io.github.xlulx.pagurus.adb.Device
 import io.github.xlulx.pagurus.adb.Endpoint
+import io.github.xlulx.pagurus.adb.MaybeRanException
+import io.github.xlulx.pagurus.adb.NotAllowedException
 import io.github.xlulx.pagurus.adb.ShellResult
 import io.github.xlulx.pagurus.agent.AppToolResult
 import io.github.xlulx.pagurus.ui.DeviceControl
@@ -27,16 +29,28 @@ class DeviceControlTest {
 
         override suspend fun findConnect() = endpoint
 
+        var pairing: () -> Unit = {}
+
         override suspend fun pair(endpoint: Endpoint, code: String) {
+            pairing()
             pairError?.let { throw it }
         }
 
         var failing = false
         var failingPort = -1
 
-        override suspend fun run(endpoint: Endpoint, command: String): ShellResult {
+        /** Runs while connecting, before [run] asks whether it is still allowed. */
+        var connecting: () -> Unit = {}
+
+        /** The command reaches the device, and then the connection breaks. */
+        var breakAfterSending = false
+
+        override suspend fun run(endpoint: Endpoint, command: String, allowed: () -> Boolean): ShellResult {
             if (failing && (failingPort < 0 || endpoint.port == failingPort)) throw IOException("connection refused")
+            connecting()
+            if (!allowed()) throw NotAllowedException()
             commands += command
+            if (breakAfterSending) throw MaybeRanException(IOException("connection reset"))
             return output
         }
 
@@ -62,16 +76,16 @@ class DeviceControlTest {
     fun `pairing saves the pairing, and a failure says why`() = runBlocking {
         val control = control()
         control.setEnabled(true)
-        control.pairingStarted()
+        val attempt = control.pairingStarted()
         assertEquals(DeviceMessage.Pairing, control.state.value.message)
 
         link.pairError = IOException("wrong code")
-        assertTrue(control.pair(Endpoint("192.168.1.20", 37000), "123456").isFailure)
+        assertTrue(control.pair(Endpoint("192.168.1.20", 37000), "123456", attempt).isFailure)
         assertEquals(DeviceMessage.PairFailed("wrong code"), control.state.value.message)
         assertFalse(control.state.value.paired)
 
         link.pairError = null
-        assertTrue(control.pair(Endpoint("192.168.1.20", 37000), "123456").isSuccess)
+        assertTrue(control.pair(Endpoint("192.168.1.20", 37000), "123456", attempt).isSuccess)
         assertTrue(control.state.value.paired)
         assertEquals(true, saved)
     }
@@ -79,8 +93,11 @@ class DeviceControlTest {
     @Test
     fun `a cancelled pairing clears its message`() {
         val control = control()
-        control.pairingStarted()
-        control.pairingCancelled()
+        val first = control.pairingStarted()
+        val second = control.pairingStarted()
+        control.pairingCancelled(first)
+        assertEquals(DeviceMessage.Pairing, control.state.value.message)
+        control.pairingCancelled(second)
         assertEquals(null, control.state.value.message)
     }
 
@@ -139,6 +156,62 @@ class DeviceControlTest {
         link.endpoint = Endpoint("192.168.1.20", 41000)
         link.failingPort = 40000
         assertEquals(AppToolResult("package:android\npackage:com.example\n"), control.runForAgent("true"))
+    }
+
+    @Test
+    fun `turned off while connecting, the command is not sent`() = runBlocking {
+        val control = control(paired = true)
+        control.setEnabled(true)
+        link.connecting = { control.setEnabled(false) }
+        val result = control.runForAgent("pm uninstall com.example")
+        assertTrue(result.text, result.text.startsWith("Device control is off"))
+        assertEquals(listOf(Device.WIRELESS_DEBUGGING_OFF), link.commands)
+    }
+
+    @Test
+    fun `forgotten while a stale port is found again, the command is not sent`() = runBlocking {
+        val control = control(paired = true)
+        control.setEnabled(true)
+        control.runForAgent("true")
+        link.commands.clear()
+        link.failingPort = 40000
+        link.failing = true
+        link.endpoint = Endpoint("192.168.1.20", 41000)
+        link.connecting = { control.forget() }
+        val result = control.runForAgent("pm uninstall com.example")
+        assertTrue(result.text, result.text.startsWith("This device is not paired"))
+        assertTrue(link.commands.isEmpty())
+    }
+
+    @Test
+    fun `a command that may have run is not sent again, and the agent is told`() = runBlocking {
+        val control = control(paired = true)
+        control.setEnabled(true)
+        control.runForAgent("true")
+        link.commands.clear()
+        link.breakAfterSending = true
+        val result = control.runForAgent("pm uninstall com.example")
+        assertTrue(result.isError)
+        assertTrue(result.text, result.text.contains("may have run"))
+        assertEquals(listOf("pm uninstall com.example"), link.commands)
+    }
+
+    @Test
+    fun `a pairing started before turning off or forgetting is not saved`() = runBlocking {
+        val control = control()
+        control.setEnabled(true)
+        val attempt = control.pairingStarted()
+        control.setEnabled(false)
+        assertFalse(control.isCurrent(attempt))
+        control.setEnabled(true)
+        assertTrue(control.pair(Endpoint("192.168.1.20", 37000), "123456", attempt).isFailure)
+        assertFalse(control.state.value.paired)
+
+        val next = control.pairingStarted()
+        link.pairing = { control.forget() }
+        assertTrue(control.pair(Endpoint("192.168.1.20", 37000), "123456", next).isFailure)
+        assertFalse(control.state.value.paired)
+        assertEquals(false, saved)
     }
 
     @Test

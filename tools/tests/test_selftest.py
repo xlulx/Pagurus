@@ -33,10 +33,12 @@ class SelftestTest(unittest.TestCase):
             self.assertEqual([], failed)
             self.assertIn("All checks passed.", result.stdout)
         else:
-            # Without proot's fake root, /etc/passwd stays root's while the user's files are theirs, and chown is
-            # refused.
             user = pwd.getpwuid(os.geteuid()).pw_name
-            self.assertEqual([f"FAIL  env: files look like {user}'s", "FAIL  env: chown succeeds"], failed)
+            expected = [f"FAIL  env: files look like {user}'s"]
+            # The probe sets 1000:1000. A file owner can keep their UID and select any of their groups.
+            if os.geteuid() != 1000 or 1000 not in {os.getegid(), *os.getgroups()}:
+                expected.append("FAIL  env: chown succeeds")
+            self.assertEqual(expected, failed)
         self.assertIn("PASS  link: both names count 2 links", result.stdout)
         self.assertIn("PASS  link: unlink one name while chmod runs on the other", result.stdout)
         self.assertIn("PASS  link: the last name goes after its hidden file", result.stdout)

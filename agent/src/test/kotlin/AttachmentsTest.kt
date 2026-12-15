@@ -65,6 +65,23 @@ class AttachmentsTest {
     }
 
     @Test
+    fun `a copy never replaces a file already there`() {
+        val target = Attachments.dir(File(dir, "agents/x").path)
+        File(target, "notes.txt").apply { parentFile!!.mkdirs(); writeText("mine") }
+        assertThrows(IOException::class.java) {
+            Attachments.copy(shell, target, "notes.txt", "copy".byteInputStream())
+        }
+        assertEquals("mine", File(target, "notes.txt").readText())
+    }
+
+    @Test
+    fun `each message has a folder of its own in the attachments folder`() {
+        val first = Attachments.messageDir("/home/pagurus/agents/x")
+        assertTrue(first.startsWith("/home/pagurus/agents/x/attachments/"))
+        assertNotEquals(first, Attachments.messageDir("/home/pagurus/agents/x"))
+    }
+
+    @Test
     fun `a copy that fails says why`() {
         File(dir, "blocked").writeText("a file, not a folder")
         val error = assertThrows(IOException::class.java) {

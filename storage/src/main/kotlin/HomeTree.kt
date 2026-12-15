@@ -4,6 +4,7 @@ import io.github.xlulx.pagurus.runtime.FileTrees
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.nio.file.AccessDeniedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -61,10 +62,24 @@ class HomeTree(private val rootfs: File, val home: String) {
     fun move(id: String, targetParentId: String): String = moveTo(id, targetParentId, id.substringAfterLast('/'))
 
     fun delete(id: String) {
-        val file = location(id)
-        if (!exists(file)) throw FileNotFoundException(id)
-        FileTrees.deleteRecursively(file)
-        Files.deleteIfExists(metaFile(file).toPath())
+        val names = names(id)
+        if (names.isNullOrEmpty()) throw FileNotFoundException("$id cannot be changed")
+        val deleted = try {
+            FileTrees.withGuestHome(rootfs, home) { directory ->
+                directory.withParent(names.joinToString("/")) { file ->
+                    if (FileTrees.entryAttributes(file) == null) throw FileNotFoundException(id)
+                    FileTrees.deleteUserEntry(file)
+                    Files.deleteIfExists(metaFile(file).toPath())
+                    true
+                } == true
+            }
+        } catch (e: AccessDeniedException) {
+            val name = File(e.file ?: names.last()).name
+            throw FileNotFoundException("Permission denied for $name. Some entries may have been deleted.").also {
+                it.initCause(e)
+            }
+        }
+        if (deleted != true) throw FileNotFoundException(id)
     }
 
     private fun moveTo(id: String, targetParentId: String, name: String): String {

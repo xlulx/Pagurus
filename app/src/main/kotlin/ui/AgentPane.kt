@@ -76,6 +76,7 @@ fun AgentRoute(linux: LinuxController, agent: AgentController, modifier: Modifie
             attaching = chat.attaching,
             conversations = chat.conversationList,
             atLimit = chat.atLimit,
+            hasSpare = chat.hasSpare,
             options = chat.options,
             usage = chat.usage,
             warnBeforeBypass = !chat.bypassWarned,

@@ -25,6 +25,12 @@ class Conversations(
     private val switching = Any()
 
     private val background = CopyOnWriteArrayList<AgentChat>()
+
+    /**
+     * New chats left before Claude Code started for them, none closed: the next new chats, oldest first, so that no
+     * draft or message that could not start is lost.
+     */
+    private val spares = CopyOnWriteArrayList<AgentChat>()
     private val unseen = CopyOnWriteArrayList<AgentChat>()
 
     val state: ChatState get() = current.state
@@ -54,16 +60,32 @@ class Conversations(
         }
     }
 
-    fun currentFolder(): String? = current.folder()
-
-    fun send(text: String): Boolean {
-        if (atLimit) return false
-        current.send(text)
+    /**
+     * False if [to] is no longer the conversation on screen, or past the limit, with [held] and [preparation] left to
+     * the caller. See [AgentChat.send].
+     */
+    fun send(
+        text: String,
+        to: AgentChat = current,
+        held: AutoCloseable? = null,
+        preparation: Preparation? = null,
+    ): Boolean = synchronized(switching) {
+        if (to !== current || atLimit) return false
+        current.send(text, held, preparation)
         return true
     }
 
+    /** A chat that could not start waits: a new chat shows it, even from an empty one. */
+    val hasSpare: Boolean get() = spares.isNotEmpty()
+
     fun newChat() = synchronized(switching) {
-        leave(newAgentChat())
+        if (current.unstarted && spares.isEmpty()) return
+        leave(takeSpare() ?: newAgentChat())
+    }
+
+    private fun takeSpare(): AgentChat? = spares.firstOrNull()?.also {
+        spares.remove(it)
+        it.setOptions(options())
     }
 
     fun switchTo(sessionId: String): Boolean = synchronized(switching) {
@@ -98,7 +120,7 @@ class Conversations(
         val chat = all().firstOrNull { it.state.sessionId == sessionId } ?: return true
         if (chat.state.working) return false
         if (chat === current) {
-            current = newAgentChat()
+            current = takeSpare() ?: newAgentChat()
         } else {
             background.remove(chat)
             unseen.remove(chat)
@@ -109,7 +131,7 @@ class Conversations(
     }
 
     fun closeAll() {
-        for (chat in all()) {
+        for (chat in all() + spares) {
             chat.interrupt()
             chat.close()
         }
@@ -121,7 +143,15 @@ class Conversations(
         val previous = current
         current = next
         if (previous !== next) {
-            if (previous.state.working) background.add(previous) else previous.close()
+            when {
+                previous.state.working -> {
+                    background.add(previous)
+                    // Its start may have failed before it was added, unseen by [changed].
+                    if (previous.neverStarted) park(previous)
+                }
+                previous.neverStarted -> spares.add(previous)
+                else -> previous.close()
+            }
         }
         onChange()
     }
@@ -132,12 +162,21 @@ class Conversations(
         return chat
     }
 
+    /** It could not start, so no history has it: it waits for a new chat instead. Once, whoever calls first. */
+    private fun park(chat: AgentChat) {
+        if (background.remove(chat)) spares.addIfAbsent(chat)
+    }
+
     /** Called by [chat] after each change, while it holds its own lock: takes no lock here. */
     private fun changed(chat: AgentChat, state: ChatState) {
         if (chat !== current && chat in background && !state.working) {
-            // A background turn ended: its process is not needed until the conversation is opened again.
-            chat.close()
-            if (chat !in unseen) unseen.add(chat)
+            if (state.sessionId == null) {
+                park(chat)
+            } else {
+                // A background turn ended: its process is not needed until the conversation is opened again.
+                chat.closeIdleSession()
+                if (chat !in unseen) unseen.add(chat)
+            }
         }
         onChange()
     }
