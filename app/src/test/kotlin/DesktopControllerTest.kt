@@ -255,6 +255,24 @@ class DesktopControllerTest {
     }
 
     @Test
+    fun `a scale chosen during other work follows it, the latest choice only`() {
+        val desktop = controller()
+        reading = { desktop.scale(2f); desktop.scale(1.5f) }
+        desktop.refresh()
+        assertEquals(listOf(listOf("status"), listOf("scale", "1.5")), commands)
+        assertEquals(1.5f, desktop.state.scale)
+        assertFalse(desktop.state.busy)
+    }
+
+    @Test
+    fun `a scale chosen while Linux files change is forgotten`() {
+        val desktop = controller()
+        reading = { desktop.scale(2f); desktop.forgetStatus() }
+        desktop.refresh()
+        assertEquals(listOf(listOf("status")), commands)
+    }
+
+    @Test
     fun `a scale that does not finish in time says so`() {
         val desktop = controller()
         desktop.scale(3f)
