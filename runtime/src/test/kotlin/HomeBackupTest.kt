@@ -36,7 +36,7 @@ class HomeBackupTest {
         return output.toByteArray()
     }
 
-    private val stage by lazy { HomeBackup.Stage(File(tmp.root, "stage")) }
+    private val stage by lazy { HomeBackup.Stage(File(tmp.root, "stage"), File(tmp.root, "stage-mark")) }
     private val started = mutableListOf<Process>()
 
     private fun restore(archive: ByteArray, home: File, input: InputStream = ByteArrayInputStream(archive)) =
@@ -186,8 +186,8 @@ class HomeBackupTest {
         } catch (e: IOException) {
             assertEquals("The backup stopped arriving for 60 s.", e.message)
         }
-        assertEquals(1, started.size)
-        assertFalse(started.single().isAlive)
+        assertEquals("tar, then the cleanup", 2, started.size)
+        assertFalse(started.first().isAlive)
         assertEquals("nothing is extracted from a backup that breaks off", 0, home.list()!!.size)
         assertFalse(stage.file.exists())
     }
@@ -217,6 +217,7 @@ class HomeBackupTest {
         val archive = backUp(home)
         val outside = tmp.newFolder("outside")
         write(File(outside, "file"), "outside")
+        stage.mark.writeText("")
         File(stage.file, "locked").mkdirs()
         Files.setPosixFilePermissions(File(stage.file, "locked").toPath(), PosixFilePermissions.fromString("r-x------"))
         Files.createSymbolicLink(File(stage.file, "link").toPath(), outside.toPath())
@@ -228,6 +229,26 @@ class HomeBackupTest {
         assertEquals("nested", File(other, "project/.pagurus-restore").readText())
         assertEquals("outside", File(outside, "file").readText())
         assertFalse(stage.file.exists())
+        assertFalse(stage.mark.exists())
+    }
+
+    @Test
+    fun `a folder where the stage goes that no restore made is left alone`() {
+        val home = tmp.newFolder("home")
+        write(File(home, "notes"), "from the backup")
+        val archive = backUp(home)
+        write(File(home, "notes"), "changed since")
+        write(File(stage.file, "kept"), "someone's")
+
+        try {
+            restore(archive, home)
+            fail()
+        } catch (e: IOException) {
+            assertTrue(e.message!!, e.message!!.contains("is in the way"))
+        }
+        assertEquals("someone's", File(stage.file, "kept").readText())
+        assertEquals("changed since", File(home, "notes").readText())
+        assertTrue(started.isEmpty())
     }
 
     @Test

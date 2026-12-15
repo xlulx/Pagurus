@@ -193,7 +193,7 @@ class LinuxEnvironment(
         }
         return input.use {
             it.awaitStart()
-            val stage = HomeBackup.stage(installer.rootfsDir)
+            val stage = HomeBackup.stage(installer.rootfsDir, File(baseDir, "restore-stage"))
             HomeBackup.restore(stage, { command -> start(command, mergeErrors = false, during) }, it, progress)
         }
     }

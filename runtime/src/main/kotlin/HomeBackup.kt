@@ -10,7 +10,8 @@ import java.time.LocalDate
  * The agent's sign-in stays out of backups, which may end up in shared storage or a cloud. A restore deletes nothing,
  * and tar keeps it inside the home folder: it skips names with "..", and links in the archive cannot lead later members
  * out. It extracts into a [Stage] outside the home, and moves the files in only once the whole backup has been read
- * and tar has ended well, so a backup that breaks off changes nothing.
+ * and tar has ended well, so a backup that breaks off or cannot be read changes nothing. Moving in needs no space for
+ * the files themselves; one that still fails leaves what moved before it.
  */
 object HomeBackup {
     const val MIME_TYPE = "application/gzip"
@@ -20,11 +21,14 @@ object HomeBackup {
         "cd \"\$HOME\" && exec tar --create --gzip --file=- --exclude=.claude/.credentials.json --warning=no-file-changed .",
     )
 
-    /** [file] as the app sees it, at [path] in Linux. Its own: emptied before and after a restore. */
-    class Stage(val file: File, val path: String = file.path)
+    /**
+     * [file] as the app sees it, at [path] in Linux. [mark], kept outside Linux, says a restore made it: only then is a
+     * folder found there removed.
+     */
+    class Stage(val file: File, val mark: File, val path: String = file.path)
 
     /** At the top of the rootfs, on the home's file system, so the files move in without being copied. */
-    fun stage(rootfs: File): Stage = Stage(File(rootfs, STAGE), "/$STAGE")
+    fun stage(rootfs: File, mark: File): Stage = Stage(File(rootfs, STAGE), mark, "/$STAGE")
 
     private const val STAGE = ".pagurus-restore"
 
@@ -80,6 +84,12 @@ utime(${'$'}home[8], ${'$'}home[9], ".");
         "/bin/sh", "-c", "exec tar --extract --gzip --file=- --no-same-owner --directory=\"\$1\"", "sh", stage.path,
     )
 
+    /** Removed in Linux, so PRoot also frees what hard links in it hold. The folder is opened, never a link. */
+    internal fun cleanCommand(stage: Stage) = listOf(
+        "/bin/sh", "-c", "if [ -d \"\$1\" ] && [ ! -L \"\$1\" ]; then chmod -R u+w \"\$1\"; fi; rm -rf \"\$1\"",
+        "sh", stage.path,
+    )
+
     internal fun mergeCommand(stage: Stage) =
         listOf("/bin/sh", "-c", "cd \"\$HOME\" && exec perl -e \"\$1\" \"\$2\"", "sh", MERGE, stage.path)
 
@@ -97,8 +107,12 @@ utime(${'$'}home[8], ${'$'}home[9], ".");
 
     /** [start] runs a command in Linux. Returns the bytes read. */
     fun restore(stage: Stage, start: (List<String>) -> Process, input: InputStream, progress: (Long) -> Unit = {}): Long {
-        // Left by a restore that was stopped.
-        FileTrees.deleteRecursively(stage.file)
+        if (FileTrees.entryAttributes(stage.file) != null) {
+            if (!stage.mark.exists()) throw IOException("${stage.path} is in the way: it was not made by a restore")
+            // Left by a restore that was stopped.
+            clean(stage, start)
+        }
+        stage.mark.writeText("")
         if (!stage.file.mkdir()) throw IOException("cannot create ${stage.file}")
         try {
             val bytes = extract(start(extractCommand(stage)), input, progress)
@@ -109,8 +123,24 @@ utime(${'$'}home[8], ${'$'}home[9], ".");
             output.join(JOIN_MILLIS)
             return bytes
         } finally {
-            FileTrees.deleteRecursively(stage.file)
+            // One left behind is removed by the next restore.
+            runCatching { clean(stage, start) }
         }
+    }
+
+    private fun clean(stage: Stage, start: (List<String>) -> Process) {
+        runCatching {
+            val process = start(cleanCommand(stage))
+            process.outputStream.close()
+            val output = Drain(process.inputStream, "clean-output")
+            val errors = Drain(process.errorStream, "clean-errors")
+            process.waitFor()
+            output.join(JOIN_MILLIS)
+            errors.join(JOIN_MILLIS)
+        }
+        // Whatever Linux could not remove.
+        FileTrees.deleteRecursively(stage.file)
+        stage.mark.delete()
     }
 
     internal fun extract(process: Process, input: InputStream, progress: (Long) -> Unit = {}): Long {
