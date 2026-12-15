@@ -209,6 +209,22 @@ class RootfsInstallerTest {
         assertEquals(listOf("rootfs", "rootfs.properties"), base.list()!!.sorted())
     }
 
+    @Test
+    fun `a failed move restores a relative home link before the marker`() {
+        val (first, sha) = archive()
+        installer.install(first, sha, "1")
+        val root = installer.rootfsDir
+        File(root, "users/pagurus").mkdirs()
+        val home = File(root, "home").toPath()
+        Files.createSymbolicLink(home, home.fileSystem.getPath("users"))
+        File(root, ".l2s").mkdirs()
+        val broken = failingMove("rootfs/.l2s", "rootfs.keep/.l2s")
+        assertThrows(IOException::class.java) { broken.install(first, sha, "2") }
+        assertEquals("users", Files.readSymbolicLink(home).toString())
+        assertTrue(File(root, "home/pagurus").isDirectory)
+        assertEquals("1", installer.installed()?.version)
+    }
+
     /** Fails that move once: the rollback's own move of it goes through. */
     private fun failingMove(from: String, to: String): RootfsInstaller {
         var failed = false

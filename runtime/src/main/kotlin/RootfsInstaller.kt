@@ -2,6 +2,8 @@ package io.github.xlulx.pagurus.runtime
 
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.util.Properties
 
 /**
@@ -70,7 +72,13 @@ class RootfsInstaller internal constructor(
             val swap = Swap()
             try {
                 moveHomesAside()
-                swap.kept += KEPT.filter { File(keepDir, it.path).exists() }
+                swap.kept += KEPT.filter { Files.exists(File(keepDir, it.path).toPath(), NOFOLLOW_LINKS) }
+                // A link may point into the old image. Replacing it would discard the target.
+                for (folder in swap.kept) {
+                    if (Files.isSymbolicLink(File(keepDir, folder.path).toPath())) {
+                        throw IOException("cannot update with a linked /${folder.path}")
+                    }
+                }
                 FileTrees.deleteRecursively(oldDir)
                 if (rootfsDir.exists()) {
                     if (!move(rootfsDir, oldDir)) throw IOException("cannot move the old rootfs aside")
@@ -78,7 +86,7 @@ class RootfsInstaller internal constructor(
                 }
                 if (!move(stagingDir, rootfsDir)) throw IOException("cannot move the new rootfs into place")
                 swap.movedIn = true
-                moveHomesBack(swap.added)
+                moveHomesBack(swap)
             } catch (e: Exception) {
                 runCatching { rollBack(previousMarker, swap) }.onFailure(e::addSuppressed)
                 throw e
@@ -119,7 +127,8 @@ class RootfsInstaller internal constructor(
         // With no rootfs to go back to, the homes wait in rootfs.keep/ for the next install.
         if (!rootfsDir.exists()) return
         moveHomesBack()
-        FileTrees.deleteRecursively(keepDir)
+        // A leftover must stay recoverable and prevent publishing the marker.
+        Files.deleteIfExists(keepDir.toPath())
         if (previousMarker != null) {
             val tmp = File(baseDir, "rootfs.properties.tmp")
             tmp.writeBytes(previousMarker)
@@ -137,22 +146,23 @@ class RootfsInstaller internal constructor(
         for (folder in folders) {
             val kept = File(keepDir, folder.path)
             val current = File(rootfsDir, folder.path)
-            if (!kept.exists() && current.isDirectory && !move(current, kept)) {
+            if (Files.exists(kept.toPath(), NOFOLLOW_LINKS)) continue
+            if ((Files.isSymbolicLink(current.toPath()) || current.isDirectory) && !move(current, kept)) {
                 throw IOException("cannot move /${folder.path} aside")
             }
         }
     }
 
     /** Each step leaves the user's files in `rootfs.keep/` until a single rename moves them in. */
-    private fun moveHomesBack(added: MutableList<File> = mutableListOf()) {
+    private fun moveHomesBack(install: Swap? = null) {
         for (folder in KEPT) {
             val kept = File(keepDir, folder.path)
-            if (!kept.isDirectory) continue
+            if (!Files.exists(kept.toPath(), NOFOLLOW_LINKS)) continue
             val image = File(rootfsDir, folder.path)
-            if (folder.addImageEntries) {
-                image.listFiles()?.filter { !File(kept, it.name).exists() }?.forEach {
+            if (install != null && folder.addImageEntries) {
+                image.listFiles()?.filter { !Files.exists(File(kept, it.name).toPath(), NOFOLLOW_LINKS) }?.forEach {
                     if (!move(it, File(kept, it.name))) throw IOException("cannot keep /${folder.path}/${it.name}")
-                    added += it
+                    install.added += it
                 }
             }
             FileTrees.deleteRecursively(image)
