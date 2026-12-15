@@ -66,16 +66,28 @@ class DeviceControl(
     /** Ended by turning off or forgetting, so that no pairing outlives the decision it was started under. */
     private var attempt = 0
 
+    /**
+     * Ended by turning off or forgetting. A command keeps the grant it was admitted under, so turning on again does not
+     * let through one that was waiting to connect.
+     */
+    private var grant = 0
+
     /** The caller makes sure notifications are allowed first: pairing needs them. */
     fun setEnabled(on: Boolean) {
-        synchronized(this) {
+        val off = synchronized(this) {
             if (on == state.value.enabled) return
-            if (!on) attempt++
+            if (!on) {
+                attempt++
+                grant++
+            }
             mutableState.update { it.copy(enabled = on, message = null) }
+            grant
         }
         if (!on && state.value.paired) {
-            // Best effort: wireless debugging may already be off, or the device on another network.
-            scope.launch { runCatching { link.findConnect()?.let { link.run(it, Device.WIRELESS_DEBUGGING_OFF) } } }
+            // Best effort: wireless debugging may already be off, or the device on another network. Dropped if device
+            // control is turned on again first.
+            val stillOff = { synchronized(this) { grant == off && !state.value.enabled } }
+            scope.launch { runCatching { link.findConnect()?.let { link.run(it, Device.WIRELESS_DEBUGGING_OFF, stillOff) } } }
         }
     }
 
@@ -115,13 +127,14 @@ class DeviceControl(
     fun test() {
         if (state.value.message == DeviceMessage.Testing) return
         mutableState.update { it.copy(message = DeviceMessage.Testing) }
+        val allowed = allowedUnder(synchronized(this) { grant })
         scope.launch {
             val message = try {
                 val endpoint = link.findConnect()
                 if (endpoint == null) {
                     DeviceMessage.WirelessDebuggingOff
                 } else {
-                    val result = link.run(endpoint, Device.LIST_PACKAGES, ::allowed)
+                    val result = link.run(endpoint, Device.LIST_PACKAGES, allowed)
                     if (result.exitCode == 0) {
                         DeviceMessage.Connected(Device.packageCount(result.output))
                     } else {
@@ -141,14 +154,18 @@ class DeviceControl(
     /** Tried first: discovery takes seconds. */
     @Volatile private var endpoint: Endpoint? = null
 
-    private fun allowed(): Boolean = state.value.let { it.enabled && it.paired }
+    private fun allowedUnder(admitted: Int): () -> Boolean =
+        { synchronized(this) { grant == admitted && state.value.let { it.enabled && it.paired } } }
 
     /** Allowed is checked again right before the command is sent, after any discovery. */
     suspend fun runForAgent(command: String): AppToolResult {
-        refusal()?.let { return it }
+        val allowed = synchronized(this) {
+            refusal()?.let { return it }
+            allowedUnder(grant)
+        }
         return try {
             val result = try {
-                link.run(endpoint ?: connect() ?: return AppToolResult(WIRELESS_OFF, isError = true), command, ::allowed)
+                link.run(endpoint ?: connect() ?: return AppToolResult(WIRELESS_OFF, isError = true), command, allowed)
             } catch (e: MaybeRanException) {
                 throw e
             } catch (e: NotAllowedException) {
@@ -157,11 +174,11 @@ class DeviceControl(
                 // Nothing reached the device. The port changes when wireless debugging restarts, e.g. on another network.
                 if (endpoint == null) throw e
                 endpoint = null
-                link.run(connect() ?: return AppToolResult(WIRELESS_OFF, isError = true), command, ::allowed)
+                link.run(connect() ?: return AppToolResult(WIRELESS_OFF, isError = true), command, allowed)
             }
             AppToolResult(DeviceTool.output(result))
         } catch (e: NotAllowedException) {
-            refusal() ?: AppToolResult(reason(e), isError = true)
+            refusal() ?: AppToolResult(TURNED_OFF, isError = true)
         } catch (e: MaybeRanException) {
             endpoint = null
             AppToolResult(MAYBE_RAN.format(reason(e)), isError = true)
@@ -184,6 +201,7 @@ class DeviceControl(
     fun forget() {
         synchronized(this) {
             attempt++
+            grant++
             endpoint = null
             link.forget()
             savePaired(false)
@@ -195,6 +213,7 @@ class DeviceControl(
 
     companion object {
         private const val OFF = "Device control is off. The user can turn it on in Pagurus' Settings, Agent tab."
+        private const val TURNED_OFF = "Device control was turned off while this command waited, so it was not sent."
         private const val NOT_PAIRED = "This device is not paired yet. The user pairs it in Pagurus' Settings, Agent tab."
         private const val WIRELESS_OFF =
             "Wireless debugging is off, or the device is not on Wi-Fi. Ask the user to turn on Wireless debugging in Developer options."

@@ -22,6 +22,10 @@ the limit off yourself:
   adb shell settings put global settings_enable_monitor_phantom_procs false
   ```
 
+  The first command also stops Android from updating any of its remotely
+  managed settings, not only this limit, and stays after a restart. To undo
+  it: `adb shell "/system/bin/device_config set_sync_disabled_for_tests none"`.
+
 Settings → General → Background shows these steps while the limit is on.
 
 ## No containers
