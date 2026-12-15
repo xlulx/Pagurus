@@ -22,6 +22,9 @@ object GuestDns {
 
     data class Choice(val servers: List<String>, val note: String)
 
+    /** Nothing answers there, so lookups fail at once until the next network is known, and none go out elsewhere. */
+    val NO_NETWORK = Choice(listOf("127.0.0.1"), "the network was lost")
+
     /** How a server took the probe. A refusal still shows it is reachable: it may serve only a private zone. */
     enum class Reply { ANSWERED, REFUSED, SILENT }
 
@@ -175,13 +178,14 @@ internal class DnsTracker<N>(
 
     /**
      * A probe still running for [network] must not publish after it is gone, and its servers are replaced at once: a
-     * link-local one would otherwise reach whatever answers at that address on the next network.
+     * link-local one would otherwise reach whatever answers at that address on the next network, and public ones would
+     * be asked names meant for the lost network's servers.
      */
     fun lost(network: N) = synchronized(lock) {
         if (current?.network == network) current = null
         if (latestNetwork == network) {
             latest++
-            changed(GuestDns.choose(emptyList(), null))
+            changed(GuestDns.NO_NETWORK)
         }
     }
 

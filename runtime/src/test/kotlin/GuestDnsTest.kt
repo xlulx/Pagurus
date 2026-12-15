@@ -139,7 +139,7 @@ class GuestDnsTest {
         tracker.reported("a", listOf("10.0.0.1"))
         tracker.lost("a")
         probes.pending.removeFirst().run()
-        assertEquals(listOf(GuestFiles.FALLBACK_DNS), probes.published.map { it.servers })
+        assertEquals(listOf(listOf("127.0.0.1")), probes.published.map { it.servers })
         assertNull(tracker.cached("a", listOf("10.0.0.1")))
     }
 
