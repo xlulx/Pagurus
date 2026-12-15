@@ -130,8 +130,15 @@ class CompositorTest(unittest.TestCase):
                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             started.append(client)
             started.append(subprocess.Popen(["python3", str(INPUT_SCRIPT)], env=desktop))
-            # The program has the keyboard focus once it has a window.
-            time.sleep(2)
+            self.assertNotEqual(self.reader_once(serve, lambda reader: reader != "reader 0"), "reader 0")
+            # The program has the keyboard focus once it has a window: until then, what is typed goes nowhere.
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                serve.stdin.write("text 0 x\n")
+                serve.stdin.flush()
+                if any("keysyms" in line for line in read_lines_until(client, lambda line: "keysyms" in line, 0.5)):
+                    break
+            read_lines_until(client, "never", 1)
             serve.stdin.write("text 0 Hi ğ😀\nkey 0 28\ntext 4 c\n")
             serve.stdin.flush()
             lines = [line for line in read_lines_until(client, "never", 10) if "keysyms" in line]
