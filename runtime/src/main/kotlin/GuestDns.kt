@@ -43,8 +43,8 @@ object GuestDns {
                 Choice(GuestFiles.FALLBACK_DNS, "Android's servers did not answer: ${usable.joinToString()}")
             answered.isEmpty() -> {
                 val kept = refused.take(MAX_SERVERS - 1)
-                val public = GuestFiles.FALLBACK_DNS.first { it !in kept }
-                Choice(kept + public, "none of ${usable.size} of Android's servers answered, ${refused.size} refused")
+                val public = GuestFiles.FALLBACK_DNS.firstOrNull { it !in kept }
+                Choice(kept + listOfNotNull(public), "none of ${usable.size} of Android's servers answered, ${refused.size} refused")
             }
             else -> {
                 val kept = (answered.take(MAX_SERVERS) + refused).take(MAX_SERVERS).toSet()
@@ -173,10 +173,16 @@ internal class DnsTracker<N>(
 
     fun <T> inTurn(block: () -> T): T = synchronized(lock, block)
 
-    /** A probe still running for [network] must not publish after it is gone. */
+    /**
+     * A probe still running for [network] must not publish after it is gone, and its servers are replaced at once: a
+     * link-local one would otherwise reach whatever answers at that address on the next network.
+     */
     fun lost(network: N) = synchronized(lock) {
-        if (latestNetwork == network) latest++
         if (current?.network == network) current = null
+        if (latestNetwork == network) {
+            latest++
+            changed(GuestDns.choose(emptyList(), null))
+        }
     }
 
     fun reported(network: N, servers: List<String>) {

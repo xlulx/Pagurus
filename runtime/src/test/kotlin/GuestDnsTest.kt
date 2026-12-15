@@ -36,6 +36,8 @@ class GuestDnsTest {
         assertEquals("none of 2 of Android's servers answered, 1 refused", choice.note)
         assertEquals(listOf("1.1.1.1", "8.8.8.8"),
             GuestDns.choose(listOf("1.1.1.1"), mapOf("1.1.1.1" to GuestDns.Reply.REFUSED)).servers)
+        val both = mapOf("1.1.1.1" to GuestDns.Reply.REFUSED, "8.8.8.8" to GuestDns.Reply.REFUSED)
+        assertEquals(listOf("1.1.1.1", "8.8.8.8"), GuestDns.choose(listOf("1.1.1.1", "8.8.8.8"), both).servers)
     }
 
     @Test
@@ -137,7 +139,7 @@ class GuestDnsTest {
         tracker.reported("a", listOf("10.0.0.1"))
         tracker.lost("a")
         probes.pending.removeFirst().run()
-        assertTrue(probes.published.isEmpty())
+        assertEquals(listOf(GuestFiles.FALLBACK_DNS), probes.published.map { it.servers })
         assertNull(tracker.cached("a", listOf("10.0.0.1")))
     }
 
