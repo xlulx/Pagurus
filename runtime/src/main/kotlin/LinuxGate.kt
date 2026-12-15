@@ -36,6 +36,12 @@ class LinuxGate(private val waitMs: Long = WAIT_MS) {
         Use()
     }
 
+    internal fun enterDuring(during: Maintenance): AutoCloseable = synchronized(lock) {
+        check(maintenance === during) { "not the active maintenance of this gate" }
+        users++
+        Use()
+    }
+
     /** The use ends with [process]. */
     fun holdUntilExit(process: Process, use: AutoCloseable) {
         thread(isDaemon = true, name = "linux-use") {

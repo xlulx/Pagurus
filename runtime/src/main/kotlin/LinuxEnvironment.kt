@@ -213,7 +213,7 @@ class LinuxEnvironment(
         desktop: Boolean = false,
     ): Process {
         val use = when {
-            during != null -> AutoCloseable {}
+            during != null -> gate.enterDuring(during)
             holds != null -> gate.extend(holds)
             else -> gate.enter()
         }

@@ -14,6 +14,17 @@ class LinuxGateTest {
     private val gate = LinuxGate()
 
     @Test
+    fun `maintenance launches need the current permit from this gate`() {
+        val stale = gate.maintain()
+        stale.close()
+        gate.maintain().use { active ->
+            assertThrows(IllegalStateException::class.java) { gate.enterDuring(stale) }
+            assertThrows(IllegalStateException::class.java) { LinuxGate().enterDuring(active) }
+            gate.enterDuring(active).close()
+        }
+    }
+
+    @Test
     fun `nothing starts in Linux while maintenance runs, and all can again after`() {
         val maintenance = gate.maintain()
         assertTrue(gate.busy)
