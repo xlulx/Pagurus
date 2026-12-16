@@ -74,13 +74,15 @@ object Compositor {
         return when (typed) {
             is Typed.Text -> utf8Pieces(typed.text, TEXT_PIECE_BYTES).all { nativeTypeText(reader, typed.modifiers, it) }
             is Typed.Key -> nativeTypeKey(reader, typed.modifiers, typed.code)
-            is Typed.Commit -> utf8Pieces(typed.text, TEXT_PIECE_BYTES).all {
-                nativeTypeFieldText(reader, typed.field, true, it)
-            }
-            is Typed.Composing -> typed.text.toByteArray(Charsets.UTF_8).let {
-                it.size <= TEXT_PIECE_BYTES && nativeTypeFieldText(reader, typed.field, false, it)
-            }
+            is Typed.Commit -> fieldText(reader, typed.field, true, typed.text)
+            is Typed.Composing -> fieldText(reader, typed.field, false, typed.text)
         }
+    }
+
+    // One message, so that it is queued whole or not at all: what is composed is replaced by its first piece.
+    private fun fieldText(reader: Int, field: Int, committed: Boolean, text: String): Boolean {
+        val utf8 = text.toByteArray(Charsets.UTF_8)
+        return utf8.size <= FIELD_TEXT_BYTES && nativeTypeFieldText(reader, field, committed, utf8)
     }
 
     /** The text field focused now, if any; [textFieldListener] hears of each change, on the compositor's thread. */
@@ -105,6 +107,9 @@ object Compositor {
 
     // Well within what the compositor holds for pagurus-input.
     private const val TEXT_PIECE_BYTES = 16 * 1024
+
+    // Well within what the compositor holds for pagurus-input, which puts it into the field in pieces.
+    private const val FIELD_TEXT_BYTES = 256 * 1024
 
     private external fun nativeStart(
         runtimeDir: String,

@@ -26,6 +26,7 @@ To the app:
 """
 import array
 import os
+import select
 import selectors
 import socket
 import struct
@@ -250,6 +251,8 @@ class InputMethod:
     COMMIT_STRING, SET_PREEDIT_STRING, COMMIT = 0, 1, 3
     # A request's UTF-8, so that it stays within what a compositor reads at once (4096 bytes in libwayland).
     MAX_TEXT = 4000
+    # How long an edit waits for the program to take the last one.
+    ANSWER_WAIT = 0.25
 
     def __init__(self, wayland, seat, tell):
         self.wayland = wayland
@@ -265,6 +268,9 @@ class InputMethod:
         self.field = 0
         self.serial = 0
         self.available = True
+        # Whether a commit has had no done since, and whether the program answers commits (so a done follows).
+        self.unanswered = False
+        self.answering = True
 
     @property
     def active(self):
@@ -280,6 +286,9 @@ class InputMethod:
             self.pending = (self.pending[0], *struct.unpack_from("<II", body))
         elif opcode == self.DONE:
             self.serial += 1
+            if self.unanswered:
+                self.unanswered = False
+                self.answering = True
             changed = self.activated or self.pending != self.state
             if self.activated:
                 self.field = self.field % 0xFFFFFFFF + 1
@@ -304,17 +313,38 @@ class InputMethod:
         """Whether text for that field goes in: it still has the focus."""
         return self.active and field == self.field
 
-    def commit(self, text):
+    def commit(self, text, field):
         for piece in pieces(text, self.MAX_TEXT):
+            if not self.settle(field):
+                return
             self.wayland.send(self.method, self.COMMIT_STRING, self.wayland.string(piece))
-            self.wayland.send(self.method, self.COMMIT, struct.pack("<I", self.serial))
+            self.send_commit()
 
-    def compose(self, text):
+    def compose(self, text, field):
         """A word too long for one request is shown cut short."""
+        if not self.settle(field):
+            return
         text = pieces(text, self.MAX_TEXT)[0] if text else text
         end = len(text.encode())
         self.wayland.send(self.method, self.SET_PREEDIT_STRING, self.wayland.string(text) + struct.pack("<ii", end, end))
+        self.send_commit()
+
+    def send_commit(self):
         self.wayland.send(self.method, self.COMMIT, struct.pack("<I", self.serial))
+        self.unanswered = True
+
+    def settle(self, field):
+        """Whether text for field can go in now. A program answers a commit, and the compositor then sends a done:
+        a commit sent before that done is dropped, its serial being old. So it waits a little for the done, unless
+        the program does not answer."""
+        deadline = time.monotonic() + self.ANSWER_WAIT
+        while self.unanswered and self.answering:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([self.wayland.socket], [], [], left)[0]:
+                self.answering = False
+                break
+            self.wayland.dispatch()
+        return self.takes(field)
 
 
 def pieces(text, max_bytes):
@@ -341,7 +371,7 @@ def handle(kind, payload, keyboard, method):
         text = payload[4:].decode("utf-8")
         # Text for a field that has lost the focus could land in another one.
         if method and method.takes(field):
-            (method.commit if kind == b"C" else method.compose)(text)
+            (method.commit if kind == b"C" else method.compose)(text, field)
         return
     keyboard.type(strokes(kind, payload))
 

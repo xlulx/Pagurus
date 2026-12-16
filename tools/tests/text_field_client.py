@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A Wayland window with a text field (text-input-v3), for test_compositor.py: it prints what an input method does
-to the field, a line each: "enter", "preedit TEXT", "commit TEXT", "done".
+to the field, a line each: "enter", "preedit TEXT", "commit TEXT", "done". It answers each done with a commit.
 
 Usage: python3 text_field_client.py PAGURUS_INPUT PURPOSE (in WAYLAND_DISPLAY; PAGURUS_INPUT, whose Wayland client
 it borrows; PURPOSE, text-input-v3's content purpose of the field).
@@ -80,6 +80,8 @@ def main():
             say("commit " + text(body))
         elif opcode == 5:
             say("done")
+            # As GTK does, it answers with its state; the compositor then tells the input method (done).
+            wayland.send(field, 7, b"")
 
     wayland.handlers[field] = field_event
     while True:

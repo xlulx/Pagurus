@@ -70,7 +70,7 @@ static void *stop_later(void *arg) {
 }
 
 static void *type_input(void *arg) {
-    char line[4096];
+    static char line[65536];
     while (fgets(line, sizeof(line), stdin)) {
         line[strcspn(line, "\n")] = 0;
         unsigned modifiers, code;

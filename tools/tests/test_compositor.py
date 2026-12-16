@@ -203,6 +203,15 @@ class CompositorTest(unittest.TestCase):
             serve.stdin.flush()
             committed = read_lines_until(field, lambda line: line.startswith("commit "), 10)
             self.assertEqual(committed[-1], "commit héllo 😀")
+            # Text too long for one request goes in pieces, each after the program has taken the last one.
+            long = "x" * 9000 + "é" * 3000
+            serve.stdin.write(f"commit {number} {long[:5000]}\ncommit {number} {long[5000:]}\n")
+            serve.stdin.flush()
+            pieces = []
+            while "".join(pieces) != long:
+                line = read_lines_until(field, lambda line: line.startswith("commit "), 5)[-1]
+                pieces.append(line[len("commit "):])
+            self.assertGreater(len(pieces), 1)
             field.terminate()
             field.wait(10)
             gone = f"field {reader} 0 0 0 0"
