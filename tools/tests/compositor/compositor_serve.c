@@ -2,9 +2,9 @@
 // Runs the desktop compositor with a stub renderer, for real clients to connect to (test_compositor.py), and prints
 // the size of what it would draw when that changes. Usage: compositor_serve RUNTIME_DIR SECONDS [WIDTH HEIGHT SCALE]
 // (RUNTIME_DIR holds keymap.xkb; the output is 800x600 at scale 2 unless given). Lines on its input type into the
-// desktop: "text MODIFIERS TEXT", "key MODIFIERS CODE", "commit FIELD TEXT" or "compose FIELD TEXT" (into a text
-// field); "reader" prints the reader. It prints "field READER ACTIVE FIELD HINT PURPOSE" as text fields get and lose
-// the focus.
+// desktop: "text MODIFIERS TEXT", "key MODIFIERS CODE [FIELD]", "commit FIELD TEXT" or "compose FIELD TEXT" (into
+// a text field); "reader" prints the reader. It prints "field READER ACTIVE FIELD HINT PURPOSE" as text fields get and
+// lose the focus.
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <stdio.h>
@@ -73,11 +73,13 @@ static void *type_input(void *arg) {
     static char line[65536];
     while (fgets(line, sizeof(line), stdin)) {
         line[strcspn(line, "\n")] = 0;
-        unsigned modifiers, code;
+        unsigned modifiers, code, field;
         int at = 0;
         uint32_t reader = comp_typing_reader();
         if (sscanf(line, "text %u %n", &modifiers, &at) == 1 && at > 0)
             comp_type_text(reader, modifiers, line + at, strlen(line + at));
+        else if (sscanf(line, "key %u %u %u", &modifiers, &code, &field) == 3)
+            comp_type_field_key(reader, field, modifiers, code);
         else if (sscanf(line, "key %u %u", &modifiers, &code) == 2)
             comp_type_key(reader, modifiers, code);
         else if (sscanf(line, "commit %u %n", &code, &at) == 1 && at > 0)

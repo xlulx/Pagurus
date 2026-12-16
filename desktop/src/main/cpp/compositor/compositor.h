@@ -59,6 +59,8 @@ uint32_t comp_typing_reader(void);
 int comp_type_text(uint32_t reader, uint32_t modifiers, const char *utf8, size_t length);
 /* key: a Linux KEY_* code, pressed and released. */
 int comp_type_key(uint32_t reader, uint32_t modifiers, uint32_t key);
+/* The same, but only while text field field (see text_field) has the focus. */
+int comp_type_field_key(uint32_t reader, uint32_t field, uint32_t modifiers, uint32_t key);
 /* Into text field field (see text_field): committed text, or the word being composed in place of the last one
  * (empty: none). Dropped once that field has lost the focus. */
 int comp_type_field_text(uint32_t reader, uint32_t field, int committed, const char *utf8, size_t length);

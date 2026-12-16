@@ -12,7 +12,8 @@ program's own input, and the app is told so. It ends when either side closes.
 A message is a kind byte, a little-endian 32-bit length and that many bytes.
 From the app:
   T  modifiers (u32) then UTF-8 text: the text, typed with those modifiers held
-  K  modifiers (u32) then a Linux key code (u32): that key, pressed and released
+  K  modifiers (u32), a Linux key code (u32) and maybe a text field (u32): that
+     key, pressed and released; with a field, only while it has the focus
   C  field (u32) then UTF-8 text: put into that text field
   P  field (u32) then UTF-8 text: that text field's word being composed, in
      place of the last one
@@ -101,7 +102,7 @@ def strokes(kind, payload):
         raise ValueError("message too short")
     (modifiers,) = struct.unpack_from("<I", payload)
     if kind == b"K":
-        if len(payload) != 8:
+        if len(payload) not in (8, 12):
             raise ValueError("bad key message")
         (code,) = struct.unpack_from("<I", payload, 4)
         if code not in KEYS:
@@ -373,6 +374,11 @@ def handle(kind, payload, keyboard, method):
         if method and method.takes(field):
             (method.commit if kind == b"C" else method.compose)(text, field)
         return
+    if kind == b"K" and len(payload) == 12:
+        (field,) = struct.unpack_from("<I", payload, 8)
+        # A key for a field that has lost the focus could act on another one.
+        if not (method and method.takes(field)):
+            return
     keyboard.type(strokes(kind, payload))
 
 

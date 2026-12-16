@@ -5,8 +5,11 @@ sealed interface Typed {
     /** [modifiers]: [SHIFT], [CONTROL] and [ALT], held while it is typed. */
     data class Text(val text: String, val modifiers: Int = 0) : Typed
 
-    /** A Linux key code that pagurus-input knows (see [DesktopInput.softKeyCode]), pressed and released. */
-    data class Key(val code: Int, val modifiers: Int = 0) : Typed
+    /**
+     * A Linux key code that pagurus-input knows (see [DesktopInput.softKeyCode]), pressed and released. With a
+     * [field] (see [TextField.id]), only while that text field has the focus.
+     */
+    data class Key(val code: Int, val modifiers: Int = 0, val field: Int = 0) : Typed
 
     /** Put as it is into text field [field] (see [TextField.id]), if it still has the focus. */
     data class Commit(val text: String, val field: Int) : Typed
@@ -94,11 +97,25 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
         if (field == null) {
             replaceComposing(text, to)
             composing = ""
-        } else if (text.isEmpty()) {
+        } else {
+            commitInField(text, field, to)
+        }
+    }
+
+    /** A new line is Enter, as typed: a form may take it to send what was entered. */
+    private fun commitInField(text: String, field: TextField, to: Int) {
+        val lines = text.split('\n')
+        val edits = buildList {
             // An input method commits nothing to drop what it composed.
-            if (composing.isEmpty() || type(Typed.Composing("", field.id), to)) composing = ""
-        } else if (type(Typed.Commit(text, field.id), to)) {
+            if (lines.first().isEmpty() && composing.isNotEmpty()) add(Typed.Composing("", field.id))
+            lines.forEachIndexed { index, line ->
+                if (index > 0) add(Typed.Key(ENTER, field = field.id))
+                if (line.isNotEmpty()) add(Typed.Commit(line, field.id))
+            }
+        }
+        if (edits.isNotEmpty() && type(edits.first(), to)) {
             composing = ""
+            send(edits.drop(1), to)
         }
     }
 
@@ -141,7 +158,8 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
         // What is composed is only shown: it is shortened, the text before it deleted.
         if (composed > 0 && deleted > 0 && !type(Typed.Composing(left, field.id), to)) return
         composing = left
-        send(List((deleted - composed).coerceAtLeast(0)) { Typed.Key(BACKSPACE) } + deletes, to)
+        val keys = List((deleted - composed).coerceAtLeast(0)) { Typed.Key(BACKSPACE) } + deletes
+        send(keys.map { it.copy(field = field.id) }, to)
     }
 
     fun key(typed: Typed) {
@@ -149,7 +167,14 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
         val field = fieldFor(to)
         if (field != null && composing.isNotEmpty() && !type(Typed.Commit(composing, field.id), to)) return
         composing = ""
-        type(typed, to)
+        type(if (field != null) forField(typed, field) else typed, to)
+    }
+
+    /** Lost, not acted on another field, once [field] loses the focus. A shortcut acts wherever the focus is. */
+    private fun forField(typed: Typed, field: TextField): Typed = when (typed) {
+        is Typed.Key -> typed.copy(field = field.id)
+        is Typed.Text -> if (typed.modifiers == 0) Typed.Commit(typed.text, field.id) else typed
+        else -> typed
     }
 
     private fun fieldFor(to: Int): TextField? = textField?.takeIf { it.reader == to }
@@ -185,6 +210,7 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
     private companion object {
         const val BACKSPACE = 14
         const val DELETE = 111
+        const val ENTER = 28
 
         // An input method asking for more is not deleting what it typed.
         const val MAX_DELETE = 256

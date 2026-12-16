@@ -2,7 +2,7 @@
 // What the app's on-screen keyboard types, sent to the program that types it into the desktop (pagurus-input,
 // which connects to the input socket; the latest one connected gets it), and what it reports of the desktop's text
 // fields. Messages are a kind byte, a little-endian 32-bit length and that many bytes. To it: 'T' modifiers then
-// UTF-8 text, 'K' modifiers then a key code, 'C' and 'P' a text field's number then UTF-8 text committed into it or
+// UTF-8 text, 'K' modifiers, a key code and maybe a text field's number, 'C' and 'P' a text field's number then UTF-8 text committed into it or
 // composed in it. From it: 'F' a field's number, content hint and purpose (it has the focus), 'N' nothing (none has).
 #define _GNU_SOURCE
 #include <errno.h>
@@ -190,8 +190,9 @@ void input_field_text(uint32_t reader, uint32_t field, int committed, const char
     send_message(reader, committed ? 'C' : 'P', field, utf8, length);
 }
 
-void input_type_key(uint32_t reader, uint32_t modifiers, uint32_t key) {
-    char body[4];
+void input_type_key(uint32_t reader, uint32_t field, uint32_t modifiers, uint32_t key) {
+    char body[8];
     put32(body, key);
-    send_message(reader, 'K', modifiers, body, sizeof(body));
+    put32(body + 4, field);
+    send_message(reader, 'K', modifiers, body, field ? 8 : 4);
 }

@@ -175,6 +175,12 @@ JNIEXPORT jboolean JNICALL JNI_METHOD(nativeTypeFieldText)(JNIEnv *env, jobject 
     return queued ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL JNI_METHOD(nativeTypeFieldKey)(JNIEnv *env, jobject thiz, jint reader, jint field,
+                                                          jint modifiers, jint key) {
+    return comp_type_field_key((uint32_t)reader, (uint32_t)field, (uint32_t)modifiers, (uint32_t)key) == 0 ? JNI_TRUE
+                                                                                                         : JNI_FALSE;
+}
+
 JNIEXPORT jboolean JNICALL JNI_METHOD(nativeTypeKey)(JNIEnv *env, jobject thiz, jint reader, jint modifiers,
                                                      jint key) {
     return comp_type_key((uint32_t)reader, (uint32_t)modifiers, (uint32_t)key) == 0 ? JNI_TRUE : JNI_FALSE;

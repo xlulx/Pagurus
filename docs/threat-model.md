@@ -113,6 +113,8 @@ A lost or stolen unlocked device, and Android or adb bugs, are out of scope.
   suggestions there, and the Android keyboard may learn what is typed.
   Text composed for one field is dropped once another has the focus, so it
   does not land in a field the keyboard was not set up for.
+  A program that takes `pagurus-input`'s place can report any field as not
+  private, and so have the Android keyboard suggest and learn there.
 - Android keeps the pairing until the user removes it in Wireless debugging
   (or it goes unused for 7 days); "Forget pairing" only deletes the app's
   side.

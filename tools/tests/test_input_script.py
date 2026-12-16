@@ -186,6 +186,18 @@ class InputScriptTest(unittest.TestCase):
         method.commit("a" * 4000 + "b", 1)
         self.assertEqual([body for _, opcode, body in sent if opcode == 0], [pagurus_input.Wayland.string("a" * 4000)])
 
+    def test_a_key_for_a_text_field_is_pressed_only_while_it_has_the_focus(self):
+        method, _, _ = self.input_method()
+        keyboard = type("Keyboard", (), {"typed": [], "type": lambda self, strokes: self.typed.extend(strokes)})()
+        key = lambda field: struct.pack("<III", 0, 28, field)
+        pagurus_input.handle(b"K", key(1), keyboard, method)
+        method.event(method.ACTIVATE, b"")
+        method.event(method.DONE, b"")
+        pagurus_input.handle(b"K", key(1), keyboard, method)
+        pagurus_input.handle(b"K", key(2), keyboard, method)
+        pagurus_input.handle(b"K", struct.pack("<II", 0, 28), keyboard, method)
+        self.assertEqual(keyboard.typed, [(0, 28), (0, 28)])
+
     def test_an_unavailable_input_method_leaves_text_to_the_keyboard(self):
         method, sent, told = self.input_method()
         method.event(method.ACTIVATE, b"")

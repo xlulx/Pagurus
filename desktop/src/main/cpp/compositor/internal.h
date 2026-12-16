@@ -123,5 +123,5 @@ COMP_HIDDEN int input_init(struct wl_event_loop *loop, int listen_fd,
 COMP_HIDDEN void input_finish(void);
 COMP_HIDDEN uint32_t input_reader(void);
 COMP_HIDDEN void input_type_text(uint32_t reader, uint32_t modifiers, const char *utf8, size_t length);
-COMP_HIDDEN void input_type_key(uint32_t reader, uint32_t modifiers, uint32_t key);
+COMP_HIDDEN void input_type_key(uint32_t reader, uint32_t field, uint32_t modifiers, uint32_t key);
 COMP_HIDDEN void input_field_text(uint32_t reader, uint32_t field, int committed, const char *utf8, size_t length);

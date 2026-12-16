@@ -21,7 +21,7 @@ struct comp g_comp;
 
 enum msg_type {
     MSG_STOP, MSG_RESIZE, MSG_REDRAW, MSG_MOTION, MSG_BUTTON, MSG_AXIS, MSG_KEY, MSG_TOUCH, MSG_TYPE_TEXT, MSG_TYPE_KEY,
-    MSG_FIELD_COMMIT, MSG_FIELD_COMPOSE
+    MSG_FIELD_COMMIT, MSG_FIELD_COMPOSE, MSG_FIELD_KEY
 };
 
 /* Written whole by one write(2): smaller than PIPE_BUF. */
@@ -174,6 +174,11 @@ int comp_type_key(uint32_t reader, uint32_t modifiers, uint32_t key) {
     return queue(MSG_TYPE_KEY, (int32_t)modifiers, (int32_t)key, (int32_t)reader, 0, 0);
 }
 
+int comp_type_field_key(uint32_t reader, uint32_t field, uint32_t modifiers, uint32_t key) {
+    // A double holds any field number exactly.
+    return queue(MSG_FIELD_KEY, (int32_t)modifiers, (int32_t)key, (int32_t)reader, field, 0);
+}
+
 int comp_type_text(uint32_t reader, uint32_t modifiers, const char *utf8, size_t length) {
     if (length == 0) return 0;
     if (length > INT32_MAX) return -1;
@@ -209,7 +214,8 @@ static int on_queue(int fd, uint32_t mask, void *data) {
         case MSG_KEY: seat_key((uint32_t)m.a, m.b); break;
         case MSG_TOUCH: seat_touch((enum comp_touch_action)m.a, m.b, m.x, m.y); break;
         case MSG_TYPE_TEXT: input_type_text((uint32_t)m.c, (uint32_t)m.a, m.data, (size_t)m.b); break;
-        case MSG_TYPE_KEY: input_type_key((uint32_t)m.c, (uint32_t)m.a, (uint32_t)m.b); break;
+        case MSG_TYPE_KEY: input_type_key((uint32_t)m.c, 0, (uint32_t)m.a, (uint32_t)m.b); break;
+        case MSG_FIELD_KEY: input_type_key((uint32_t)m.c, (uint32_t)m.x, (uint32_t)m.a, (uint32_t)m.b); break;
         case MSG_FIELD_COMMIT:
         case MSG_FIELD_COMPOSE:
             input_field_text((uint32_t)m.c, (uint32_t)m.a, m.type == MSG_FIELD_COMMIT, m.data, (size_t)m.b);

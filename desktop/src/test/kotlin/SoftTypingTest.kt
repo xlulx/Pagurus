@@ -177,6 +177,28 @@ class SoftTypingTest {
 
     private fun commit(text: String) = Typed.Commit(text, 7)
 
+    private fun fieldKey(code: Int) = Typed.Key(code, field = 7)
+
+    @Test
+    fun `in a focused text field a new line is Enter`() {
+        typing.textField = field
+        typing.compose("ab")
+        typing.commit("\n")
+        typing.commit("x\ny\n")
+        assertEquals(
+            listOf(composing("ab"), composing(""), fieldKey(28), commit("x"), fieldKey(28), commit("y"), fieldKey(28)),
+            typed,
+        )
+    }
+
+    @Test
+    fun `in a focused text field a typed character goes into it, a shortcut wherever the focus is`() {
+        typing.textField = field
+        typing.key(Typed.Text("a"))
+        typing.key(Typed.Text("c", Typed.CONTROL))
+        assertEquals(listOf(commit("a"), Typed.Text("c", Typed.CONTROL)), typed)
+    }
+
     @Test
     fun `in a focused text field a word is shown as composed and committed as it is`() {
         typing.textField = field
@@ -213,7 +235,7 @@ class SoftTypingTest {
         typing.compose("ab")
         typing.key(Typed.Key(28))
         typing.key(Typed.Key(28))
-        assertEquals(listOf(composing("ab"), commit("ab"), Typed.Key(28), Typed.Key(28)), typed)
+        assertEquals(listOf(composing("ab"), commit("ab"), fieldKey(28), fieldKey(28)), typed)
     }
 
     @Test
@@ -224,7 +246,7 @@ class SoftTypingTest {
         typing.delete(2, 1)
         typing.delete(1, 0)
         assertEquals(
-            listOf(composing("ab"), composing("a"), composing(""), Typed.Key(14), Typed.Key(111)) + backspaces(1),
+            listOf(composing("ab"), composing("a"), composing(""), fieldKey(14), fieldKey(111), fieldKey(14)),
             typed,
         )
     }
