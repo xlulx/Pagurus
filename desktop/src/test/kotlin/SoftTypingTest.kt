@@ -170,4 +170,77 @@ class SoftTypingTest {
         typing.compose("abc")
         assertEquals(listOf(Typed.Text("ab"), Typed.Key(111), Typed.Text("c")), typed)
     }
+
+    @Test
+    fun `in a focused text field a word is shown as composed and committed as it is`() {
+        typing.textField = TextField(1, 0, 0)
+        typing.compose("he")
+        typing.compose("hé")
+        typing.commit("hé ")
+        assertEquals(listOf(Typed.Composing("he"), Typed.Composing("hé"), Typed.Commit("hé ")), typed)
+    }
+
+    @Test
+    fun `in a focused text field a finished or left word is committed`() {
+        typing.textField = TextField(1, 0, 0)
+        typing.compose("ok")
+        typing.finishComposing()
+        typing.finishComposing()
+        typing.compose("go")
+        assertTrue(typing.leaveComposing())
+        assertEquals(listOf(Typed.Composing("ok"), Typed.Commit("ok"), Typed.Composing("go"), Typed.Commit("go")), typed)
+    }
+
+    @Test
+    fun `in a focused text field a key commits the word first`() {
+        typing.textField = TextField(1, 0, 0)
+        typing.compose("ab")
+        typing.key(Typed.Key(28))
+        typing.key(Typed.Key(28))
+        assertEquals(listOf(Typed.Composing("ab"), Typed.Commit("ab"), Typed.Key(28), Typed.Key(28)), typed)
+    }
+
+    @Test
+    fun `in a focused text field deleting shortens the composed word before deleting text`() {
+        typing.textField = TextField(1, 0, 0)
+        typing.compose("ab")
+        typing.delete(1, 0)
+        typing.delete(2, 1)
+        typing.delete(1, 0)
+        assertEquals(
+            listOf(Typed.Composing("ab"), Typed.Composing("a"), Typed.Composing(""), Typed.Key(14), Typed.Key(111)) +
+                backspaces(1),
+            typed,
+        )
+    }
+
+    @Test
+    fun `a text field another pagurus-input reaches is typed into as before`() {
+        typing.textField = TextField(2, 0, 0)
+        assertEquals(null, typing.focusedField)
+        typing.compose("ab")
+        typing.commit("ab")
+        assertEquals(listOf(Typed.Text("ab")), typed)
+        reader = 2
+        assertEquals(TextField(2, 0, 0), typing.focusedField)
+        typing.commit("c")
+        assertEquals(listOf(Typed.Text("ab"), Typed.Commit("c")), typed)
+    }
+
+    @Test
+    fun `a text field focused while composing leaves the typed word as it is`() {
+        typing.compose("ab")
+        typing.textField = TextField(1, 0, 0)
+        typing.compose("abc")
+        assertEquals(listOf(Typed.Text("ab"), Typed.Composing("abc")), typed)
+    }
+
+    @Test
+    fun `passwords, PINs and hidden or sensitive text are private`() {
+        assertFalse(TextField(1, 0, 0).private)
+        assertTrue(TextField(1, 0, 8).private)
+        assertTrue(TextField(1, 0, 9).private)
+        assertTrue(TextField(1, 0x40, 0).private)
+        assertTrue(TextField(1, 0x80, 0).private)
+    }
 }

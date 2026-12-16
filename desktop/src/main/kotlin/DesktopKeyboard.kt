@@ -54,6 +54,12 @@ class DesktopKeyboard(context: Context, type: (Typed, Int) -> Boolean, reader: (
         isFocusableInTouchMode = false
     }
 
+    /** The input method starts anew for [field] (null: none is focused), with suggestions unless it is private. */
+    fun textFieldChanged(field: TextField?) {
+        typing.textField = field
+        if (shown) inputMethods.restartInput(this)
+    }
+
     /** A touch may move the desktop's focus: the word being composed is left as it is, the input method starts anew. */
     fun desktopTouched() {
         if (typing.leaveComposing() && shown) inputMethods.restartInput(this)
@@ -63,11 +69,17 @@ class DesktopKeyboard(context: Context, type: (Typed, Int) -> Boolean, reader: (
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         if (!shown) return null
-        // The desktop shows no suggestions: a word an input method composes is typed and corrected as it changes.
-        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
-            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        val field = typing.focusedField
+        // Outside a text field a word an input method composes is typed and corrected as it changes: no suggestions.
+        outAttrs.inputType = if (field != null && !field.private) {
+            InputType.TYPE_CLASS_TEXT
+        } else {
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
         outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION or
             EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        if (field?.private == true) outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         return Connection()
     }
 

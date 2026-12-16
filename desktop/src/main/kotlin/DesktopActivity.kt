@@ -30,6 +30,14 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
     private var keyboard: DesktopKeyboard? = null
     private var menu: DesktopMenu? = null
 
+    /** Whether the keyboard was shown for a focused text field, and so goes when no field is. */
+    private var keyboardForField = false
+    private var textFieldListener: ((TextField?) -> Unit)? = null
+    private val hideForField = Runnable {
+        if (keyboardForField && Compositor.textField == null) keyboard?.hide()
+        keyboardForField = false
+    }
+
     /** Where the desktop was last touched, in its pixels: what stays in sight above the keyboard. */
     private var lastY = 0f
 
@@ -58,7 +66,11 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         val keyboard = DesktopKeyboard(this, Compositor::type) { Compositor.typingReader }
         this.keyboard = keyboard
         frame.addView(keyboard, FrameLayout.LayoutParams(1, 1))
-        val menu = DesktopMenu(this, DesktopMenuActions(keyboard = keyboard::toggle, scale = { host?.setScale(it) },
+        keyboard.textFieldChanged(Compositor.textField)
+        val listener = { field: TextField? -> runOnUiThread { textFieldChanged(field) } }
+        textFieldListener = listener
+        Compositor.textFieldListener = listener
+        val menu = DesktopMenu(this, DesktopMenuActions(keyboard = ::toggleKeyboard, scale = { host?.setScale(it) },
             leave = ::finish))
         this.menu = menu
         frame.setOnApplyWindowInsetsListener { v, insets ->
@@ -85,6 +97,12 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         fullScreen()
     }
 
+    override fun onDestroy() {
+        if (Compositor.textFieldListener === textFieldListener) Compositor.textFieldListener = null
+        keyboard?.removeCallbacks(hideForField)
+        super.onDestroy()
+    }
+
     override fun surfaceCreated(holder: SurfaceHolder) {}
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -109,6 +127,28 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
             }
             DesktopInput.KeyAction.SWALLOW -> true
             DesktopInput.KeyAction.PASS -> super.dispatchKeyEvent(event)
+        }
+    }
+
+    private fun toggleKeyboard() {
+        keyboardForField = false
+        keyboard?.toggle()
+    }
+
+    /**
+     * The keyboard comes up for a focused text field and goes with it, unless it was up already. Moving between two
+     * fields leaves it up.
+     */
+    private fun textFieldChanged(field: TextField?) {
+        val keyboard = keyboard ?: return
+        if (isDestroyed) return
+        keyboard.textFieldChanged(field)
+        keyboard.removeCallbacks(hideForField)
+        if (field == null) {
+            if (keyboardForField) keyboard.postDelayed(hideForField, FIELD_HIDE_DELAY_MS)
+        } else if (!keyboard.visible) {
+            keyboard.show()
+            keyboardForField = true
         }
     }
 
@@ -245,5 +285,8 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         /** Set by the app: what the menu changes there. */
         @Volatile
         var host: DesktopHost? = null
+
+        // Long enough for the focus to move from one text field to the next.
+        private const val FIELD_HIDE_DELAY_MS = 300L
     }
 }
