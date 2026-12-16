@@ -21,7 +21,7 @@ struct comp g_comp;
 
 enum msg_type {
     MSG_STOP, MSG_RESIZE, MSG_REDRAW, MSG_MOTION, MSG_BUTTON, MSG_AXIS, MSG_KEY, MSG_TOUCH, MSG_TYPE_TEXT, MSG_TYPE_KEY,
-    MSG_FIELD_TEXT
+    MSG_FIELD_COMMIT, MSG_FIELD_COMPOSE
 };
 
 /* Written whole by one write(2): smaller than PIPE_BUF. */
@@ -183,13 +183,14 @@ int comp_type_text(uint32_t reader, uint32_t modifiers, const char *utf8, size_t
     return queue_data(MSG_TYPE_TEXT, (int32_t)modifiers, (int32_t)length, (int32_t)reader, 0, 0, copy);
 }
 
-int comp_type_field_text(uint32_t reader, int committed, const char *utf8, size_t length) {
+int comp_type_field_text(uint32_t reader, uint32_t field, int committed, const char *utf8, size_t length) {
     if (committed && length == 0) return 0;
     if (length > INT32_MAX) return -1;
     char *copy = malloc(length ? length : 1);
     if (!copy) return -1;
     memcpy(copy, utf8, length);
-    return queue_data(MSG_FIELD_TEXT, committed != 0, (int32_t)length, (int32_t)reader, 0, 0, copy);
+    return queue_data(committed ? MSG_FIELD_COMMIT : MSG_FIELD_COMPOSE, (int32_t)field, (int32_t)length,
+                      (int32_t)reader, 0, 0, copy);
 }
 
 static int on_queue(int fd, uint32_t mask, void *data) {
@@ -209,7 +210,10 @@ static int on_queue(int fd, uint32_t mask, void *data) {
         case MSG_TOUCH: seat_touch((enum comp_touch_action)m.a, m.b, m.x, m.y); break;
         case MSG_TYPE_TEXT: input_type_text((uint32_t)m.c, (uint32_t)m.a, m.data, (size_t)m.b); break;
         case MSG_TYPE_KEY: input_type_key((uint32_t)m.c, (uint32_t)m.a, (uint32_t)m.b); break;
-        case MSG_FIELD_TEXT: input_field_text((uint32_t)m.c, m.a, m.data, (size_t)m.b); break;
+        case MSG_FIELD_COMMIT:
+        case MSG_FIELD_COMPOSE:
+            input_field_text((uint32_t)m.c, (uint32_t)m.a, m.type == MSG_FIELD_COMMIT, m.data, (size_t)m.b);
+            break;
         }
         free(m.data);
     }

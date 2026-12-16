@@ -8,11 +8,11 @@ sealed interface Typed {
     /** A Linux key code that pagurus-input knows (see [DesktopInput.softKeyCode]), pressed and released. */
     data class Key(val code: Int, val modifiers: Int = 0) : Typed
 
-    /** Put into the focused text field as it is (see [TextField]). */
-    data class Commit(val text: String) : Typed
+    /** Put as it is into text field [field] (see [TextField.id]), if it still has the focus. */
+    data class Commit(val text: String, val field: Int) : Typed
 
-    /** Shown in the focused text field as the word being composed, in place of the last one: empty clears it. */
-    data class Composing(val text: String) : Typed
+    /** Shown in text field [field] as the word being composed, in place of the last one: empty clears it. */
+    data class Composing(val text: String, val field: Int) : Typed
 
     companion object {
         const val SHIFT = 1
@@ -23,9 +23,9 @@ sealed interface Typed {
 
 /**
  * A text field focused in a desktop app that pagurus-input [reader] reaches, with its text-input-v3 content type:
- * text then goes into it as it is composed, not typed.
+ * text then goes into it as it is composed, not typed. [id] is new each time a field gets the focus.
  */
-data class TextField(val reader: Int, val hint: Int, val purpose: Int) {
+data class TextField(val reader: Int, val id: Int, val hint: Int, val purpose: Int) {
     /** A password, a PIN or text the app marks as hidden or sensitive: nothing should learn or suggest it. */
     val private: Boolean
         get() = purpose == PURPOSE_PASSWORD || purpose == PURPOSE_PIN || hint and (HINT_HIDDEN or HINT_SENSITIVE) != 0
@@ -67,7 +67,8 @@ fun utf8Pieces(text: String, maxBytes: Int): List<ByteArray> {
 /**
  * Turns an input method's editing into typing, for the pagurus-input that [reader] gives.
  *
- * In a focused [textField] text goes in as it is composed and committed. Elsewhere the desktop knows nothing of the
+ * In a focused [textField] text goes in as it is composed and committed; what is shown as composed stays known
+ * when an edit is lost. Elsewhere the desktop knows nothing of the
  * text being composed, so a word being composed is typed as it comes and corrected by deleting what changed. A word
  * composed for another pagurus-input, before the desktop was touched, or with an edit [type] lost (it returns false)
  * is not corrected but left as it is, as its corrections could land elsewhere.
@@ -85,24 +86,36 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
 
     /** The focused text field that typing goes into now. */
     val focusedField: TextField?
-        get() = textField?.takeIf { it.reader == reader() }
+        get() = fieldFor(reader())
 
     fun commit(text: String) {
         val to = target()
-        if (inField(to)) type(Typed.Commit(text), to) else replaceComposing(text, to)
-        composing = ""
+        val field = fieldFor(to)
+        if (field == null) {
+            replaceComposing(text, to)
+            composing = ""
+        } else if (text.isEmpty()) {
+            // An input method commits nothing to drop what it composed.
+            if (composing.isEmpty() || type(Typed.Composing("", field.id), to)) composing = ""
+        } else if (type(Typed.Commit(text, field.id), to)) {
+            composing = ""
+        }
     }
 
     fun compose(text: String) {
         val to = target()
-        val shown = if (inField(to)) type(Typed.Composing(text), to) else replaceComposing(text, to)
-        composing = if (shown) text else ""
+        val field = fieldFor(to)
+        if (field == null) {
+            composing = if (replaceComposing(text, to)) text else ""
+        } else if (type(Typed.Composing(text, field.id), to)) {
+            composing = text
+        }
     }
 
     fun finishComposing() {
         val to = target()
-        if (inField(to) && composing.isNotEmpty()) type(Typed.Commit(composing), to)
-        composing = ""
+        val field = fieldFor(to)
+        if (field == null || composing.isEmpty() || type(Typed.Commit(composing, field.id), to)) composing = ""
     }
 
     /** Whether a word was being composed, which is now left as it is (put into a focused text field). */
@@ -120,24 +133,26 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
         val kept = composed - deleted
         val left = if (kept > 0) composing.substring(0, composing.offsetByCodePoints(0, kept)) else ""
         val deletes = List(after.coerceIn(0, MAX_DELETE)) { Typed.Key(DELETE) }
-        val done = if (inField(to)) {
-            // What is composed is only shown: it is shortened, the text before it deleted.
-            val shortened = composed == 0 || deleted == 0 || type(Typed.Composing(left), to)
-            shortened && send(List((deleted - composed).coerceAtLeast(0)) { Typed.Key(BACKSPACE) } + deletes, to)
-        } else {
-            send(List(deleted) { Typed.Key(BACKSPACE) } + deletes, to)
+        val field = fieldFor(to)
+        if (field == null) {
+            composing = if (send(List(deleted) { Typed.Key(BACKSPACE) } + deletes, to)) left else ""
+            return
         }
-        composing = if (done) left else ""
+        // What is composed is only shown: it is shortened, the text before it deleted.
+        if (composed > 0 && deleted > 0 && !type(Typed.Composing(left, field.id), to)) return
+        composing = left
+        send(List((deleted - composed).coerceAtLeast(0)) { Typed.Key(BACKSPACE) } + deletes, to)
     }
 
     fun key(typed: Typed) {
         val to = target()
-        val committed = !inField(to) || composing.isEmpty() || type(Typed.Commit(composing), to)
+        val field = fieldFor(to)
+        if (field != null && composing.isNotEmpty() && !type(Typed.Commit(composing, field.id), to)) return
         composing = ""
-        if (committed) type(typed, to)
+        type(typed, to)
     }
 
-    private fun inField(to: Int): Boolean = textField?.reader == to
+    private fun fieldFor(to: Int): TextField? = textField?.takeIf { it.reader == to }
 
     private fun target(): Int {
         val now = reader()

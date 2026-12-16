@@ -93,30 +93,49 @@ class InputScriptTest(unittest.TestCase):
         method.event(method.CONTENT_TYPE, struct.pack("<II", 2, 8))
         self.assertEqual(told, [])
         method.event(method.DONE, b"")
-        self.assertEqual(told, [b"F" + struct.pack("<III", 8, 2, 8)])
+        self.assertEqual(told, [b"F" + struct.pack("<IIII", 12, 1, 2, 8)])
         self.assertTrue(method.active)
         method.event(method.DONE, b"")
         self.assertEqual(len(told), 1)
+        method.event(method.DEACTIVATE, b"")
+        method.event(method.ACTIVATE, b"")
+        method.event(method.CONTENT_TYPE, struct.pack("<II", 2, 8))
+        method.event(method.DONE, b"")
+        self.assertEqual(told[-1], b"F" + struct.pack("<IIII", 12, 2, 2, 8))
         method.event(method.DEACTIVATE, b"")
         method.event(method.DONE, b"")
         self.assertEqual(told[-1], b"N" + struct.pack("<I", 0))
         self.assertFalse(method.active)
 
-    def test_text_goes_into_the_text_field_with_the_last_serial(self):
+    def test_text_goes_only_into_the_text_field_it_was_for_with_the_last_serial(self):
         method, sent, _ = self.input_method()
         keyboard = type("Keyboard", (), {"typed": [], "type": lambda self, strokes: self.typed.extend(strokes)})()
-        pagurus_input.handle(b"P", struct.pack("<I", 0) + "é".encode(), keyboard, method)
-        pagurus_input.handle(b"C", struct.pack("<I", 0) + b"hi", keyboard, method)
-        self.assertEqual((sent, keyboard.typed), ([], [(0, "h"), (0, "i")]))
+        field = lambda number, text: struct.pack("<I", number) + text.encode()
+        pagurus_input.handle(b"C", field(0, "hi"), keyboard, method)
         method.event(method.ACTIVATE, b"")
         method.event(method.DONE, b"")
         method.event(method.DONE, b"")
-        pagurus_input.handle(b"P", struct.pack("<I", 0) + "é".encode(), keyboard, method)
-        pagurus_input.handle(b"C", struct.pack("<I", 0) + b"hi", keyboard, method)
+        pagurus_input.handle(b"P", field(1, "é"), keyboard, method)
+        pagurus_input.handle(b"C", field(1, "hi"), keyboard, method)
+        pagurus_input.handle(b"C", field(2, "no"), keyboard, method)
         self.assertEqual(sent, [
             (11, 1, pagurus_input.Wayland.string("é") + struct.pack("<ii", 2, 2)), (11, 3, struct.pack("<I", 2)),
             (11, 0, pagurus_input.Wayland.string("hi")), (11, 3, struct.pack("<I", 2))])
-        self.assertEqual(len(keyboard.typed), 2)
+        method.event(method.DEACTIVATE, b"")
+        method.event(method.DONE, b"")
+        pagurus_input.handle(b"C", field(1, "late"), keyboard, method)
+        self.assertEqual((len(sent), keyboard.typed), (4, []))
+
+    def test_text_too_long_for_one_request_is_split_or_cut_short(self):
+        method, sent, _ = self.input_method()
+        method.event(method.ACTIVATE, b"")
+        method.event(method.DONE, b"")
+        method.commit("a" * 3999 + "é" + "b")
+        method.compose("é" * 2001)
+        strings = [body for _, opcode, body in sent if opcode in (0, 1)]
+        self.assertEqual(strings[:2], [pagurus_input.Wayland.string("a" * 3999), pagurus_input.Wayland.string("éb")])
+        self.assertEqual(strings[2], pagurus_input.Wayland.string("é" * 2000) + struct.pack("<ii", 4000, 4000))
+        self.assertTrue(all(len(body) + 8 <= 4096 for _, _, body in sent))
 
     def test_an_unavailable_input_method_leaves_text_to_the_keyboard(self):
         method, sent, told = self.input_method()

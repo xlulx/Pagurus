@@ -192,18 +192,20 @@ class CompositorTest(unittest.TestCase):
             field = subprocess.Popen(["python3", "-u", str(TEXT_FIELD_CLIENT), str(INPUT_SCRIPT), str(PASSWORD)],
                                      env=desktop, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             started.append(field)
-            focused = f"field {reader} 1 0 {PASSWORD}"
-            self.assertIn(focused, read_lines_until(serve, focused, 10))
+            focused = lambda line: line.startswith(f"field {reader} 1 ") and line.endswith(f" 0 {PASSWORD}")
+            number = read_lines_until(serve, focused, 10)[-1].split()[3]
             self.assertIn("enter", read_lines_until(field, "enter", 10))
-            serve.stdin.write("compose héllo\n")
+            serve.stdin.write(f"compose {number} héllo\n")
             serve.stdin.flush()
             self.assertIn("preedit héllo", read_lines_until(field, "preedit héllo", 10))
-            serve.stdin.write("commit héllo 😀\n")
+            # Text for a field that no longer has the focus is dropped.
+            serve.stdin.write(f"commit {int(number) + 1} stale\ncommit {number} héllo 😀\n")
             serve.stdin.flush()
-            self.assertIn("commit héllo 😀", read_lines_until(field, "commit héllo 😀", 10))
+            committed = read_lines_until(field, lambda line: line.startswith("commit "), 10)
+            self.assertEqual(committed[-1], "commit héllo 😀")
             field.terminate()
             field.wait(10)
-            gone = f"field {reader} 0 0 0"
+            gone = f"field {reader} 0 0 0 0"
             self.assertIn(gone, read_lines_until(serve, gone, 10))
         finally:
             for process in reversed(started):

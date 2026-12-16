@@ -111,6 +111,8 @@ A lost or stolen unlocked device, and Android or adb bugs, are out of scope.
   or sensitive, the Android keyboard is asked to show no suggestions and
   learn nothing, as outside a text field. A desktop app that does not mark its password field so gets
   suggestions there, and the Android keyboard may learn what is typed.
+  Text composed for one field is dropped once another has the focus, so it
+  does not land in a field the keyboard was not set up for.
 - Android keeps the pairing until the user removes it in Wireless debugging
   (or it goes unused for 7 days); "Forget pairing" only deletes the app's
   side.

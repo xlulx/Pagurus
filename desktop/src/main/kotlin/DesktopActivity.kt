@@ -30,13 +30,12 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
     private var keyboard: DesktopKeyboard? = null
     private var menu: DesktopMenu? = null
 
-    /** Whether the keyboard was shown for a focused text field, and so goes when no field is. */
-    private var keyboardForField = false
+    private val keyboardForField = KeyboardForField()
     private var textFieldListener: ((TextField?) -> Unit)? = null
-    private val hideForField = Runnable {
-        if (keyboardForField && Compositor.textField == null) keyboard?.hide()
-        keyboardForField = false
-    }
+    private val hideForField = Runnable { if (keyboardForField.hide(Compositor.textField)) keyboard?.hide() }
+
+    /** A text field still focused from before, which the keyboard comes up for once the window has the focus. */
+    private var restoreField = true
 
     /** Where the desktop was last touched, in its pixels: what stays in sight above the keyboard. */
     private var lastY = 0f
@@ -67,6 +66,7 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         this.keyboard = keyboard
         frame.addView(keyboard, FrameLayout.LayoutParams(1, 1))
         keyboard.textFieldChanged(Compositor.textField)
+        restoreField = true
         val listener = { field: TextField? -> runOnUiThread { textFieldChanged(field) } }
         textFieldListener = listener
         Compositor.textFieldListener = listener
@@ -130,25 +130,28 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && restoreField) {
+            restoreField = false
+            Compositor.textField?.let(::textFieldChanged)
+        }
+    }
+
     private fun toggleKeyboard() {
-        keyboardForField = false
+        keyboardForField.toggled()
         keyboard?.toggle()
     }
 
-    /**
-     * The keyboard comes up for a focused text field and goes with it, unless it was up already. Moving between two
-     * fields leaves it up.
-     */
     private fun textFieldChanged(field: TextField?) {
         val keyboard = keyboard ?: return
         if (isDestroyed) return
         keyboard.textFieldChanged(field)
         keyboard.removeCallbacks(hideForField)
-        if (field == null) {
-            if (keyboardForField) keyboard.postDelayed(hideForField, FIELD_HIDE_DELAY_MS)
-        } else if (!keyboard.visible) {
-            keyboard.show()
-            keyboardForField = true
+        when (keyboardForField.fieldChanged(field, keyboard.visible)) {
+            KeyboardForField.Action.SHOW -> keyboard.show()
+            KeyboardForField.Action.HIDE_LATER -> keyboard.postDelayed(hideForField, FIELD_HIDE_DELAY_MS)
+            KeyboardForField.Action.NONE -> {}
         }
     }
 

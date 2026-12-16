@@ -74,9 +74,11 @@ object Compositor {
         return when (typed) {
             is Typed.Text -> utf8Pieces(typed.text, TEXT_PIECE_BYTES).all { nativeTypeText(reader, typed.modifiers, it) }
             is Typed.Key -> nativeTypeKey(reader, typed.modifiers, typed.code)
-            is Typed.Commit -> utf8Pieces(typed.text, TEXT_PIECE_BYTES).all { nativeTypeFieldText(reader, true, it) }
+            is Typed.Commit -> utf8Pieces(typed.text, TEXT_PIECE_BYTES).all {
+                nativeTypeFieldText(reader, typed.field, true, it)
+            }
             is Typed.Composing -> typed.text.toByteArray(Charsets.UTF_8).let {
-                it.size <= TEXT_PIECE_BYTES && nativeTypeFieldText(reader, false, it)
+                it.size <= TEXT_PIECE_BYTES && nativeTypeFieldText(reader, typed.field, false, it)
             }
         }
     }
@@ -91,8 +93,8 @@ object Compositor {
 
     @JvmStatic
     @Suppress("unused") // Called by the compositor.
-    private fun onTextField(reader: Int, active: Boolean, hint: Int, purpose: Int) {
-        val field = if (active) TextField(reader, hint, purpose) else textField?.takeIf { it.reader != reader }
+    private fun onTextField(reader: Int, active: Boolean, id: Int, hint: Int, purpose: Int) {
+        val field = if (active) TextField(reader, id, hint, purpose) else textField?.takeIf { it.reader != reader }
         textField = field
         textFieldListener?.invoke(field)
     }
@@ -122,6 +124,6 @@ object Compositor {
     private external fun nativeKey(key: Int, pressed: Boolean)
     private external fun nativeTypingReader(): Int
     private external fun nativeTypeText(reader: Int, modifiers: Int, utf8: ByteArray): Boolean
-    private external fun nativeTypeFieldText(reader: Int, committed: Boolean, utf8: ByteArray): Boolean
+    private external fun nativeTypeFieldText(reader: Int, field: Int, committed: Boolean, utf8: ByteArray): Boolean
     private external fun nativeTypeKey(reader: Int, modifiers: Int, key: Int): Boolean
 }

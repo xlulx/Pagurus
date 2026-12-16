@@ -37,14 +37,14 @@ static jmethodID g_on_text_field;
 static JNIEnv *g_compositor_env;
 
 /* Compositor.onTextField, on the compositor thread. */
-static void on_text_field(uint32_t reader, int active, uint32_t hint, uint32_t purpose) {
+static void on_text_field(uint32_t reader, int active, uint32_t field, uint32_t hint, uint32_t purpose) {
     if (!g_compositor_env && (*g_vm)->AttachCurrentThread(g_vm, &g_compositor_env, NULL) != JNI_OK) {
         g_compositor_env = NULL;
         return;
     }
     JNIEnv *env = g_compositor_env;
     (*env)->CallStaticVoidMethod(env, g_compositor, g_on_text_field, (jint)reader, active ? JNI_TRUE : JNI_FALSE,
-                                 (jint)hint, (jint)purpose);
+                                 (jint)field, (jint)hint, (jint)purpose);
     if ((*env)->ExceptionCheck(env)) {
         (*env)->ExceptionDescribe(env);
         (*env)->ExceptionClear(env);
@@ -92,7 +92,7 @@ JNIEXPORT jboolean JNICALL JNI_METHOD(nativeStart)(JNIEnv *env, jobject thiz, js
     if (!g_compositor) {
         (*env)->GetJavaVM(env, &g_vm);
         g_compositor = (*env)->NewGlobalRef(env, (*env)->GetObjectClass(env, thiz));
-        g_on_text_field = (*env)->GetStaticMethodID(env, g_compositor, "onTextField", "(IZII)V");
+        g_on_text_field = (*env)->GetStaticMethodID(env, g_compositor, "onTextField", "(IZIII)V");
         if (!g_on_text_field) (*env)->ExceptionClear(env);
     }
     struct comp_config *config = calloc(1, sizeof(*config));
@@ -166,11 +166,11 @@ JNIEXPORT jboolean JNICALL JNI_METHOD(nativeTypeText)(JNIEnv *env, jobject thiz,
 }
 
 JNIEXPORT jboolean JNICALL JNI_METHOD(nativeTypeFieldText)(JNIEnv *env, jobject thiz, jint reader,
-                                                           jboolean committed, jbyteArray utf8) {
+                                                           jint field, jboolean committed, jbyteArray utf8) {
     jsize length = (*env)->GetArrayLength(env, utf8);
     jbyte *bytes = (*env)->GetByteArrayElements(env, utf8, NULL);
     if (!bytes) return JNI_FALSE;
-    int queued = comp_type_field_text((uint32_t)reader, committed, (const char *)bytes, (size_t)length) == 0;
+    int queued = comp_type_field_text((uint32_t)reader, (uint32_t)field, committed, (const char *)bytes, (size_t)length) == 0;
     (*env)->ReleaseByteArrayElements(env, utf8, bytes, JNI_ABORT);
     return queued ? JNI_TRUE : JNI_FALSE;
 }

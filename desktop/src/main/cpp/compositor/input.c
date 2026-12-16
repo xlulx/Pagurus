@@ -2,8 +2,8 @@
 // What the app's on-screen keyboard types, sent to the program that types it into the desktop (pagurus-input,
 // which connects to the input socket; the latest one connected gets it), and what it reports of the desktop's text
 // fields. Messages are a kind byte, a little-endian 32-bit length and that many bytes. To it: 'T' modifiers then
-// UTF-8 text, 'K' modifiers then a key code, 'C' and 'P' 0 then UTF-8 text committed into the text field or composed
-// in it. From it: 'F' a content hint and purpose (a text field has the focus), 'N' nothing (none has).
+// UTF-8 text, 'K' modifiers then a key code, 'C' and 'P' a text field's number then UTF-8 text committed into it or
+// composed in it. From it: 'F' a field's number, content hint and purpose (it has the focus), 'N' nothing (none has).
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stdatomic.h>
@@ -26,18 +26,18 @@ static struct wl_event_source *g_listen_source, *g_source;
 static char *g_pending;
 static size_t g_pending_length;
 /* What the reader has sent of its next message. */
-static char g_received[16];
+static char g_received[32];
 static size_t g_received_length;
 static int g_field_active;
-static void (*g_text_field)(uint32_t reader, int active, uint32_t hint, uint32_t purpose);
+static void (*g_text_field)(uint32_t reader, int active, uint32_t field, uint32_t hint, uint32_t purpose);
 
-static void tell_field(int active, uint32_t hint, uint32_t purpose) {
+static void tell_field(int active, uint32_t field, uint32_t hint, uint32_t purpose) {
     g_field_active = active;
-    if (g_text_field) g_text_field(atomic_load(&g_reader), active, hint, purpose);
+    if (g_text_field) g_text_field(atomic_load(&g_reader), active, field, hint, purpose);
 }
 
 static void drop_reader(void) {
-    if (g_field_active) tell_field(0, 0, 0);
+    if (g_field_active) tell_field(0, 0, 0, 0);
     g_received_length = 0;
     atomic_store(&g_reader, 0);
     if (g_source) wl_event_source_remove(g_source);
@@ -76,10 +76,10 @@ static int take_messages(void) {
     while (g_received_length >= 5) {
         uint32_t length = get32(g_received + 1);
         char kind = g_received[0];
-        if (!((kind == 'F' && length == 8) || (kind == 'N' && length == 0))) return -1;
+        if (!((kind == 'F' && length == 12) || (kind == 'N' && length == 0))) return -1;
         if (g_received_length < 5 + length) break;
-        if (kind == 'F') tell_field(1, get32(g_received + 5), get32(g_received + 9));
-        else tell_field(0, 0, 0);
+        if (kind == 'F') tell_field(1, get32(g_received + 5), get32(g_received + 9), get32(g_received + 13));
+        else tell_field(0, 0, 0, 0);
         g_received_length -= 5 + length;
         memmove(g_received, g_received + 5 + length, g_received_length);
     }
@@ -130,7 +130,7 @@ static int on_connect(int fd, uint32_t mask, void *data) {
 }
 
 int input_init(struct wl_event_loop *loop, int listen_fd,
-               void (*text_field)(uint32_t reader, int active, uint32_t hint, uint32_t purpose)) {
+               void (*text_field)(uint32_t reader, int active, uint32_t field, uint32_t hint, uint32_t purpose)) {
     g_text_field = text_field;
     g_listen_source = wl_event_loop_add_fd(loop, listen_fd, WL_EVENT_READABLE, on_connect, NULL);
     if (!g_listen_source) return -1;
@@ -186,8 +186,8 @@ void input_type_text(uint32_t reader, uint32_t modifiers, const char *utf8, size
     if (length > 0) send_message(reader, 'T', modifiers, utf8, length);
 }
 
-void input_field_text(uint32_t reader, int committed, const char *utf8, size_t length) {
-    send_message(reader, committed ? 'C' : 'P', 0, utf8, length);
+void input_field_text(uint32_t reader, uint32_t field, int committed, const char *utf8, size_t length) {
+    send_message(reader, committed ? 'C' : 'P', field, utf8, length);
 }
 
 void input_type_key(uint32_t reader, uint32_t modifiers, uint32_t key) {

@@ -2,8 +2,9 @@
 // Runs the desktop compositor with a stub renderer, for real clients to connect to (test_compositor.py), and prints
 // the size of what it would draw when that changes. Usage: compositor_serve RUNTIME_DIR SECONDS [WIDTH HEIGHT SCALE]
 // (RUNTIME_DIR holds keymap.xkb; the output is 800x600 at scale 2 unless given). Lines on its input type into the
-// desktop: "text MODIFIERS TEXT", "key MODIFIERS CODE", "commit TEXT" or "compose TEXT" (into a text field); "reader"
-// prints the reader. It prints "field READER ACTIVE HINT PURPOSE" as text fields get and lose the focus.
+// desktop: "text MODIFIERS TEXT", "key MODIFIERS CODE", "commit FIELD TEXT" or "compose FIELD TEXT" (into a text
+// field); "reader" prints the reader. It prints "field READER ACTIVE FIELD HINT PURPOSE" as text fields get and lose
+// the focus.
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <stdio.h>
@@ -57,8 +58,8 @@ static void on_ready(void) {
     fflush(stdout);
 }
 
-static void on_text_field(uint32_t reader, int active, uint32_t hint, uint32_t purpose) {
-    printf("field %u %d %u %u\n", reader, active, hint, purpose);
+static void on_text_field(uint32_t reader, int active, uint32_t field, uint32_t hint, uint32_t purpose) {
+    printf("field %u %d %u %u %u\n", reader, active, field, hint, purpose);
     fflush(stdout);
 }
 
@@ -79,10 +80,12 @@ static void *type_input(void *arg) {
             comp_type_text(reader, modifiers, line + at, strlen(line + at));
         else if (sscanf(line, "key %u %u", &modifiers, &code) == 2)
             comp_type_key(reader, modifiers, code);
-        else if (strncmp(line, "commit ", 7) == 0)
-            comp_type_field_text(reader, 1, line + 7, strlen(line + 7));
-        else if (strncmp(line, "compose", 7) == 0)
-            comp_type_field_text(reader, 0, line + 7 + (line[7] == ' '), strlen(line + 7 + (line[7] == ' ')));
+        else if (sscanf(line, "commit %u %n", &code, &at) == 1 && at > 0)
+            comp_type_field_text(reader, code, 1, line + at, strlen(line + at));
+        else if (sscanf(line, "compose %u%n", &code, &at) == 1 && at > 0) {
+            const char *text = line + at + (line[at] == ' ');
+            comp_type_field_text(reader, code, 0, text, strlen(text));
+        }
         else if (strcmp(line, "reader") == 0) {
             printf("reader %u\n", reader);
             fflush(stdout);

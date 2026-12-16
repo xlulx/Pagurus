@@ -80,51 +80,78 @@ class DesktopKeyboard(context: Context, type: (Typed, Int) -> Boolean, reader: (
         outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION or
             EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         if (field?.private == true) outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        return Connection()
+        return Connection(typing.textField)
     }
 
-    private inner class Connection : BaseInputConnection(this, false) {
-        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-            typing.commit(text?.toString().orEmpty())
+    /**
+     * The input method's edits, made for [field]. Once another field has the focus they are dropped: the input
+     * method, started anew, may have to keep a private field's text from its suggestions.
+     */
+    private inner class Connection(private val field: TextField?) : BaseInputConnection(this, false) {
+        private fun edit(edit: () -> Unit): Boolean {
+            if (typing.textField == field) edit()
             return true
         }
 
-        override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-            typing.compose(text?.toString().orEmpty())
-            return true
+        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean =
+            edit { typing.commit(text?.toString().orEmpty()) }
+
+        override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean =
+            edit { typing.compose(text?.toString().orEmpty()) }
+
+        override fun finishComposingText(): Boolean = edit { typing.finishComposing() }
+
+        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean =
+            edit { typing.delete(beforeLength, afterLength, chars = true) }
+
+        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
+            edit { typing.delete(beforeLength, afterLength) }
+
+        override fun sendKeyEvent(event: KeyEvent): Boolean = edit {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val metaState = event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK).inv()
+                DesktopInput.softKey(event.keyCode, event.metaState, event.getUnicodeChar(metaState))?.let(typing::key)
+            }
         }
 
-        override fun finishComposingText(): Boolean {
-            typing.finishComposing()
-            return true
-        }
-
-        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-            typing.delete(beforeLength, afterLength, chars = true)
-            return true
-        }
-
-        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
-            typing.delete(beforeLength, afterLength)
-            return true
-        }
-
-        override fun sendKeyEvent(event: KeyEvent): Boolean {
-            if (event.action != KeyEvent.ACTION_DOWN) return true
-            val character = event.getUnicodeChar(event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK).inv())
-            DesktopInput.softKey(event.keyCode, event.metaState, character)?.let(typing::key)
-            return true
-        }
-
-        override fun performEditorAction(editorAction: Int): Boolean {
-            typing.key(Typed.Key(DesktopInput.softKeyCode(KeyEvent.KEYCODE_ENTER)))
-            return true
-        }
+        override fun performEditorAction(editorAction: Int): Boolean =
+            edit { typing.key(Typed.Key(DesktopInput.softKeyCode(KeyEvent.KEYCODE_ENTER))) }
 
         override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence = ""
 
         override fun getTextAfterCursor(length: Int, flags: Int): CharSequence = ""
 
         override fun getSelectedText(flags: Int): CharSequence? = null
+    }
+}
+
+/**
+ * The keyboard comes up for a focused text field and goes with it, unless it was up already. Moving between two
+ * fields leaves it up.
+ */
+class KeyboardForField {
+    enum class Action { SHOW, HIDE_LATER, NONE }
+
+    private var shownForField = false
+
+    /** [visible]: whether the keyboard is up. HIDE_LATER: call [hide] a little later, as a field may follow. */
+    fun fieldChanged(field: TextField?, visible: Boolean): Action = when {
+        field == null -> if (shownForField) Action.HIDE_LATER else Action.NONE
+        visible -> Action.NONE
+        else -> {
+            shownForField = true
+            Action.SHOW
+        }
+    }
+
+    /** Whether the keyboard goes, [field] having the focus now. */
+    fun hide(field: TextField?): Boolean {
+        if (field != null) return false
+        return shownForField.also { shownForField = false }
+    }
+
+    /** Shown or hidden by hand: it stays as it is. */
+    fun toggled() {
+        shownForField = false
     }
 }
