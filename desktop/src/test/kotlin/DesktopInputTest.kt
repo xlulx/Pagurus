@@ -78,6 +78,14 @@ class DesktopInputTest {
     }
 
     @Test
+    fun `two fingers slide the desktop under the keyboard, within what it covers`() {
+        assertEquals(150f, DesktopInput.dragPan(current = 200f, dy = 50f, covered = 400))
+        assertEquals(250f, DesktopInput.dragPan(current = 200f, dy = -50f, covered = 400))
+        assertEquals(0f, DesktopInput.dragPan(current = 20f, dy = 50f, covered = 400))
+        assertEquals(400f, DesktopInput.dragPan(current = 380f, dy = -50f, covered = 400))
+    }
+
+    @Test
     fun `the scale is the density rounded down, at least 1`() {
         assertEquals(1, DesktopInput.scale(0.75f))
         assertEquals(1, DesktopInput.scale(1.5f))

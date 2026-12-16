@@ -21,8 +21,8 @@ import android.widget.FrameLayout
 import android.widget.TextView
 
 /**
- * The compositor's screen, full screen. Touch acts as a mouse with one button. Back (the side swipe) opens the
- * desktop's menu.
+ * The compositor's screen, full screen. Touch acts as a mouse with one button; while the keyboard is up, two fingers
+ * slide the desktop under it. Back (the side swipe) opens the desktop's menu.
  */
 class DesktopActivity : Activity(), SurfaceHolder.Callback {
     private var scale = 1
@@ -30,8 +30,17 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
     private var keyboard: DesktopKeyboard? = null
     private var menu: DesktopMenu? = null
 
+    private var textFieldListener: ((TextField?) -> Unit)? = null
+
     /** Where the desktop was last touched, in its pixels: what stays in sight above the keyboard. */
     private var lastY = 0f
+
+    /** How far two fingers have slid the desktop up under the keyboard; null until they do. */
+    private var dragged: Float? = null
+    private var dragging = false
+
+    /** Where the two fingers were, in the frame's pixels; NaN after a finger came or went. */
+    private var dragY = Float.NaN
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,6 +67,11 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         val keyboard = DesktopKeyboard(this, Compositor::type) { Compositor.typingReader }
         this.keyboard = keyboard
         frame.addView(keyboard, FrameLayout.LayoutParams(1, 1))
+        // Listening first: a change after the field is read then comes after it.
+        val listener = { field: TextField? -> runOnUiThread { if (!isDestroyed) keyboard.textFieldChanged(field) } }
+        textFieldListener = listener
+        Compositor.textFieldListener = listener
+        keyboard.textFieldChanged(Compositor.textField)
         val menu = DesktopMenu(this, DesktopMenuActions(keyboard = keyboard::toggle, scale = { host?.setScale(it) },
             leave = ::finish))
         this.menu = menu
@@ -83,6 +97,11 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         }
         view.requestFocus()
         fullScreen()
+    }
+
+    override fun onDestroy() {
+        if (Compositor.textFieldListener === textFieldListener) Compositor.textFieldListener = null
+        super.onDestroy()
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {}
@@ -119,12 +138,31 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         menu.open(host, keyboard = Compositor.typingReader != Compositor.NO_READER || keyboard?.shown == true)
     }
 
-    /** While the keyboard covers part of the desktop, slides it up to keep where it was last touched in sight. */
+    /**
+     * While the keyboard covers part of the desktop, slides it up to keep where it was last touched in sight, or as
+     * far as two fingers slid it.
+     */
     private fun pan() {
         val view = surfaceView ?: return
         val covered = if (keyboard?.shown == true) keyboardCover(view) else 0
-        view.translationY = -DesktopInput.keyboardPan(lastY, view.height, covered)
+        if (covered == 0) dragged = null
+        val pan = dragged?.coerceIn(0f, covered.toFloat()) ?: DesktopInput.keyboardPan(lastY, view.height, covered)
+        view.translationY = -pan
     }
+
+    /** Two fingers slide the desktop under the keyboard by [dy], within what it covers. */
+    private fun drag(dy: Float) {
+        val view = surfaceView ?: return
+        val covered = if (keyboard?.shown == true) keyboardCover(view) else 0
+        if (covered == 0) return
+        val pan = DesktopInput.dragPan(-view.translationY, dy, covered)
+        dragged = pan
+        view.translationY = -pan
+    }
+
+    /** The fingers' mean height in the frame's pixels, which the desktop's sliding does not move. */
+    private fun fingersY(event: MotionEvent): Float =
+        (0 until event.pointerCount).map(event::getY).average().toFloat() + (surfaceView?.translationY ?: 0f)
 
     private fun keyboardCover(view: View): Int {
         val at = IntArray(2)
@@ -172,7 +210,9 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
     }
 
     /** The first finger only. */
+    /** While the keyboard is up, two fingers slide the desktop under it instead (the first one's press is let go). */
     private fun onTouch(event: MotionEvent): Boolean {
+        if (dragging || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) return onTwoFingers(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 Compositor.pointerMotion(event.x, event.y)
@@ -184,8 +224,28 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
                 Compositor.pointerButton(DesktopInput.BTN_LEFT, false)
             }
             MotionEvent.ACTION_CANCEL -> Compositor.pointerButton(DesktopInput.BTN_LEFT, false)
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {}
+            MotionEvent.ACTION_POINTER_UP -> {}
             else -> return false
+        }
+        return true
+    }
+
+    private fun onTwoFingers(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (!dragging && keyboard?.shown == true) {
+                    dragging = true
+                    Compositor.pointerButton(DesktopInput.BTN_LEFT, false)
+                }
+                dragY = Float.NaN
+            }
+            MotionEvent.ACTION_POINTER_UP -> dragY = Float.NaN
+            MotionEvent.ACTION_MOVE -> {
+                val y = fingersY(event)
+                if (!dragY.isNaN() && event.pointerCount >= 2) drag(y - dragY)
+                dragY = y
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragging = false
         }
         return true
     }

@@ -6,6 +6,7 @@ import ctypes.util
 import importlib.machinery
 import importlib.util
 import re
+import socket
 import struct
 import subprocess
 import unittest
@@ -65,6 +66,155 @@ class InputScriptTest(unittest.TestCase):
         self.assertEqual(len(keyboard.characters), slots)
         self.assertEqual(keyboard.code_of("z"), 192)
         self.assertEqual(keyboard.characters, ["z"])
+
+    def input_method(self):
+        """An input method on a fake Wayland: what it sends, and what it tells the app."""
+        sent, told = [], []
+        test = self
+
+        class FakeWayland:
+            """Events given to answer reach the input method when it next reads."""
+            handlers = {}
+            string = staticmethod(pagurus_input.Wayland.string)
+
+            def __init__(self):
+                self.socket, self.peer = socket.socketpair()
+                test.addCleanup(self.socket.close)
+                test.addCleanup(self.peer.close)
+                self.answers = []
+
+            def answer(self, *events):
+                self.answers.append(events)
+                self.peer.send(b"!")
+
+            def dispatch(self):
+                self.socket.recv(1)
+                for opcode in self.answers.pop(0):
+                    method.event(opcode, b"")
+
+            def bind(self, interface, version):
+                return 10
+
+            def new_id(self):
+                return 11
+
+            def send(self, obj, opcode, payload, fds=()):
+                sent.append((obj, opcode, payload))
+
+        method = pagurus_input.InputMethod(FakeWayland(), 3, told.append)
+        method.ANSWER_WAIT = 0.05
+        sent.clear()
+        return method, sent, told
+
+    def test_the_input_method_tells_the_app_of_text_fields_once_done(self):
+        method, sent, told = self.input_method()
+        method.event(method.ACTIVATE, b"")
+        method.event(method.CONTENT_TYPE, struct.pack("<II", 2, 8))
+        self.assertEqual(told, [])
+        method.event(method.DONE, b"")
+        self.assertEqual(told, [b"F" + struct.pack("<IIII", 12, 1, 2, 8)])
+        self.assertTrue(method.active)
+        method.event(method.DONE, b"")
+        self.assertEqual(len(told), 1)
+        method.event(method.DEACTIVATE, b"")
+        method.event(method.ACTIVATE, b"")
+        method.event(method.CONTENT_TYPE, struct.pack("<II", 2, 8))
+        method.event(method.DONE, b"")
+        self.assertEqual(told[-1], b"F" + struct.pack("<IIII", 12, 2, 2, 8))
+        method.event(method.DEACTIVATE, b"")
+        method.event(method.DONE, b"")
+        self.assertEqual(told[-1], b"N" + struct.pack("<I", 0))
+        self.assertFalse(method.active)
+
+    def test_text_goes_only_into_the_text_field_it_was_for_with_the_last_serial(self):
+        method, sent, _ = self.input_method()
+        keyboard = type("Keyboard", (), {"typed": [], "type": lambda self, strokes: self.typed.extend(strokes)})()
+        field = lambda number, text: struct.pack("<I", number) + text.encode()
+        pagurus_input.handle(b"C", field(0, "hi"), keyboard, method)
+        method.event(method.ACTIVATE, b"")
+        method.event(method.DONE, b"")
+        method.event(method.DONE, b"")
+        pagurus_input.handle(b"P", field(1, "é"), keyboard, method)
+        pagurus_input.handle(b"C", field(1, "hi"), keyboard, method)
+        pagurus_input.handle(b"C", field(2, "no"), keyboard, method)
+        self.assertEqual(sent, [
+            (11, 1, pagurus_input.Wayland.string("é") + struct.pack("<ii", 2, 2)), (11, 3, struct.pack("<I", 2)),
+            (11, 0, pagurus_input.Wayland.string("hi")), (11, 3, struct.pack("<I", 2))])
+        method.event(method.DEACTIVATE, b"")
+        method.event(method.DONE, b"")
+        pagurus_input.handle(b"C", field(1, "late"), keyboard, method)
+        self.assertEqual((len(sent), keyboard.typed), (4, []))
+
+    def test_text_too_long_for_one_request_is_split_or_cut_short(self):
+        method, sent, _ = self.input_method()
+        method.event(method.ACTIVATE, b"")
+        method.event(method.DONE, b"")
+        method.commit("a" * 3999 + "é" + "b", 1)
+        method.compose("é" * 2001, 1)
+        strings = [body for _, opcode, body in sent if opcode in (0, 1)]
+        self.assertEqual(strings[:2], [pagurus_input.Wayland.string("a" * 3999), pagurus_input.Wayland.string("éb")])
+        self.assertEqual(strings[2], pagurus_input.Wayland.string("é" * 2000) + struct.pack("<ii", 4000, 4000))
+        self.assertTrue(all(len(body) + 8 <= 4096 for _, _, body in sent))
+
+    def test_each_edit_waits_for_the_program_to_take_the_last_one(self):
+        method, sent, _ = self.input_method()
+        method.event(method.ACTIVATE, b"")
+        method.event(method.DONE, b"")
+        method.wayland.answer(method.DONE)
+        method.wayland.answer(method.DONE)
+        method.commit("a" * 4000 + "b", 1)
+        method.compose("c", 1)
+        serials = [body for _, opcode, body in sent if opcode == 3]
+        self.assertEqual(serials, [struct.pack("<I", serial) for serial in (1, 2, 3)])
+        self.assertTrue(method.answering)
+
+    def test_a_program_that_does_not_answer_is_waited_for_only_once(self):
+        method, sent, _ = self.input_method()
+        method.event(method.ACTIVATE, b"")
+        method.event(method.DONE, b"")
+        method.commit("a", 1)
+        method.commit("b", 1)
+        self.assertFalse(method.answering)
+        method.commit("c", 1)
+        self.assertEqual(len([opcode for _, opcode, _ in sent if opcode == 3]), 3)
+
+    def test_what_is_left_of_a_long_commit_is_dropped_once_its_field_loses_the_focus(self):
+        method, sent, _ = self.input_method()
+        method.event(method.ACTIVATE, b"")
+        method.event(method.DONE, b"")
+        method.wayland.answer(method.DEACTIVATE, method.ACTIVATE, method.DONE)
+        method.commit("a" * 4000 + "b", 1)
+        self.assertEqual([body for _, opcode, body in sent if opcode == 0], [pagurus_input.Wayland.string("a" * 4000)])
+
+    def test_a_key_for_a_text_field_is_pressed_only_while_it_has_the_focus(self):
+        method, _, _ = self.input_method()
+        keyboard = type("Keyboard", (), {"typed": [], "type": lambda self, strokes: self.typed.extend(strokes)})()
+        key = lambda field: struct.pack("<III", 0, 28, field)
+        pagurus_input.handle(b"K", key(1), keyboard, method)
+        method.event(method.ACTIVATE, b"")
+        method.event(method.DONE, b"")
+        pagurus_input.handle(b"K", key(1), keyboard, method)
+        pagurus_input.handle(b"K", key(2), keyboard, method)
+        pagurus_input.handle(b"K", struct.pack("<II", 0, 28), keyboard, method)
+        self.assertEqual(keyboard.typed, [(0, 28), (0, 28)])
+
+    def test_a_key_for_a_text_field_waits_for_what_went_in_before(self):
+        method, _, _ = self.input_method()
+        keyboard = type("Keyboard", (), {"typed": [], "type": lambda self, strokes: self.typed.extend(strokes)})()
+        method.event(method.ACTIVATE, b"")
+        method.event(method.DONE, b"")
+        method.commit("a", 1)
+        method.wayland.answer(method.DEACTIVATE, method.ACTIVATE, method.DONE)
+        pagurus_input.handle(b"K", struct.pack("<III", 0, 28, 1), keyboard, method)
+        self.assertEqual(keyboard.typed, [])
+
+    def test_an_unavailable_input_method_leaves_text_to_the_keyboard(self):
+        method, sent, told = self.input_method()
+        method.event(method.ACTIVATE, b"")
+        method.event(method.DONE, b"")
+        method.event(method.UNAVAILABLE, b"")
+        self.assertFalse(method.active)
+        self.assertEqual(told[-1], b"N" + struct.pack("<I", 0))
 
     def test_it_knows_every_key_the_app_sends(self):
         source = DESKTOP_INPUT.read_text()

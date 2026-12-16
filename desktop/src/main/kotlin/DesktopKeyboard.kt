@@ -54,6 +54,12 @@ class DesktopKeyboard(context: Context, type: (Typed, Int) -> Boolean, reader: (
         isFocusableInTouchMode = false
     }
 
+    /** The input method starts anew for [field] (null: none is focused), with suggestions unless it is private. */
+    fun textFieldChanged(field: TextField?) {
+        typing.textField = field
+        if (shown) inputMethods.restartInput(this)
+    }
+
     /** A touch may move the desktop's focus: the word being composed is left as it is, the input method starts anew. */
     fun desktopTouched() {
         if (typing.leaveComposing() && shown) inputMethods.restartInput(this)
@@ -63,51 +69,53 @@ class DesktopKeyboard(context: Context, type: (Typed, Int) -> Boolean, reader: (
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         if (!shown) return null
-        // The desktop shows no suggestions: a word an input method composes is typed and corrected as it changes.
-        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
-            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        val field = typing.focusedField
+        // Outside a text field a word an input method composes is typed and corrected as it changes: no suggestions.
+        outAttrs.inputType = if (field != null && !field.private) {
+            InputType.TYPE_CLASS_TEXT
+        } else {
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
         outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION or
             EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-        return Connection()
+        if (field?.private == true) outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        return Connection(typing.textField)
     }
 
-    private inner class Connection : BaseInputConnection(this, false) {
-        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-            typing.commit(text?.toString().orEmpty())
+    /**
+     * The input method's edits, made for [field]. Once another field has the focus they are dropped: the input
+     * method, started anew, may have to keep a private field's text from its suggestions.
+     */
+    private inner class Connection(private val field: TextField?) : BaseInputConnection(this, false) {
+        private fun edit(edit: () -> Unit): Boolean {
+            if (typing.textField == field) edit()
             return true
         }
 
-        override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-            typing.compose(text?.toString().orEmpty())
-            return true
+        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean =
+            edit { typing.commit(text?.toString().orEmpty()) }
+
+        override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean =
+            edit { typing.compose(text?.toString().orEmpty()) }
+
+        override fun finishComposingText(): Boolean = edit { typing.finishComposing() }
+
+        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean =
+            edit { typing.delete(beforeLength, afterLength, chars = true) }
+
+        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
+            edit { typing.delete(beforeLength, afterLength) }
+
+        override fun sendKeyEvent(event: KeyEvent): Boolean = edit {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                val metaState = event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK).inv()
+                DesktopInput.softKey(event.keyCode, event.metaState, event.getUnicodeChar(metaState))?.let(typing::key)
+            }
         }
 
-        override fun finishComposingText(): Boolean {
-            typing.finishComposing()
-            return true
-        }
-
-        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-            typing.delete(beforeLength, afterLength, chars = true)
-            return true
-        }
-
-        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
-            typing.delete(beforeLength, afterLength)
-            return true
-        }
-
-        override fun sendKeyEvent(event: KeyEvent): Boolean {
-            if (event.action != KeyEvent.ACTION_DOWN) return true
-            val character = event.getUnicodeChar(event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK).inv())
-            DesktopInput.softKey(event.keyCode, event.metaState, character)?.let(typing::key)
-            return true
-        }
-
-        override fun performEditorAction(editorAction: Int): Boolean {
-            typing.key(Typed.Key(DesktopInput.softKeyCode(KeyEvent.KEYCODE_ENTER)))
-            return true
-        }
+        override fun performEditorAction(editorAction: Int): Boolean =
+            edit { typing.key(Typed.Key(DesktopInput.softKeyCode(KeyEvent.KEYCODE_ENTER))) }
 
         override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence = ""
 

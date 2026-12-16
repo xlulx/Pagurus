@@ -73,8 +73,36 @@ object Compositor {
         if (!running || reader == NO_READER) return false
         return when (typed) {
             is Typed.Text -> utf8Pieces(typed.text, TEXT_PIECE_BYTES).all { nativeTypeText(reader, typed.modifiers, it) }
-            is Typed.Key -> nativeTypeKey(reader, typed.modifiers, typed.code)
+            is Typed.Key -> if (typed.field == 0) {
+                nativeTypeKey(reader, typed.modifiers, typed.code)
+            } else {
+                nativeTypeFieldKey(reader, typed.field, typed.modifiers, typed.code)
+            }
+            is Typed.Commit -> fieldText(reader, typed.field, true, typed.text)
+            is Typed.Composing -> fieldText(reader, typed.field, false, typed.text)
         }
+    }
+
+    // One message, so that it is queued whole or not at all: what is composed is replaced by its first piece.
+    private fun fieldText(reader: Int, field: Int, committed: Boolean, text: String): Boolean {
+        val utf8 = text.toByteArray(Charsets.UTF_8)
+        return utf8.size <= Typed.FIELD_TEXT_BYTES && nativeTypeFieldText(reader, field, committed, utf8)
+    }
+
+    /** The text field focused now, if any; [textFieldListener] hears of each change, on the compositor's thread. */
+    @Volatile
+    var textField: TextField? = null
+        private set
+
+    @Volatile
+    var textFieldListener: ((TextField?) -> Unit)? = null
+
+    @JvmStatic
+    @Suppress("unused") // Called by the compositor.
+    private fun onTextField(reader: Int, active: Boolean, id: Int, hint: Int, purpose: Int) {
+        val field = if (active) TextField(reader, id, hint, purpose) else textField?.takeIf { it.reader != reader }
+        textField = field
+        textFieldListener?.invoke(field)
     }
 
     const val NO_READER = 0
@@ -102,5 +130,7 @@ object Compositor {
     private external fun nativeKey(key: Int, pressed: Boolean)
     private external fun nativeTypingReader(): Int
     private external fun nativeTypeText(reader: Int, modifiers: Int, utf8: ByteArray): Boolean
+    private external fun nativeTypeFieldText(reader: Int, field: Int, committed: Boolean, utf8: ByteArray): Boolean
+    private external fun nativeTypeFieldKey(reader: Int, field: Int, modifiers: Int, key: Int): Boolean
     private external fun nativeTypeKey(reader: Int, modifiers: Int, key: Int): Boolean
 }

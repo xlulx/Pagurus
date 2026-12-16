@@ -106,6 +106,18 @@ A lost or stolen unlocked device, and Android or adb bugs, are out of scope.
   environment, on its way to the window it is typed into. A program there
   that sets out to read it may manage to, as it may read anything else in
   the environment: install only programs you trust.
+- `pagurus-input` also tells the app when a text field in a desktop app is
+  focused, and of what kind. For a password, a PIN or a field marked hidden
+  or sensitive, the Android keyboard is asked to show no suggestions and
+  learn nothing, as outside a text field. A desktop app that does not mark
+  its password field so gets suggestions there, and the Android keyboard
+  may learn what is typed. When the focus moves to a private field, the
+  keyboard is told a few milliseconds later: a key pressed before then
+  reaches a keyboard still set up for the field before.
+  Text composed for one field is dropped once another has the focus, so it
+  does not land in a field the keyboard was not set up for.
+  A program that takes `pagurus-input`'s place can report any field as not
+  private, and so have the Android keyboard suggest and learn there.
 - Android keeps the pairing until the user removes it in Wireless debugging
   (or it goes unused for 7 days); "Forget pairing" only deletes the app's
   side.

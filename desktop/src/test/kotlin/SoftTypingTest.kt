@@ -170,4 +170,148 @@ class SoftTypingTest {
         typing.compose("abc")
         assertEquals(listOf(Typed.Text("ab"), Typed.Key(111), Typed.Text("c")), typed)
     }
+
+    private val field = TextField(1, 7, 0, 0)
+
+    private fun composing(text: String) = Typed.Composing(text, 7)
+
+    private fun commit(text: String) = Typed.Commit(text, 7)
+
+    private fun fieldKey(code: Int) = Typed.Key(code, field = 7)
+
+    @Test
+    fun `in a focused text field a new line is Enter`() {
+        typing.textField = field
+        typing.compose("ab")
+        typing.commit("\n")
+        typing.commit("x\ny\n")
+        assertEquals(
+            listOf(composing("ab"), composing(""), fieldKey(28), commit("x"), fieldKey(28), commit("y"), fieldKey(28)),
+            typed,
+        )
+    }
+
+    @Test
+    fun `in a focused text field a typed character goes into it, a shortcut wherever the focus is`() {
+        typing.textField = field
+        typing.key(Typed.Text("a"))
+        typing.key(Typed.Text("c", Typed.CONTROL))
+        assertEquals(listOf(commit("a"), Typed.Text("c", Typed.CONTROL)), typed)
+    }
+
+    @Test
+    fun `in a focused text field a word is shown as composed and committed as it is`() {
+        typing.textField = field
+        typing.compose("he")
+        typing.compose("hé")
+        typing.commit("hé ")
+        assertEquals(listOf(composing("he"), composing("hé"), commit("hé ")), typed)
+    }
+
+    @Test
+    fun `in a focused text field a finished or left word is committed`() {
+        typing.textField = field
+        typing.compose("ok")
+        typing.finishComposing()
+        typing.finishComposing()
+        typing.compose("go")
+        assertTrue(typing.leaveComposing())
+        assertEquals(listOf(composing("ok"), commit("ok"), composing("go"), commit("go")), typed)
+    }
+
+    @Test
+    fun `in a focused text field committing nothing drops the composed word`() {
+        typing.textField = field
+        typing.commit("")
+        typing.compose("he")
+        typing.commit("")
+        typing.finishComposing()
+        assertEquals(listOf(composing("he"), composing("")), typed)
+    }
+
+    @Test
+    fun `in a focused text field a key commits the word first`() {
+        typing.textField = field
+        typing.compose("ab")
+        typing.key(Typed.Key(28))
+        typing.key(Typed.Key(28))
+        assertEquals(listOf(composing("ab"), commit("ab"), fieldKey(28), fieldKey(28)), typed)
+    }
+
+    @Test
+    fun `in a focused text field deleting shortens the composed word before deleting text`() {
+        typing.textField = field
+        typing.compose("ab")
+        typing.delete(1, 0)
+        typing.delete(2, 1)
+        typing.delete(1, 0)
+        assertEquals(
+            listOf(composing("ab"), composing("a"), composing(""), fieldKey(14), fieldKey(111), fieldKey(14)),
+            typed,
+        )
+    }
+
+    @Test
+    fun `in a focused text field a lost edit leaves what is shown to be finished`() {
+        typing.textField = field
+        typing.compose("he")
+        losing = true
+        typing.compose("hel")
+        typing.delete(1, 0)
+        typing.key(Typed.Key(28))
+        typing.commit("help")
+        losing = false
+        typing.finishComposing()
+        assertEquals(listOf(composing("he"), commit("he")), typed)
+    }
+
+    @Test
+    fun `what is meant for a field whose pagurus-input is gone is dropped, not typed`() {
+        typing.textField = TextField(2, 7, 0, 0)
+        assertEquals(null, typing.focusedField)
+        typing.compose("ab")
+        typing.commit("ab")
+        typing.key(Typed.Key(28))
+        typing.delete(1, 0)
+        assertEquals(emptyList<Typed>(), typed)
+        typing.textField = null
+        typing.commit("c")
+        reader = 2
+        typing.textField = TextField(2, 7, 0, 0)
+        assertEquals(TextField(2, 7, 0, 0), typing.focusedField)
+        typing.commit("d")
+        assertEquals(listOf(Typed.Text("c"), commit("d")), typed)
+    }
+
+    @Test
+    fun `in a focused text field a shortcut key acts wherever the focus is`() {
+        typing.textField = field
+        typing.key(Typed.Key(105, Typed.CONTROL))
+        typing.key(Typed.Key(105, Typed.SHIFT))
+        assertEquals(listOf(Typed.Key(105, Typed.CONTROL), Typed.Key(105, Typed.SHIFT, 7)), typed)
+    }
+
+    @Test
+    fun `in a focused text field text too long for one message goes in pieces`() {
+        typing.textField = field
+        typing.commit("a".repeat(Typed.FIELD_TEXT_BYTES + 1))
+        assertEquals(listOf(commit("a".repeat(Typed.FIELD_TEXT_BYTES)), commit("a")), typed)
+    }
+
+    @Test
+    fun `a text field focused while composing leaves the typed word as it is`() {
+        typing.compose("ab")
+        typing.textField = field
+        typing.compose("abc")
+        assertEquals(listOf(Typed.Text("ab"), composing("abc")), typed)
+    }
+
+    @Test
+    fun `passwords, PINs and hidden or sensitive text are private`() {
+        assertFalse(TextField(1, 1, 0, 0).private)
+        assertTrue(TextField(1, 1, 0, 8).private)
+        assertTrue(TextField(1, 1, 0, 9).private)
+        assertTrue(TextField(1, 1, 0x40, 0).private)
+        assertTrue(TextField(1, 1, 0x80, 0).private)
+    }
 }

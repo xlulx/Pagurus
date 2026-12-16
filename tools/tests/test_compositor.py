@@ -21,6 +21,19 @@ KEYMAP = TESTS.parent.parent / "desktop" / "src" / "main" / "assets" / "keymap.x
 INPUT_SCRIPT = TESTS.parent.parent / "guest" / "bin" / "pagurus-input"
 # Prints each key a Wayland window gets: what it types and the modifiers held.
 XKBCLI_WAYLAND = "/usr/libexec/xkbcommon/xkbcli-interactive-wayland"
+TEXT_FIELD_CLIENT = TESTS / "text_field_client.py"
+PASSWORD = 8
+
+
+def labwc_has_input_methods():
+    """labwc 0.8 has input-method-v2 and text-input-v3 (Debian trixie's 0.8.3 does)."""
+    if not shutil.which("labwc"):
+        return False
+    version = subprocess.run(["labwc", "--version"], capture_output=True, text=True).stdout.split()
+    try:
+        return tuple(int(part) for part in version[1].split(".")[:2]) >= (0, 8)
+    except (IndexError, ValueError):
+        return False
 
 
 def run(*args, env=None, timeout=300):
@@ -156,6 +169,64 @@ class CompositorTest(unittest.TestCase):
             serve.stdin.close()
             serve.stdout.close()
 
+
+    @unittest.skipUnless(labwc_has_input_methods(), "needs labwc 0.8 or later")
+    def test_a_text_field_in_labwc_gets_what_is_composed_and_committed(self):
+        runtime = self.runtime_dir("run-field")
+        shutil.copy(KEYMAP, runtime / "keymap.xkb")
+        home = Path(self.tmp.name) / "home-field"
+        home.mkdir()
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home), "XDG_RUNTIME_DIR": str(runtime)}
+        serve = subprocess.Popen([str(self.build / "compositor_serve"), str(runtime), "60"], text=True,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        started = []
+        try:
+            self.assertIn("ready", read_lines_until(serve, "ready", 10))
+            started.append(subprocess.Popen(["labwc"], env={**env, "WAYLAND_DISPLAY": "wayland-desktop",
+                                                            "WLR_BACKENDS": "wayland", "WLR_RENDERER": "pixman"},
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            wait_for(lambda: (runtime / "wayland-1").is_socket(), 10)
+            desktop = {**env, "WAYLAND_DISPLAY": "wayland-1"}
+            started.append(subprocess.Popen(["python3", str(INPUT_SCRIPT)], env=desktop))
+            reader = self.reader_once(serve, lambda line: line != "reader 0").split()[1]
+            field = subprocess.Popen(["python3", "-u", str(TEXT_FIELD_CLIENT), str(INPUT_SCRIPT), str(PASSWORD)],
+                                     env=desktop, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            started.append(field)
+            focused = lambda line: line.startswith(f"field {reader} 1 ") and line.endswith(f" 0 {PASSWORD}")
+            number = read_lines_until(serve, focused, 10)[-1].split()[3]
+            self.assertIn("enter", read_lines_until(field, "enter", 10))
+            serve.stdin.write(f"compose {number} héllo\n")
+            serve.stdin.flush()
+            self.assertIn("preedit héllo", read_lines_until(field, "preedit héllo", 10))
+            # Text for a field that no longer has the focus is dropped.
+            serve.stdin.write(f"commit {int(number) + 1} stale\ncommit {number} héllo 😀\n")
+            serve.stdin.flush()
+            committed = read_lines_until(field, lambda line: line.startswith("commit "), 10)
+            self.assertEqual(committed[-1], "commit héllo 😀")
+            # Text too long for one request goes in pieces, each after the program has taken the last one.
+            long = "x" * 9000 + "é" * 3000
+            serve.stdin.write(f"commit {number} {long[:5000]}\ncommit {number} {long[5000:]}\n")
+            serve.stdin.flush()
+            pieces = []
+            while "".join(pieces) != long:
+                line = read_lines_until(field, lambda line: line.startswith("commit "), 5)[-1]
+                pieces.append(line[len("commit "):])
+            self.assertGreater(len(pieces), 1)
+            field.terminate()
+            field.wait(10)
+            gone = f"field {reader} 0 0 0 0"
+            self.assertIn(gone, read_lines_until(serve, gone, 10))
+        finally:
+            for process in reversed(started):
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(10)
+                if process.stdout:
+                    process.stdout.close()
+            serve.terminate()
+            serve.wait(10)
+            serve.stdin.close()
+            serve.stdout.close()
 
     def test_a_reader_that_stops_reading_is_dropped_with_what_was_typed(self):
         runtime = self.runtime_dir("run-stuck")

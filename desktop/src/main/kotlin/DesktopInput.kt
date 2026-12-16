@@ -89,6 +89,9 @@ object DesktopInput {
     fun keyboardPan(anchorY: Float, height: Int, covered: Int): Float =
         if (covered <= 0) 0f else (anchorY - (height - covered) * 0.4f).coerceIn(0f, covered.toFloat())
 
+    /** Where the desktop, slid up by [current], is after fingers move [dy] down: within what the keyboard [covered]. */
+    fun dragPan(current: Float, dy: Float, covered: Int): Float = (current - dy).coerceIn(0f, covered.toFloat())
+
     /** Clients draw at a whole scale: the density, rounded down, so that nothing is drawn larger than Android would. */
     fun scale(density: Float): Int = floor(density).toInt().coerceAtLeast(1)
 }
