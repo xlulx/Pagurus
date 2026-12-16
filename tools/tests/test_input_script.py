@@ -198,6 +198,16 @@ class InputScriptTest(unittest.TestCase):
         pagurus_input.handle(b"K", struct.pack("<II", 0, 28), keyboard, method)
         self.assertEqual(keyboard.typed, [(0, 28), (0, 28)])
 
+    def test_a_key_for_a_text_field_waits_for_what_went_in_before(self):
+        method, _, _ = self.input_method()
+        keyboard = type("Keyboard", (), {"typed": [], "type": lambda self, strokes: self.typed.extend(strokes)})()
+        method.event(method.ACTIVATE, b"")
+        method.event(method.DONE, b"")
+        method.commit("a", 1)
+        method.wayland.answer(method.DEACTIVATE, method.ACTIVATE, method.DONE)
+        pagurus_input.handle(b"K", struct.pack("<III", 0, 28, 1), keyboard, method)
+        self.assertEqual(keyboard.typed, [])
+
     def test_an_unavailable_input_method_leaves_text_to_the_keyboard(self):
         method, sent, told = self.input_method()
         method.event(method.ACTIVATE, b"")

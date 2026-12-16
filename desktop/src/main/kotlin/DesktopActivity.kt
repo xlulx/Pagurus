@@ -65,11 +65,12 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         val keyboard = DesktopKeyboard(this, Compositor::type) { Compositor.typingReader }
         this.keyboard = keyboard
         frame.addView(keyboard, FrameLayout.LayoutParams(1, 1))
-        keyboard.textFieldChanged(Compositor.textField)
-        restoreField = true
+        // Listening first: a change after the field is read then comes after it.
         val listener = { field: TextField? -> runOnUiThread { textFieldChanged(field) } }
         textFieldListener = listener
         Compositor.textFieldListener = listener
+        keyboard.textFieldChanged(Compositor.textField)
+        restoreField = true
         val menu = DesktopMenu(this, DesktopMenuActions(keyboard = ::toggleKeyboard, scale = { host?.setScale(it) },
             leave = ::finish))
         this.menu = menu

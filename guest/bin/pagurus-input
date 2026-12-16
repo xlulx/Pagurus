@@ -376,8 +376,8 @@ def handle(kind, payload, keyboard, method):
         return
     if kind == b"K" and len(payload) == 12:
         (field,) = struct.unpack_from("<I", payload, 8)
-        # A key for a field that has lost the focus could act on another one.
-        if not (method and method.takes(field)):
+        # A key for a field that has lost the focus could act on another one; it follows what went in before.
+        if not (method and method.settle(field)):
             return
     keyboard.type(strokes(kind, payload))
 

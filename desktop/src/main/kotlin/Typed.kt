@@ -21,6 +21,9 @@ sealed interface Typed {
         const val SHIFT = 1
         const val CONTROL = 4
         const val ALT = 8
+
+        /** The most UTF-8 of one [Commit] or [Composing]. */
+        const val FIELD_TEXT_BYTES = 256 * 1024
     }
 }
 
@@ -92,7 +95,7 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
         get() = fieldFor(reader())
 
     fun commit(text: String) {
-        val to = target()
+        val to = target() ?: return
         val field = fieldFor(to)
         if (field == null) {
             replaceComposing(text, to)
@@ -110,7 +113,9 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
             if (lines.first().isEmpty() && composing.isNotEmpty()) add(Typed.Composing("", field.id))
             lines.forEachIndexed { index, line ->
                 if (index > 0) add(Typed.Key(ENTER, field = field.id))
-                if (line.isNotEmpty()) add(Typed.Commit(line, field.id))
+                for (piece in utf8Pieces(line, Typed.FIELD_TEXT_BYTES)) {
+                    add(Typed.Commit(piece.toString(Charsets.UTF_8), field.id))
+                }
             }
         }
         if (edits.isNotEmpty() && type(edits.first(), to)) {
@@ -120,7 +125,7 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
     }
 
     fun compose(text: String) {
-        val to = target()
+        val to = target() ?: return
         val field = fieldFor(to)
         if (field == null) {
             composing = if (replaceComposing(text, to)) text else ""
@@ -130,7 +135,7 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
     }
 
     fun finishComposing() {
-        val to = target()
+        val to = target() ?: return
         val field = fieldFor(to)
         if (field == null || composing.isEmpty() || type(Typed.Commit(composing, field.id), to)) composing = ""
     }
@@ -143,7 +148,7 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
      * (Java chars, as most input methods count) only what is composed can be counted in code points.
      */
     fun delete(before: Int, after: Int, chars: Boolean = false) {
-        val to = target()
+        val to = target() ?: return
         val wanted = before.coerceIn(0, MAX_DELETE)
         val composed = composing.codePointCount(0, composing.length)
         val deleted = if (chars) composedCodePoints(wanted) + (wanted - composing.length).coerceAtLeast(0) else wanted
@@ -163,7 +168,7 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
     }
 
     fun key(typed: Typed) {
-        val to = target()
+        val to = target() ?: return
         val field = fieldFor(to)
         if (field != null && composing.isNotEmpty() && !type(Typed.Commit(composing, field.id), to)) return
         composing = ""
@@ -172,20 +177,24 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
 
     /** Lost, not acted on another field, once [field] loses the focus. A shortcut acts wherever the focus is. */
     private fun forField(typed: Typed, field: TextField): Typed = when (typed) {
-        is Typed.Key -> typed.copy(field = field.id)
+        is Typed.Key -> if (typed.modifiers and SHORTCUT == 0) typed.copy(field = field.id) else typed
         is Typed.Text -> if (typed.modifiers == 0) Typed.Commit(typed.text, field.id) else typed
         else -> typed
     }
 
     private fun fieldFor(to: Int): TextField? = textField?.takeIf { it.reader == to }
 
-    private fun target(): Int {
+    /**
+     * The pagurus-input to type to; null while [textField] is one that is gone, until the app hears so: what was
+     * meant for that field is dropped rather than typed wherever the focus is now.
+     */
+    private fun target(): Int? {
         val now = reader()
         if (now != composingReader) {
             composing = ""
             composingReader = now
         }
-        return now
+        return now.takeIf { textField.let { it == null || it.reader == now } }
     }
 
     /** The code points of the composed text's last [chars] chars, a split surrogate pair counted whole. */
@@ -211,6 +220,7 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
         const val BACKSPACE = 14
         const val DELETE = 111
         const val ENTER = 28
+        const val SHORTCUT = Typed.CONTROL or Typed.ALT
 
         // An input method asking for more is not deleting what it typed.
         const val MAX_DELETE = 256

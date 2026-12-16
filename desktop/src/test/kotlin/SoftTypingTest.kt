@@ -266,16 +266,36 @@ class SoftTypingTest {
     }
 
     @Test
-    fun `a text field another pagurus-input reaches is typed into as before`() {
+    fun `what is meant for a field whose pagurus-input is gone is dropped, not typed`() {
         typing.textField = TextField(2, 7, 0, 0)
         assertEquals(null, typing.focusedField)
         typing.compose("ab")
         typing.commit("ab")
-        assertEquals(listOf(Typed.Text("ab")), typed)
-        reader = 2
-        assertEquals(TextField(2, 7, 0, 0), typing.focusedField)
+        typing.key(Typed.Key(28))
+        typing.delete(1, 0)
+        assertEquals(emptyList<Typed>(), typed)
+        typing.textField = null
         typing.commit("c")
-        assertEquals(listOf(Typed.Text("ab"), commit("c")), typed)
+        reader = 2
+        typing.textField = TextField(2, 7, 0, 0)
+        assertEquals(TextField(2, 7, 0, 0), typing.focusedField)
+        typing.commit("d")
+        assertEquals(listOf(Typed.Text("c"), commit("d")), typed)
+    }
+
+    @Test
+    fun `in a focused text field a shortcut key acts wherever the focus is`() {
+        typing.textField = field
+        typing.key(Typed.Key(105, Typed.CONTROL))
+        typing.key(Typed.Key(105, Typed.SHIFT))
+        assertEquals(listOf(Typed.Key(105, Typed.CONTROL), Typed.Key(105, Typed.SHIFT, 7)), typed)
+    }
+
+    @Test
+    fun `in a focused text field text too long for one message goes in pieces`() {
+        typing.textField = field
+        typing.commit("a".repeat(Typed.FIELD_TEXT_BYTES + 1))
+        assertEquals(listOf(commit("a".repeat(Typed.FIELD_TEXT_BYTES)), commit("a")), typed)
     }
 
     @Test
