@@ -30,6 +30,27 @@ static void set_state(int state) {
 
 static void on_ready(void) { set_state(2); }
 
+static JavaVM *g_vm;
+static jclass g_compositor;
+static jmethodID g_on_text_field;
+/* The compositor thread's, once it has called into Java. */
+static JNIEnv *g_compositor_env;
+
+/* Compositor.onTextField, on the compositor thread. */
+static void on_text_field(uint32_t reader, int active, uint32_t hint, uint32_t purpose) {
+    if (!g_compositor_env && (*g_vm)->AttachCurrentThread(g_vm, &g_compositor_env, NULL) != JNI_OK) {
+        g_compositor_env = NULL;
+        return;
+    }
+    JNIEnv *env = g_compositor_env;
+    (*env)->CallStaticVoidMethod(env, g_compositor, g_on_text_field, (jint)reader, active ? JNI_TRUE : JNI_FALSE,
+                                 (jint)hint, (jint)purpose);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionDescribe(env);
+        (*env)->ExceptionClear(env);
+    }
+}
+
 /* NULL if it could not be copied. */
 static char *copy_string(JNIEnv *env, jstring string) {
     const char *chars = (*env)->GetStringUTFChars(env, string, NULL);
@@ -50,6 +71,8 @@ static void free_config(struct comp_config *config) {
 static void *run(void *arg) {
     struct comp_config *config = arg;
     comp_run(config);
+    if (g_compositor_env) (*g_vm)->DetachCurrentThread(g_vm);
+    g_compositor_env = NULL;
     free_config(config);
     set_state(0);
     return NULL;
@@ -66,6 +89,12 @@ JNIEXPORT jboolean JNICALL JNI_METHOD(nativeStart)(JNIEnv *env, jobject thiz, js
         return JNI_TRUE;
     }
     if (!renderer) renderer = vk_renderer_create(log_line);
+    if (!g_compositor) {
+        (*env)->GetJavaVM(env, &g_vm);
+        g_compositor = (*env)->NewGlobalRef(env, (*env)->GetObjectClass(env, thiz));
+        g_on_text_field = (*env)->GetStaticMethodID(env, g_compositor, "onTextField", "(IZII)V");
+        if (!g_on_text_field) (*env)->ExceptionClear(env);
+    }
     struct comp_config *config = calloc(1, sizeof(*config));
     if (!renderer || !config) {
         free(config);
@@ -76,7 +105,8 @@ JNIEXPORT jboolean JNICALL JNI_METHOD(nativeStart)(JNIEnv *env, jobject thiz, js
         .runtime_dir = copy_string(env, runtime_dir), .socket_name = copy_string(env, display),
         .desktop_socket_name = copy_string(env, desktop_display), .input_socket_name = copy_string(env, input_socket),
         .renderer = renderer, .log = log_line,
-        .width = width, .height = height, .scale = scale, .refresh_mhz = refresh_mhz, .ready = on_ready};
+        .width = width, .height = height, .scale = scale, .refresh_mhz = refresh_mhz, .ready = on_ready,
+        .text_field = g_on_text_field ? on_text_field : NULL};
     pthread_t thread;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
@@ -131,6 +161,16 @@ JNIEXPORT jboolean JNICALL JNI_METHOD(nativeTypeText)(JNIEnv *env, jobject thiz,
     jbyte *bytes = (*env)->GetByteArrayElements(env, utf8, NULL);
     if (!bytes) return JNI_FALSE;
     int queued = comp_type_text((uint32_t)reader, (uint32_t)modifiers, (const char *)bytes, (size_t)length) == 0;
+    (*env)->ReleaseByteArrayElements(env, utf8, bytes, JNI_ABORT);
+    return queued ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL JNI_METHOD(nativeTypeFieldText)(JNIEnv *env, jobject thiz, jint reader,
+                                                           jboolean committed, jbyteArray utf8) {
+    jsize length = (*env)->GetArrayLength(env, utf8);
+    jbyte *bytes = (*env)->GetByteArrayElements(env, utf8, NULL);
+    if (!bytes) return JNI_FALSE;
+    int queued = comp_type_field_text((uint32_t)reader, committed, (const char *)bytes, (size_t)length) == 0;
     (*env)->ReleaseByteArrayElements(env, utf8, bytes, JNI_ABORT);
     return queued ? JNI_TRUE : JNI_FALSE;
 }

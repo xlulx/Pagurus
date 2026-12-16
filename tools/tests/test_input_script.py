@@ -66,6 +66,66 @@ class InputScriptTest(unittest.TestCase):
         self.assertEqual(keyboard.code_of("z"), 192)
         self.assertEqual(keyboard.characters, ["z"])
 
+    def input_method(self):
+        """An input method on a fake Wayland: what it sends, and what it tells the app."""
+        sent, told = [], []
+
+        class FakeWayland:
+            handlers = {}
+            string = staticmethod(pagurus_input.Wayland.string)
+
+            def bind(self, interface, version):
+                return 10
+
+            def new_id(self):
+                return 11
+
+            def send(self, obj, opcode, payload, fds=()):
+                sent.append((obj, opcode, payload))
+
+        method = pagurus_input.InputMethod(FakeWayland(), 3, told.append)
+        sent.clear()
+        return method, sent, told
+
+    def test_the_input_method_tells_the_app_of_text_fields_once_done(self):
+        method, sent, told = self.input_method()
+        method.event(method.ACTIVATE, b"")
+        method.event(method.CONTENT_TYPE, struct.pack("<II", 2, 8))
+        self.assertEqual(told, [])
+        method.event(method.DONE, b"")
+        self.assertEqual(told, [b"F" + struct.pack("<III", 8, 2, 8)])
+        self.assertTrue(method.active)
+        method.event(method.DONE, b"")
+        self.assertEqual(len(told), 1)
+        method.event(method.DEACTIVATE, b"")
+        method.event(method.DONE, b"")
+        self.assertEqual(told[-1], b"N" + struct.pack("<I", 0))
+        self.assertFalse(method.active)
+
+    def test_text_goes_into_the_text_field_with_the_last_serial(self):
+        method, sent, _ = self.input_method()
+        keyboard = type("Keyboard", (), {"typed": [], "type": lambda self, strokes: self.typed.extend(strokes)})()
+        pagurus_input.handle(b"P", struct.pack("<I", 0) + "é".encode(), keyboard, method)
+        pagurus_input.handle(b"C", struct.pack("<I", 0) + b"hi", keyboard, method)
+        self.assertEqual((sent, keyboard.typed), ([], [(0, "h"), (0, "i")]))
+        method.event(method.ACTIVATE, b"")
+        method.event(method.DONE, b"")
+        method.event(method.DONE, b"")
+        pagurus_input.handle(b"P", struct.pack("<I", 0) + "é".encode(), keyboard, method)
+        pagurus_input.handle(b"C", struct.pack("<I", 0) + b"hi", keyboard, method)
+        self.assertEqual(sent, [
+            (11, 1, pagurus_input.Wayland.string("é") + struct.pack("<ii", 2, 2)), (11, 3, struct.pack("<I", 2)),
+            (11, 0, pagurus_input.Wayland.string("hi")), (11, 3, struct.pack("<I", 2))])
+        self.assertEqual(len(keyboard.typed), 2)
+
+    def test_an_unavailable_input_method_leaves_text_to_the_keyboard(self):
+        method, sent, told = self.input_method()
+        method.event(method.ACTIVATE, b"")
+        method.event(method.DONE, b"")
+        method.event(method.UNAVAILABLE, b"")
+        self.assertFalse(method.active)
+        self.assertEqual(told[-1], b"N" + struct.pack("<I", 0))
+
     def test_it_knows_every_key_the_app_sends(self):
         source = DESKTOP_INPUT.read_text()
         block = source[source.index("fun softKeyCode"):source.index("else -> 0")]

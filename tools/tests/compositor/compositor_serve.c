@@ -2,7 +2,8 @@
 // Runs the desktop compositor with a stub renderer, for real clients to connect to (test_compositor.py), and prints
 // the size of what it would draw when that changes. Usage: compositor_serve RUNTIME_DIR SECONDS [WIDTH HEIGHT SCALE]
 // (RUNTIME_DIR holds keymap.xkb; the output is 800x600 at scale 2 unless given). Lines on its input type into the
-// desktop: "text MODIFIERS TEXT" or "key MODIFIERS CODE".
+// desktop: "text MODIFIERS TEXT", "key MODIFIERS CODE", "commit TEXT" or "compose TEXT" (into a text field); "reader"
+// prints the reader. It prints "field READER ACTIVE HINT PURPOSE" as text fields get and lose the focus.
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <stdio.h>
@@ -56,6 +57,11 @@ static void on_ready(void) {
     fflush(stdout);
 }
 
+static void on_text_field(uint32_t reader, int active, uint32_t hint, uint32_t purpose) {
+    printf("field %u %d %u %u\n", reader, active, hint, purpose);
+    fflush(stdout);
+}
+
 static void *stop_later(void *arg) {
     sleep((unsigned)(long)arg);
     comp_stop();
@@ -73,6 +79,10 @@ static void *type_input(void *arg) {
             comp_type_text(reader, modifiers, line + at, strlen(line + at));
         else if (sscanf(line, "key %u %u", &modifiers, &code) == 2)
             comp_type_key(reader, modifiers, code);
+        else if (strncmp(line, "commit ", 7) == 0)
+            comp_type_field_text(reader, 1, line + 7, strlen(line + 7));
+        else if (strncmp(line, "compose", 7) == 0)
+            comp_type_field_text(reader, 0, line + 7 + (line[7] == ' '), strlen(line + 7 + (line[7] == ' ')));
         else if (strcmp(line, "reader") == 0) {
             printf("reader %u\n", reader);
             fflush(stdout);
@@ -99,6 +109,7 @@ int main(int argc, char **argv) {
         .scale = argc == 6 ? atoi(argv[5]) : 2,
         .refresh_mhz = 60000,
         .ready = on_ready,
+        .text_field = on_text_field,
     };
     return comp_run(&config) == 0 ? 0 : 1;
 }

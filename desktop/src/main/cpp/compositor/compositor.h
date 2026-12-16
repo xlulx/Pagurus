@@ -26,6 +26,10 @@ struct comp_config {
     int refresh_mhz;
     /* NULL, or called on the compositor thread once clients can connect and the calls below are taken. */
     void (*ready)(void);
+    /* NULL, or called on the compositor thread as the program on the input socket (reader, see comp_typing_reader)
+     * reports a desktop program's text field getting the focus (active, with text-input-v3's content hint and
+     * purpose) or losing it; also when that program goes, with a field still active. */
+    void (*text_field)(uint32_t reader, int active, uint32_t hint, uint32_t purpose);
 };
 
 /* Runs the compositor on the calling thread until comp_stop(). Returns 0, or -1 if it could not start. */
@@ -55,3 +59,6 @@ uint32_t comp_typing_reader(void);
 int comp_type_text(uint32_t reader, uint32_t modifiers, const char *utf8, size_t length);
 /* key: a Linux KEY_* code, pressed and released. */
 int comp_type_key(uint32_t reader, uint32_t modifiers, uint32_t key);
+/* Into the text field with the focus (see text_field): committed text, or the word being composed in place of the
+ * last one (empty: none). Committed text is typed without a field; a composed word is dropped. */
+int comp_type_field_text(uint32_t reader, int committed, const char *utf8, size_t length);

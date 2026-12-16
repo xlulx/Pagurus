@@ -5,12 +5,22 @@
 Started by the desktop (pagurus-desktop). It reads the app's messages from the
 socket APP_SOCKET in XDG_RUNTIME_DIR and types them into the desktop it runs in
 (WAYLAND_DISPLAY) as a virtual keyboard, any character included: each one gets
-a key in a keymap made for it. It ends when either side closes.
+a key in a keymap made for it. Where the desktop has input methods, it is also
+one: while a program's text field has the focus, text goes into it as the
+program's own input, and the app is told so. It ends when either side closes.
 
-A message is a kind byte, a little-endian 32-bit length and that many bytes:
+A message is a kind byte, a little-endian 32-bit length and that many bytes.
+From the app:
   T  modifiers (u32) then UTF-8 text: the text, typed with those modifiers held
   K  modifiers (u32) then a Linux key code (u32): that key, pressed and released
+  C  0 (u32) then UTF-8 text: put into the text field, or typed without one
+  P  0 (u32) then UTF-8 text: the text field's word being composed, in place of
+     the last one; dropped without a text field
 Modifiers: 1 Shift, 4 Control, 8 Alt.
+To the app:
+  F  hint (u32) then purpose (u32): a text field has the focus, of that kind
+     (text-input-v3's content hint and purpose)
+  N  nothing: no text field has it
 """
 import array
 import os
@@ -78,6 +88,10 @@ def read_messages(buffer):
     return messages, buffer
 
 
+def frame(kind, payload=b""):
+    return kind + struct.pack("<I", len(payload)) + payload
+
+
 def strokes(kind, payload):
     """What a message types: (modifiers, key code) for a key, (modifiers, character) for each character."""
     if len(payload) < 4:
@@ -107,6 +121,8 @@ class Wayland:
         self.next_id = 3
         self.buffer = b""
         self.globals = {}
+        # Objects' event handlers, called with the opcode and the body.
+        self.handlers = {}
         self.send(self.DISPLAY, 1, struct.pack("<I", self.REGISTRY))
 
     def new_id(self):
@@ -153,9 +169,14 @@ class Wayland:
                 interface = body[8:8 + length - 1].decode()
                 (version,) = struct.unpack_from("<I", body, 8 + length + (-length % 4))
                 self.globals.setdefault(interface, (name, version))
+            if obj in self.handlers:
+                self.handlers[obj](opcode, body)
             if obj == until:
                 done = True
         return done
+
+    def has(self, interface):
+        return interface in self.globals
 
     def bind(self, interface, version):
         if interface not in self.globals:
@@ -170,10 +191,8 @@ class Wayland:
 class Keyboard:
     """A virtual keyboard whose keymap has keys for the characters it last typed."""
 
-    def __init__(self, wayland):
+    def __init__(self, wayland, seat):
         self.wayland = wayland
-        wayland.roundtrip()
-        seat = wayland.bind("wl_seat", 1)
         manager = wayland.bind("zwp_virtual_keyboard_manager_v1", 1)
         self.keyboard = wayland.new_id()
         wayland.send(manager, 0, struct.pack("<II", seat, self.keyboard))
@@ -220,6 +239,80 @@ class Keyboard:
         self.wayland.send(self.keyboard, 2, struct.pack("<IIII", mask & (SHIFT | CONTROL | ALT), 0, 0, 0))
 
 
+class InputMethod:
+    """The desktop's input method (input-method-v2): while a text field has the focus, what goes into it.
+
+    tell is called with the message for the app whenever the text field with the focus, or its kind, changes."""
+
+    ACTIVATE, DEACTIVATE, CONTENT_TYPE, DONE, UNAVAILABLE = 0, 1, 4, 5, 6
+    COMMIT_STRING, SET_PREEDIT_STRING, COMMIT = 0, 1, 3
+
+    def __init__(self, wayland, seat, tell):
+        self.wayland = wayland
+        self.tell = tell
+        manager = wayland.bind("zwp_input_method_manager_v2", 1)
+        self.method = wayland.new_id()
+        wayland.send(manager, 0, struct.pack("<II", seat, self.method))
+        wayland.handlers[self.method] = self.event
+        # What the last done applied, and what the next one will: (active, hint, purpose).
+        self.state = self.pending = (False, 0, 0)
+        self.serial = 0
+        self.available = True
+
+    @property
+    def active(self):
+        return self.available and self.state[0]
+
+    def event(self, opcode, body):
+        if opcode == self.ACTIVATE:
+            self.pending = (True, 0, 0)
+        elif opcode == self.DEACTIVATE:
+            self.pending = (False, 0, 0)
+        elif opcode == self.CONTENT_TYPE:
+            self.pending = (self.pending[0], *struct.unpack_from("<II", body))
+        elif opcode == self.DONE:
+            self.serial += 1
+            changed = self.pending != self.state
+            self.state = self.pending
+            if changed and self.available:
+                self.tell_state()
+        elif opcode == self.UNAVAILABLE:
+            # Another input method has the desktop: text is typed.
+            was_active = self.active
+            self.available = False
+            if was_active:
+                self.tell_state()
+
+    def tell_state(self):
+        if self.active:
+            self.tell(frame(b"F", struct.pack("<II", self.state[1], self.state[2])))
+        else:
+            self.tell(frame(b"N"))
+
+    def commit(self, text):
+        self.wayland.send(self.method, self.COMMIT_STRING, self.wayland.string(text))
+        self.wayland.send(self.method, self.COMMIT, struct.pack("<I", self.serial))
+
+    def compose(self, text):
+        end = len(text.encode())
+        self.wayland.send(self.method, self.SET_PREEDIT_STRING, self.wayland.string(text) + struct.pack("<ii", end, end))
+        self.wayland.send(self.method, self.COMMIT, struct.pack("<I", self.serial))
+
+
+def handle(kind, payload, keyboard, method):
+    """Does what a message from the app asks."""
+    if kind in (b"C", b"P"):
+        if len(payload) < 4:
+            raise ValueError("message too short")
+        text = payload[4:].decode("utf-8")
+        if method and method.active:
+            (method.commit if kind == b"C" else method.compose)(text)
+        elif kind == b"C":
+            keyboard.type(strokes(b"T", payload))
+        return
+    keyboard.type(strokes(kind, payload))
+
+
 def main():
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     display = os.environ.get("WAYLAND_DISPLAY")
@@ -229,7 +322,13 @@ def main():
     try:
         app.connect(os.path.join(runtime, APP_SOCKET))
         wayland = Wayland(display if display.startswith("/") else os.path.join(runtime, display))
-        keyboard = Keyboard(wayland)
+        wayland.roundtrip()
+        seat = wayland.bind("wl_seat", 1)
+        keyboard = Keyboard(wayland, seat)
+        method = None
+        if wayland.has("zwp_input_method_manager_v2"):
+            method = InputMethod(wayland, seat, app.sendall)
+            wayland.roundtrip()
     except OSError as e:
         sys.exit(f"pagurus-input: {e}")
     selector = selectors.DefaultSelector()
@@ -248,7 +347,7 @@ def main():
                 messages, pending = read_messages(pending + data)
                 for kind, payload in messages:
                     try:
-                        keyboard.type(strokes(kind, payload))
+                        handle(kind, payload, keyboard, method)
                     except ValueError as e:
                         print(f"pagurus-input: {e}", file=sys.stderr)
     except OSError as e:
