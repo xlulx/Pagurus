@@ -124,34 +124,3 @@ class DesktopKeyboard(context: Context, type: (Typed, Int) -> Boolean, reader: (
         override fun getSelectedText(flags: Int): CharSequence? = null
     }
 }
-
-/**
- * The keyboard comes up for a focused text field and goes with it, unless it was up already. Moving between two
- * fields leaves it up.
- */
-class KeyboardForField {
-    enum class Action { SHOW, HIDE_LATER, NONE }
-
-    private var shownForField = false
-
-    /** [visible]: whether the keyboard is up. HIDE_LATER: call [hide] a little later, as a field may follow. */
-    fun fieldChanged(field: TextField?, visible: Boolean): Action = when {
-        field == null -> if (shownForField) Action.HIDE_LATER else Action.NONE
-        visible -> Action.NONE
-        else -> {
-            shownForField = true
-            Action.SHOW
-        }
-    }
-
-    /** Whether the keyboard goes, [field] having the focus now. */
-    fun hide(field: TextField?): Boolean {
-        if (field != null) return false
-        return shownForField.also { shownForField = false }
-    }
-
-    /** Shown or hidden by hand: it stays as it is. */
-    fun toggled() {
-        shownForField = false
-    }
-}
