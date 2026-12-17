@@ -175,9 +175,14 @@ class DesktopScriptTest(unittest.TestCase):
 
     def test_desktop_icons_are_placed_once(self):
         self.run_script("setup")
-        self.assertEqual((self.home / ".config/pagurus/desktop-icons").read_text(), "pagurus\n")
+        self.assertEqual((self.home / ".config/pagurus/desktop-icons").read_text().splitlines().count("pagurus"), 1)
         self.assertIn("Exec=pagurus-desktop leave\n",
                       (self.home / ".local/share/applications/pagurus.desktop").read_text())
+
+    def test_the_look_waits_for_the_desktop_icons(self):
+        (self.home / "Desktop").write_text("")
+        self.run_script("setup")
+        self.assertFalse((self.home / ".config/pagurus/desktop-look").exists())
 
     def test_an_earlier_desktop_gets_only_the_new_icons(self):
         (self.home / ".config/pagurus").mkdir(parents=True)

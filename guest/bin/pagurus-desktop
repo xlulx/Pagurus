@@ -86,12 +86,21 @@ let tasks = 0;
 for (const panel of panels()) {
   for (const widget of panel.widgets("org.kde.plasma.icontasks")) {
     tasks++;
+    // Not "launchers": the widget reads and writes a key of its own whatever the group.
+    widget.currentConfigGroup = ["Pagurus"];
+    if (String(widget.readConfig("pinned", "")) === "1") continue;
     widget.currentConfigGroup = ["General"];
-    if (plasmas.includes(String(widget.readConfig("launchers", "")))) {
+    const launchers = String(widget.readConfig("launchers", ""));
+    if (plasmas.includes(launchers)) {
       widget.writeConfig("launchers", ["applications:org.kde.dolphin.desktop",
         "applications:org.kde.konsole.desktop", "applications:org.kde.kate.desktop",
         "applications:systemsettings.desktop"]);
       widget.reloadConfig();
+    }
+    // Once written, the list belongs to the user, even one that matches an earlier default.
+    if (launchers !== "") {
+      widget.currentConfigGroup = ["Pagurus"];
+      widget.writeConfig("pinned", "1");
     }
   }
 }
@@ -561,8 +570,8 @@ EOF
   # cover the screen until a startup that never finishes under proot gives up.
   kwriteconfig6 --file ksplashrc --group KSplash --key Engine none
   kwriteconfig6 --file ksplashrc --group KSplash --key Theme None
-  desktop_icons
-  apply_look
+  # Without its icons the look would be kept as done.
+  desktop_icons && apply_look
 }
 
 desktop_icons() {
