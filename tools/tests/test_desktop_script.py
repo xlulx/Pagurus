@@ -104,6 +104,8 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertIn("Hidden=true", (config / "autostart/powerdevil.desktop").read_text())
         self.assertIn("--group InitialStart --key wizardRun true", self.configured())
         self.assertIn("--file kscreenlockerrc --group Daemon --key Autolock false", self.configured())
+        # The app shows loading itself: no splash over the screen.
+        self.assertIn("--file ksplashrc --group KSplash --key Engine none", self.configured())
         self.assertIn("name=breeze-dark", (config / "plasmarc").read_text())
         for gtk in ["gtk-3.0", "gtk-4.0"]:
             self.assertIn("gtk-theme-name=Breeze-Dark", (config / gtk / "settings.ini").read_text())
