@@ -19,6 +19,7 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
+import io.github.xlulx.pagurus.runtime.DesktopBridge
 
 /**
  * The compositor's screen, full screen. Touch acts as a mouse with one button; while the keyboard is up, two fingers
@@ -29,6 +30,7 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
     private var surfaceView: SurfaceView? = null
     private var keyboard: DesktopKeyboard? = null
     private var menu: DesktopMenu? = null
+    private var leaveRequests: LeaveRequests? = null
 
     private var textFieldListener: ((TextField?) -> Unit)? = null
 
@@ -76,6 +78,11 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         val menu = DesktopMenu(this, DesktopMenuActions(keyboard = keyboard::toggle, scale = { host?.setScale(it) },
             leave = ::finish, shellSwitched = ::shellSwitched))
         this.menu = menu
+        val leaveRequests = LeaveRequests(DesktopBridge.runtimeDir(filesDir)) {
+            runOnUiThread { if (!isDestroyed) finish() }
+        }
+        this.leaveRequests = leaveRequests
+        leaveRequests.start()
         frame.setOnApplyWindowInsetsListener { v, insets ->
             val safe = safeInsets(insets)
             v.setPadding(safe.left, safe.top, safe.right, safe.bottom)
@@ -102,6 +109,7 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onDestroy() {
         if (Compositor.textFieldListener === textFieldListener) Compositor.textFieldListener = null
+        leaveRequests?.stop()
         super.onDestroy()
     }
 

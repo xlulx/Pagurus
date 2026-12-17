@@ -19,6 +19,9 @@ object DesktopBridge {
     /** Named by pagurus-desktop in the runtime folder once its shell is up, until it ends. */
     const val READY = "pagurus-desktop.display"
 
+    /** Made by pagurus-desktop in the runtime folder for the app to leave the desktop's screen; the desktop runs on. */
+    const val LEAVE = "pagurus-desktop.leave"
+
     fun runtimeDir(filesDir: File): File = File(filesDir, "desktop/run")
 
     fun binds(runtimeDir: File?): List<String> = listOfNotNull(runtimeDir?.let { "${it.path}:$GUEST_RUNTIME_DIR" })
