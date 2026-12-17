@@ -27,6 +27,9 @@ class DesktopScriptTest(unittest.TestCase):
         self.fake("dbus-run-session", 'echo "dbus-run-session $* WAYLAND_DISPLAY=$WAYLAND_DISPLAY '
                                       'QT_QPA_PLATFORM=$QT_QPA_PLATFORM GSETTINGS_BACKEND=$GSETTINGS_BACKEND" >> "$LOG"')
         self.fake("kwriteconfig6", 'echo "kwriteconfig6 $*" >> "$LOG.config"')
+        # Reads what read() set for its key.
+        self.fake("kreadconfig6", 'cat "$LOG.read.${@: -1}" 2>/dev/null; true')
+        self.fake("plasma-apply-colorscheme", 'echo "$* $QT_QPA_PLATFORM" >> "$LOG.colors"')
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -92,6 +95,14 @@ class DesktopScriptTest(unittest.TestCase):
         config = Path(f"{self.log}.config")
         return config.read_text() if config.exists() else ""
 
+    def colors(self):
+        applied = Path(f"{self.log}.colors")
+        return applied.read_text() if applied.exists() else ""
+
+    def read(self, key, value):
+        """What kreadconfig6 finds for key."""
+        Path(f"{self.log}.read.{key}").write_text(value + "\n")
+
     def test_syntax(self):
         subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
 
@@ -106,13 +117,67 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertIn("--file kscreenlockerrc --group Daemon --key Autolock false", self.configured())
         # The app shows loading itself: no splash over the screen.
         self.assertIn("--file ksplashrc --group KSplash --key Engine none", self.configured())
-        self.assertIn("name=breeze-dark", (config / "plasmarc").read_text())
+        self.assertIn("name=default", (config / "plasmarc").read_text())
         for gtk in ["gtk-3.0", "gtk-4.0"]:
             self.assertIn("gtk-theme-name=Breeze-Dark", (config / gtk / "settings.ini").read_text())
+            self.assertIn("gtk-font-name=Noto Sans 11", (config / gtk / "settings.ini").read_text())
         self.assertIn("color-scheme='prefer-dark'", (config / "glib-2.0/settings/keyfile").read_text())
         input_method = self.home / ".local/share/pagurus/pagurus-input.desktop"
         self.assertIn("Exec=/usr/local/bin/pagurus-input\n", input_method.read_text())
         self.assertEqual((self.home / ".local/share/pagurus/wallpaper.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+
+    def test_setup_sets_pagurus_look_once(self):
+        result = self.run_script("setup")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = self.home / ".local/share"
+        colors = (data / "color-schemes/PagurusDark.colors").read_text()
+        self.assertIn("Name=Pagurus Dark\n", colors)
+        self.assertIn("[Colors:Window]\n", colors)
+        self.assertIn("<svg", (data / "icons/hicolor/scalable/apps/pagurus.svg").read_text())
+        self.assertEqual(self.colors(), "PagurusDark offscreen\n")
+        for key in ["font", "menuFont", "toolBarFont"]:
+            self.assertIn(f"--file kdeglobals --group General --key {key} Noto Sans,11,", self.configured())
+        back = self.home / "Desktop/pagurus.desktop"
+        self.assertIn("Exec=pagurus-desktop leave\n", back.read_text())
+        self.assertTrue(os.access(back, os.X_OK))
+        self.assertEqual((self.home / ".config/pagurus/desktop-look").read_text(), "1\n")
+        # The user's changes stay.
+        back.unlink()
+        self.run_script("setup")
+        self.assertFalse(back.exists())
+        self.assertEqual(self.colors(), "PagurusDark offscreen\n")
+
+    def test_setup_brings_pagurus_look_to_an_earlier_desktop(self):
+        self.read("ColorScheme", "BreezeDark")
+        self.read("name", "breeze-dark")
+        self.read("font", "Noto Sans,10,-1,5,50,0,0,0,0,0")
+        settings = self.home / ".config/gtk-3.0/settings.ini"
+        settings.parent.mkdir(parents=True)
+        settings.write_text("[Settings]\ngtk-font-name=Noto Sans 10\n")
+        self.run_script("setup")
+        self.assertEqual(self.colors(), "PagurusDark offscreen\n")
+        self.assertIn("--file plasmarc --group Theme --key name default", self.configured())
+        self.assertNotIn("--key font ", self.configured())
+        self.assertIn("--key menuFont ", self.configured())
+        self.assertEqual(settings.read_text(), "[Settings]\ngtk-font-name=Noto Sans 11\n")
+
+    def test_setup_keeps_the_user_s_colors(self):
+        self.read("ColorScheme", "Mine")
+        self.read("name", "mine")
+        self.run_script("setup")
+        self.assertEqual(self.colors(), "")
+        self.assertNotIn("--file plasmarc", self.configured())
+
+    def test_leave_asks_the_app(self):
+        runtime = self.runtime_with_socket()
+        result = self.run_script("leave", runtime_dir=runtime)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((runtime / "pagurus-desktop.leave").exists())
+
+    def test_leave_needs_the_app_s_desktop(self):
+        result = self.run_script("leave", runtime_dir=self.root)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not open in the app", result.stderr)
 
     def test_setup_keeps_changed_settings(self):
         self.run_script("setup")
@@ -140,7 +205,7 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("*.bak", result.stdout)
         self.assertEqual((config / "plasmarc.bak").read_text(), "mine\n")
-        self.assertIn("name=breeze-dark", (config / "plasmarc").read_text())
+        self.assertIn("name=default", (config / "plasmarc").read_text())
         self.assertEqual((config / "plasma-org.kde.plasma.desktop-appletsrc.bak").read_text(), "panels\n")
         self.assertFalse((config / "plasma-org.kde.plasma.desktop-appletsrc").exists())
         self.assertTrue((config / "glib-2.0/settings/keyfile.bak").is_file())
