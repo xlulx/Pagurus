@@ -86,6 +86,8 @@ data=${XDG_DATA_HOME:-$HOME/.local/share}
 wallpaper=$data/pagurus/wallpaper.png
 kept_scale=$config/pagurus/desktop-scale
 kept_shell=$config/pagurus/desktop-shell
+# KWin starts the input method this names: the app's keyboard (pagurus-input).
+input_method=$data/pagurus/pagurus-input.desktop
 
 die() { printf 'pagurus-desktop: %s\n' "$1" >&2; exit 1; }
 
@@ -250,6 +252,13 @@ EOF
 
 setup() {
   make_wallpaper || die "the wallpaper could not be made"
+  replace "$input_method" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Pagurus keyboard
+Exec=/usr/local/bin/pagurus-input
+NoDisplay=true
+EOF
   # The session starts the shell itself (start_shell).
   write "$config/autostart/org.kde.plasmashell.desktop" <<'EOF'
 [Desktop Entry]
@@ -323,8 +332,9 @@ kwin_settings() {
   [[ $1 == desktop ]] && on=true
   kwriteconfig6 --file plasmamobilerc --group General --key convergenceModeEnabled --notify "$on"
   PLASMA_PLATFORM=phone:handset QT_QPA_PLATFORM=offscreen plasma-mobile-envmanager --apply-settings
-  # The app's keyboard types, not Maliit.
+  # The app's keyboard types, not Maliit, whose setting would override ours.
   sed -i '/^InputMethod/d' "$config/plasma-mobile/kwinrc" 2>/dev/null
+  kwriteconfig6 --file kwinrc --group Wayland --key InputMethod "$input_method"
 }
 
 shell() {

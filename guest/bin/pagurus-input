@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""pagurus-input: types what the app's on-screen keyboard sends into the desktop.
+"""pagurus-input: KWin's input method, for the app's on-screen keyboard.
 
-Started by the desktop (pagurus-desktop). It reads the app's messages from the
-socket APP_SOCKET in XDG_RUNTIME_DIR and types them into the desktop it runs in
-(WAYLAND_DISPLAY) as a virtual keyboard, any character included: each one gets
-a key in a keymap made for it. Where the desktop has input methods, it is also
-one: while a program's text field has the focus, text goes into it as the
-program's own input, and the app is told so. It ends when either side closes.
+KWin starts it (pagurus-desktop names it in KWin's settings) on a connection of
+its own (WAYLAND_SOCKET), the only one KWin gives input-method-v1. While a
+program's text field has the focus, text goes into it as the program's own
+input; keys are pressed as a keyboard's (KWin's fake input). It reads the
+app's messages from the socket APP_SOCKET in XDG_RUNTIME_DIR, connecting again
+whenever the app goes, and ends with KWin.
 
 A message is a kind byte, a little-endian 32-bit length and that many bytes.
 From the app:
   T  modifiers (u32) then UTF-8 text: the text, typed with those modifiers held
+     (outside a text field, only what a US keyboard has)
   K  modifiers (u32), a Linux key code (u32) and maybe a text field (u32): that
      key, pressed and released; with a field, only while it has the focus
   C  field (u32) then UTF-8 text: put into that text field
@@ -24,6 +25,9 @@ To the app:
      that kind (text-input-v3's content hint and purpose); field is new each
      time one gets it
   N  nothing: no text field has it
+  S  field (u32), cursor (u32), anchor (u32) then UTF-8 text: the text around
+     the cursor in that field, with the cursor and the selection's other end
+     as byte offsets into it; never for a private field
 """
 import array
 import os
@@ -32,51 +36,40 @@ import selectors
 import socket
 import struct
 import sys
-import time
 
 APP_SOCKET = "pagurus-input"
+# How often it tries the app's socket while the app is not there.
+APP_RETRY_SECONDS = 1.0
 
 SHIFT, CONTROL, ALT = 1, 4, 8
+MODIFIER_KEYS = {SHIFT: 42, CONTROL: 29, ALT: 56}
 
-# Keys the app sends by Linux key code, and the keysym each types.
-KEYS = {
-    1: "Escape", 14: "BackSpace", 15: "Tab", 28: "Return", 57: "space",
-    102: "Home", 103: "Up", 104: "Prior", 105: "Left", 106: "Right", 107: "End", 108: "Down", 109: "Next",
-    110: "Insert", 111: "Delete",
-    59: "F1", 60: "F2", 61: "F3", 62: "F4", 63: "F5", 64: "F6", 65: "F7", 66: "F8", 67: "F9", 68: "F10",
-    87: "F11", 88: "F12",
-}
-MODIFIER_KEYS = {SHIFT: (42, "Shift_L", "Shift"), CONTROL: (29, "Control_L", "Control"), ALT: (56, "Alt_L", "Mod1")}
-# Characters get Linux key codes FIRST_CHAR_KEY up to LAST_CHAR_KEY: X11 clients read only xkb key codes
-# up to 255, which is Linux 247.
-FIRST_CHAR_KEY, LAST_CHAR_KEY = 192, 247
-CONTROL_CHARACTERS = {"\n": 28, "\r": 28, "\t": 15, "\b": 14}
+# Keys the app sends by Linux key code.
+KEYS = {1, 14, 15, 28, 57, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111,
+        59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 87, 88}
+# Characters on a US keyboard, KWin's layout: their Linux key code, and whether Shift is held for them.
+US_KEYS = {}
+for row, codes in [("1234567890-=", range(2, 14)), ("qwertyuiop[]", range(16, 28)), ("asdfghjkl;'`", range(30, 42)),
+                   ("\\zxcvbnm,./", [43] + list(range(44, 54)))]:
+    for character, code in zip(row, codes):
+        US_KEYS[character] = (code, False)
+for row, codes in [("!@#$%^&*()_+", range(2, 14)), ("QWERTYUIOP{}", range(16, 28)), ('ASDFGHJKL:"~', range(30, 42)),
+                   ("|ZXCVBNM<>?", [43] + list(range(44, 54)))]:
+    for character, code in zip(row, codes):
+        US_KEYS[character] = (code, True)
+US_KEYS.update({" ": (57, False), "\n": (28, False), "\r": (28, False), "\t": (15, False), "\b": (14, False)})
 
-KEYMAP_FORMAT_XKB_V1 = 1
 KEY_RELEASED, KEY_PRESSED = 0, 1
 
-
-def keysym_name(character):
-    """xkbcommon's name for the keysym that types this character."""
-    return f"U{ord(character):04X}"
-
-
-def keymap(characters):
-    """An XKB keymap with KEYS, the modifiers, and characters on the character keys, in order."""
-    keys = dict(KEYS)
-    for code, name, _ in MODIFIER_KEYS.values():
-        keys[code] = name
-    for index, character in enumerate(characters):
-        keys[FIRST_CHAR_KEY + index] = keysym_name(character)
-    codes = sorted(keys)
-    lines = ["xkb_keymap {", 'xkb_keycodes "pagurus" {', "minimum = 8;", "maximum = 255;"]
-    lines += [f"<K{code}> = {code + 8};" for code in codes]
-    lines += ["};", 'xkb_types "pagurus" { include "complete" };',
-              'xkb_compatibility "pagurus" { include "complete" };', 'xkb_symbols "pagurus" {']
-    lines += [f"key <K{code}> {{ [ {keys[code]} ] }};" for code in codes]
-    lines += [f"modifier_map {modifier} {{ <K{code}> }};" for code, _, modifier in MODIFIER_KEYS.values()]
-    lines += ["};", "};", ""]
-    return "\n".join(lines).encode()
+# input-method-v1's purposes from date on are text-input-v3's less one (v3 has pin before them).
+V1_PURPOSE_DATE, V3_PURPOSE_PIN = 9, 9
+HINT_HIDDEN, HINT_SENSITIVE = 0x40, 0x80
+PURPOSE_PASSWORD = 8
+# How long KWin's events are waited for before the app hears what they changed: KWin first tells of the field that
+# had the focus before, and tells a field's text before its kind (a password's, say).
+SETTLE_SECONDS = 0.05
+# A request's or a message's UTF-8, so that it stays within what one read takes (4096 bytes in libwayland).
+MAX_TEXT = 4000
 
 
 def read_messages(buffer):
@@ -96,8 +89,17 @@ def frame(kind, payload=b""):
     return kind + struct.pack("<I", len(payload)) + payload
 
 
+def v3_purpose(purpose):
+    return purpose + 1 if purpose >= V1_PURPOSE_DATE else purpose
+
+
+def private(hint, purpose):
+    """A password, a PIN or hidden or sensitive text (text-input-v3's kind): the app learns nothing of it."""
+    return purpose in (PURPOSE_PASSWORD, V3_PURPOSE_PIN) or bool(hint & (HINT_HIDDEN | HINT_SENSITIVE))
+
+
 def strokes(kind, payload):
-    """What a message types: (modifiers, key code) for a key, (modifiers, character) for each character."""
+    """What a message presses: (modifiers, Linux key code), Shift added for a character that needs it."""
     if len(payload) < 4:
         raise ValueError("message too short")
     (modifiers,) = struct.unpack_from("<I", payload)
@@ -109,19 +111,65 @@ def strokes(kind, payload):
             raise ValueError(f"unknown key {code}")
         return [(modifiers, code)]
     if kind == b"T":
-        text = payload[4:].decode("utf-8")
-        return [(modifiers, CONTROL_CHARACTERS.get(character, character)) for character in text]
+        result = []
+        for character in payload[4:].decode("utf-8"):
+            if character not in US_KEYS:
+                raise ValueError(f"no key types {character!r} outside a text field")
+            code, shift = US_KEYS[character]
+            result.append((modifiers | (SHIFT if shift else 0), code))
+        return result
     raise ValueError(f"unknown message {kind!r}")
 
 
+def pieces(text, max_bytes):
+    """text in pieces of at most max_bytes of UTF-8 (at least 4) that split no character."""
+    result, piece, size = [], [], 0
+    for character in text:
+        length = len(character.encode())
+        if size + length > max_bytes:
+            result.append("".join(piece))
+            piece, size = [], 0
+        piece.append(character)
+        size += length
+    if piece:
+        result.append("".join(piece))
+    return result
+
+
+def around(text, cursor, anchor, max_bytes):
+    """At most max_bytes of UTF-8 text around the cursor, with as much as fits of what is selected, and the cursor
+    and the anchor as offsets into it; None if they are not at characters' starts."""
+    data = text.encode()
+
+    def inside(at):
+        # UTF-8 continuation bytes are 10xxxxxx.
+        return at < len(data) and data[at] & 0xC0 == 0x80
+
+    if not (0 <= cursor <= len(data) and 0 <= anchor <= len(data)) or inside(cursor) or inside(anchor):
+        return None
+    start, end = min(cursor, anchor), max(cursor, anchor)
+    if end - start > max_bytes:
+        if cursor == end:
+            start = end - max_bytes
+        else:
+            end = start + max_bytes
+    start = max(0, start - (max_bytes - (end - start)) // 2)
+    end = min(len(data), start + max_bytes)
+    start = max(0, end - max_bytes)
+    while inside(start):
+        start += 1
+    while inside(end):
+        end -= 1
+    return data[start:end].decode(), min(max(cursor - start, 0), end - start), min(max(anchor - start, 0), end - start)
+
+
 class Wayland:
-    """Just enough of a Wayland client for a virtual keyboard."""
+    """Just enough of a Wayland client for an input method."""
 
     DISPLAY, REGISTRY = 1, 2
 
-    def __init__(self, path):
-        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.socket.connect(path)
+    def __init__(self, sock):
+        self.socket = sock
         self.next_id = 3
         self.buffer = b""
         self.globals = {}
@@ -145,6 +193,13 @@ class Wayland:
         data = value.encode() + b"\0"
         return struct.pack("<I", len(data)) + data + b"\0" * (-len(data) % 4)
 
+    @staticmethod
+    def read_string(body, at=0):
+        """A string argument at offset at, and the offset after it."""
+        (length,) = struct.unpack_from("<I", body, at)
+        text = body[at + 4:at + 4 + length - 1].decode(errors="replace") if length else ""
+        return text, at + 4 + length + (-length % 4)
+
     def roundtrip(self):
         callback = self.new_id()
         self.send(self.DISPLAY, 0, struct.pack("<I", callback))
@@ -155,7 +210,7 @@ class Wayland:
         """Reads events; True once the callback until is done. Fails on a protocol error or a closed connection."""
         data = self.socket.recv(65536)
         if not data:
-            raise ConnectionError("the desktop closed the connection")
+            raise ConnectionError("KWin closed the connection")
         self.buffer += data
         done = False
         while len(self.buffer) >= 8:
@@ -179,188 +234,149 @@ class Wayland:
                 done = True
         return done
 
-    def has(self, interface):
-        return interface in self.globals
-
     def bind(self, interface, version):
         if interface not in self.globals:
-            raise ConnectionError(f"the desktop has no {interface}")
+            raise ConnectionError(f"KWin has no {interface}")
         name, offered = self.globals[interface]
+        if offered < version:
+            raise ConnectionError(f"KWin has {interface} {offered}, not {version}")
         obj = self.new_id()
-        self.send(self.REGISTRY, 0, struct.pack("<I", name) + self.string(interface) +
-                  struct.pack("<II", min(version, offered), obj))
+        self.send(self.REGISTRY, 0, struct.pack("<I", name) + self.string(interface) + struct.pack("<II", version, obj))
         return obj
 
 
 class Keyboard:
-    """A virtual keyboard whose keymap has keys for the characters it last typed."""
+    """Keys pressed through KWin's fake input, as a keyboard's."""
 
-    def __init__(self, wayland, seat):
+    AUTHENTICATE, KEYBOARD_KEY = 0, 10
+
+    def __init__(self, wayland):
         self.wayland = wayland
-        manager = wayland.bind("zwp_virtual_keyboard_manager_v1", 1)
-        self.keyboard = wayland.new_id()
-        wayland.send(manager, 0, struct.pack("<II", seat, self.keyboard))
-        self.characters = []
-        self.upload([])
-        wayland.roundtrip()
-
-    def upload(self, characters):
-        data = keymap(characters)
-        fd = os.memfd_create("pagurus-keymap", os.MFD_CLOEXEC)
-        try:
-            os.write(fd, data)
-            self.wayland.send(self.keyboard, 0, struct.pack("<II", KEYMAP_FORMAT_XKB_V1, len(data)), [fd])
-        finally:
-            os.close(fd)
-        self.characters = list(characters)
-
-    def code_of(self, stroke):
-        """The key code for a key code or a character, uploading a keymap with that character first if needed."""
-        if isinstance(stroke, int):
-            return stroke
-        if stroke not in self.characters:
-            if len(self.characters) == LAST_CHAR_KEY - FIRST_CHAR_KEY + 1:
-                self.upload([stroke])
-            else:
-                self.upload(self.characters + [stroke])
-        return FIRST_CHAR_KEY + self.characters.index(stroke)
+        self.fake = wayland.bind("org_kde_kwin_fake_input", 4)
+        wayland.send(self.fake, self.AUTHENTICATE, wayland.string("Pagurus") + wayland.string("The app's keyboard"))
 
     def type(self, strokes):
-        for modifiers, stroke in strokes:
-            code = self.code_of(stroke)
-            if modifiers:
-                self.modifiers(modifiers)
+        for modifiers, code in strokes:
+            held = [key for modifier, key in MODIFIER_KEYS.items() if modifiers & modifier]
+            for key in held:
+                self.key(key, KEY_PRESSED)
             self.key(code, KEY_PRESSED)
             self.key(code, KEY_RELEASED)
-            if modifiers:
-                self.modifiers(0)
+            for key in reversed(held):
+                self.key(key, KEY_RELEASED)
 
     def key(self, code, state):
-        now = time.monotonic_ns() // 1_000_000 & 0xFFFFFFFF
-        self.wayland.send(self.keyboard, 1, struct.pack("<III", now, code, state))
-
-    def modifiers(self, mask):
-        self.wayland.send(self.keyboard, 2, struct.pack("<IIII", mask & (SHIFT | CONTROL | ALT), 0, 0, 0))
+        self.wayland.send(self.fake, self.KEYBOARD_KEY, struct.pack("<II", code, state))
 
 
 class InputMethod:
-    """The desktop's input method (input-method-v2): while a text field has the focus, what goes into it.
+    """KWin's input method (input-method-v1): while a text field has the focus, what goes into it.
 
-    tell is called with the message for the app whenever the text field with the focus, or its kind, changes."""
+    tell is called with each message for the app, once KWin's events are read (flush): the text field with the focus
+    or its kind changed, or its text."""
 
-    ACTIVATE, DEACTIVATE, CONTENT_TYPE, DONE, UNAVAILABLE = 0, 1, 4, 5, 6
-    COMMIT_STRING, SET_PREEDIT_STRING, COMMIT = 0, 1, 3
-    # A request's UTF-8, so that it stays within what a compositor reads at once (4096 bytes in libwayland).
-    MAX_TEXT = 4000
-    # How long an edit waits for the program to take the last one.
-    ANSWER_WAIT = 0.25
+    ACTIVATE, DEACTIVATE = 0, 1
+    SURROUNDING_TEXT, RESET, CONTENT_TYPE, INVOKE_ACTION, COMMIT_STATE = 0, 1, 2, 3, 4
+    COMMIT_STRING, PREEDIT_STRING, PREEDIT_CURSOR = 1, 2, 4
 
-    def __init__(self, wayland, seat, tell):
+    def __init__(self, wayland, tell):
         self.wayland = wayland
         self.tell = tell
-        manager = wayland.bind("zwp_input_method_manager_v2", 1)
-        self.method = wayland.new_id()
-        wayland.send(manager, 0, struct.pack("<II", seat, self.method))
-        wayland.handlers[self.method] = self.event
-        # What the last done applied, and what the next one will: (active, hint, purpose).
-        self.state = self.pending = (False, 0, 0)
-        self.activated = False
-        # Which text field the last done gave the focus to.
+        method = wayland.bind("zwp_input_method_v1", 1)
+        wayland.handlers[method] = self.method_event
+        # The context KWin gave for the text field with the focus, and that field's number for the app.
+        self.context = None
         self.field = 0
+        # Whether the app has heard of this context's field; its kind, and its text (text, cursor, anchor).
+        self.told = False
+        self.kind = (0, 0)
+        self.told_kind = None
+        self.surrounding = self.told_surrounding = None
         self.serial = 0
-        self.available = True
-        # Whether a commit has had no done since, and whether the program answers commits (so a done follows).
-        self.unanswered = False
-        self.answering = True
+        # Whether there are events the app has not heard of, and whether it was last told of a field.
+        self.changed = False
+        self.app_has_field = False
+
+    def method_event(self, opcode, body):
+        self.changed = True
+        (context,) = struct.unpack_from("<I", body)
+        if opcode == self.ACTIVATE:
+            self.context = context
+            self.field = self.field % 0xFFFFFFFF + 1
+            self.told = False
+            self.kind = (0, 0)
+            self.told_kind = None
+            self.surrounding = self.told_surrounding = None
+            self.wayland.handlers[context] = self.context_event
+        elif opcode == self.DEACTIVATE and context == self.context:
+            self.context = None
+            self.wayland.handlers.pop(context, None)
+
+    def context_event(self, opcode, body):
+        self.changed = True
+        if opcode == self.SURROUNDING_TEXT:
+            text, at = Wayland.read_string(body)
+            cursor, anchor = struct.unpack_from("<II", body, at)
+            self.surrounding = (text, cursor, anchor)
+        elif opcode == self.CONTENT_TYPE:
+            hint, purpose = struct.unpack_from("<II", body)
+            self.kind = (hint, v3_purpose(purpose))
+        elif opcode == self.COMMIT_STATE:
+            # Everything KWin had to say of the field first: the app hears of it once its kind is known.
+            (self.serial,) = struct.unpack_from("<I", body)
+            self.told = True
+
+    def flush(self):
+        """Tells the app what KWin's events changed."""
+        if self.changed:
+            self.changed = False
+            self.tell_state()
 
     @property
     def active(self):
-        return self.available and self.state[0]
+        return self.context is not None and self.told
 
-    def event(self, opcode, body):
-        if opcode == self.ACTIVATE:
-            self.pending = (True, 0, 0)
-            self.activated = True
-        elif opcode == self.DEACTIVATE:
-            self.pending = (False, 0, 0)
-        elif opcode == self.CONTENT_TYPE:
-            self.pending = (self.pending[0], *struct.unpack_from("<II", body))
-        elif opcode == self.DONE:
-            self.serial += 1
-            if self.unanswered:
-                self.unanswered = False
-                self.answering = True
-            changed = self.activated or self.pending != self.state
-            if self.activated:
-                self.field = self.field % 0xFFFFFFFF + 1
-            self.activated = False
-            self.state = self.pending
-            if changed and self.available:
-                self.tell_state()
-        elif opcode == self.UNAVAILABLE:
-            # Another input method has the desktop: text is typed.
-            was_active = self.active
-            self.available = False
-            if was_active:
-                self.tell_state()
+    @property
+    def private(self):
+        return private(*self.kind)
 
-    def tell_state(self):
-        if self.active:
-            self.tell(frame(b"F", struct.pack("<III", self.field, self.state[1], self.state[2])))
-        else:
-            self.tell(frame(b"N"))
+    def tell_state(self, again=False):
+        """Tells the app what changed (all of it, again)."""
+        if not self.active:
+            if again or self.app_has_field:
+                self.app_has_field = False
+                self.tell(frame(b"N"))
+            return
+        if again or self.kind != self.told_kind or not self.app_has_field:
+            self.app_has_field = True
+            self.told_kind = self.kind
+            self.told_surrounding = None
+            self.tell(frame(b"F", struct.pack("<III", self.field, *self.kind)))
+        if self.surrounding is not None and not self.private and (again or self.surrounding != self.told_surrounding):
+            self.told_surrounding = self.surrounding
+            cut = around(*self.surrounding, MAX_TEXT)
+            if cut is not None:
+                text, cursor, anchor = cut
+                self.tell(frame(b"S", struct.pack("<III", self.field, cursor, anchor) + text.encode()))
 
     def takes(self, field):
         """Whether text for that field goes in: it still has the focus."""
         return self.active and field == self.field
 
     def commit(self, text, field):
-        for piece in pieces(text, self.MAX_TEXT):
-            if not self.settle(field):
-                return
-            self.wayland.send(self.method, self.COMMIT_STRING, self.wayland.string(piece))
-            self.send_commit()
+        if not self.takes(field):
+            return
+        for piece in pieces(text, MAX_TEXT) or [""]:
+            self.wayland.send(self.context, self.COMMIT_STRING, struct.pack("<I", self.serial) + Wayland.string(piece))
 
     def compose(self, text, field):
-        """A word too long for one request is shown cut short."""
-        if not self.settle(field):
+        """A word too long for one request is shown cut short. Should the field lose the focus, it is left there."""
+        if not self.takes(field):
             return
-        text = pieces(text, self.MAX_TEXT)[0] if text else text
-        end = len(text.encode())
-        self.wayland.send(self.method, self.SET_PREEDIT_STRING, self.wayland.string(text) + struct.pack("<ii", end, end))
-        self.send_commit()
-
-    def send_commit(self):
-        self.wayland.send(self.method, self.COMMIT, struct.pack("<I", self.serial))
-        self.unanswered = True
-
-    def settle(self, field):
-        """Whether text for field can go in now. A program answers a commit, and the compositor then sends a done:
-        a commit sent before that done is dropped, its serial being old. So it waits a little for the done, unless
-        the program does not answer."""
-        deadline = time.monotonic() + self.ANSWER_WAIT
-        while self.unanswered and self.answering:
-            left = deadline - time.monotonic()
-            if left <= 0 or not select.select([self.wayland.socket], [], [], left)[0]:
-                self.answering = False
-                break
-            self.wayland.dispatch()
-        return self.takes(field)
-
-
-def pieces(text, max_bytes):
-    """text in pieces of at most max_bytes of UTF-8 (at least 4) that split no character."""
-    result, piece, size = [], [], 0
-    for character in text:
-        length = len(character.encode())
-        if size + length > max_bytes:
-            result.append("".join(piece))
-            piece, size = [], 0
-        piece.append(character)
-        size += length
-    if piece:
-        result.append("".join(piece))
-    return result
+        text = pieces(text, MAX_TEXT // 2)[0] if text else text
+        self.wayland.send(self.context, self.PREEDIT_CURSOR, struct.pack("<i", len(text.encode())))
+        self.wayland.send(self.context, self.PREEDIT_STRING,
+                          struct.pack("<I", self.serial) + Wayland.string(text) + Wayland.string(text))
 
 
 def handle(kind, payload, keyboard, method):
@@ -370,49 +386,92 @@ def handle(kind, payload, keyboard, method):
             raise ValueError("message too short")
         (field,) = struct.unpack_from("<I", payload)
         text = payload[4:].decode("utf-8")
-        # Text for a field that has lost the focus could land in another one.
-        if method and method.takes(field):
-            (method.commit if kind == b"C" else method.compose)(text, field)
+        (method.commit if kind == b"C" else method.compose)(text, field)
         return
     if kind == b"K" and len(payload) == 12:
         (field,) = struct.unpack_from("<I", payload, 8)
-        # A key for a field that has lost the focus could act on another one; it follows what went in before.
-        if not (method and method.settle(field)):
+        # A key for a field that has lost the focus could act on another one.
+        if not method.takes(field):
             return
     keyboard.type(strokes(kind, payload))
 
 
-def main():
-    runtime = os.environ.get("XDG_RUNTIME_DIR")
-    display = os.environ.get("WAYLAND_DISPLAY")
-    if not runtime or not display:
-        sys.exit("pagurus-input: not in a desktop")
-    app = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+def connect_app(runtime):
+    app = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
     try:
         app.connect(os.path.join(runtime, APP_SOCKET))
-        wayland = Wayland(display if display.startswith("/") else os.path.join(runtime, display))
+    except OSError:
+        app.close()
+        return None
+    return app
+
+
+def wayland_socket():
+    """KWin's connection for its input method, or else the desktop's socket (WAYLAND_DISPLAY)."""
+    fd = os.environ.pop("WAYLAND_SOCKET", None)
+    if fd is not None:
+        sock = socket.socket(fileno=int(fd))
+        os.set_inheritable(sock.fileno(), False)
+        return sock
+    display = os.environ.get("WAYLAND_DISPLAY")
+    if not display:
+        raise ConnectionError("not in a desktop")
+    if not display.startswith("/"):
+        display = os.path.join(os.environ["XDG_RUNTIME_DIR"], display)
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
+    sock.connect(display)
+    return sock
+
+
+def main():
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime:
+        sys.exit("pagurus-input: not in a desktop")
+    app = None
+
+    def tell(message):
+        # An app that went is seen when its socket is read.
+        if app is not None:
+            try:
+                app.sendall(message)
+            except OSError:
+                pass
+
+    try:
+        wayland = Wayland(wayland_socket())
         wayland.roundtrip()
-        seat = wayland.bind("wl_seat", 1)
-        keyboard = Keyboard(wayland, seat)
-        method = None
-        if wayland.has("zwp_input_method_manager_v2"):
-            method = InputMethod(wayland, seat, app.sendall)
-            wayland.roundtrip()
-    except OSError as e:
+        keyboard = Keyboard(wayland)
+        method = InputMethod(wayland, tell)
+        wayland.roundtrip()
+    except (OSError, ValueError) as e:
         sys.exit(f"pagurus-input: {e}")
     selector = selectors.DefaultSelector()
-    selector.register(app, selectors.EVENT_READ, "app")
     selector.register(wayland.socket, selectors.EVENT_READ, "wayland")
     pending = b""
     try:
         while True:
-            for key, _ in selector.select():
+            if app is None:
+                app = connect_app(runtime)
+                if app is not None:
+                    selector.register(app, selectors.EVENT_READ, "app")
+                    pending = b""
+                    method.tell_state(again=True)
+            for key, _ in selector.select(None if app is not None else APP_RETRY_SECONDS):
                 if key.data == "wayland":
                     wayland.dispatch()
+                    while method.changed and select.select([wayland.socket], [], [], SETTLE_SECONDS)[0]:
+                        wayland.dispatch()
+                    method.flush()
                     continue
-                data = app.recv(65536)
+                try:
+                    data = app.recv(65536)
+                except OSError:
+                    data = b""
                 if not data:
-                    return
+                    selector.unregister(app)
+                    app.close()
+                    app = None
+                    break
                 messages, pending = read_messages(pending + data)
                 for kind, payload in messages:
                     try:
