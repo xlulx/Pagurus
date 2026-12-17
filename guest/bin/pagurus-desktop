@@ -36,6 +36,7 @@ PACKAGES=(
   qml6-module-org-kde-kirigamiaddons-formcard qml6-module-org-kde-kirigamiaddons-components
   qml6-module-org-kde-kirigamiaddons-delegates
   libkscreen-bin konsole dolphin systemsettings breeze-gtk-theme breeze-cursor-theme fonts-noto-core
+  kate gwenview okular ark
 )
 # The desktop Pagurus installed before Plasma (labwc and LXQt), without what
 # Plasma uses too.
@@ -50,10 +51,12 @@ SETTINGS=(
 SHELL_FIFO=pagurus-desktop.shell
 # Run by the shell: Pagurus' wallpaper, and on the taskbar apps this desktop
 # has (Plasma first pins some it does not), where they are still Plasma's
-# own (not written yet, or its defaults); "done" once it found them. Once for
-# each panel and desktop, where Plasma's defaults still are: the panel's
-# height for the larger font, Pagurus' icon on the launcher, the date in
-# numbers, and room for the desktop icons' names.
+# own (not written yet, or Plasma's or Pagurus' earlier defaults), and on the
+# mobile home screen's favourites bar apps where it never had any; "done" once
+# it found them, "done again" if the shell has to start again to show them.
+# Once for each panel and desktop, where Plasma's defaults still are: the
+# panel's height for the larger font, Pagurus' icon on the launcher, the date
+# in numbers, and room for the desktop icons' names.
 FIRST_LOOK='
 for (const panel of panels()) {
   panel.currentConfigGroup = ["Pagurus"];
@@ -77,16 +80,27 @@ for (const panel of panels()) {
   panel.writeConfig("look", "1");
 }
 const plasmas = ["", "applications:systemsettings.desktop,applications:org.kde.discover.desktop," +
-  "preferred://filemanager,preferred://browser"];
+  "preferred://filemanager,preferred://browser",
+  "applications:org.kde.dolphin.desktop,applications:org.kde.konsole.desktop,applications:systemsettings.desktop"];
 let tasks = 0;
 for (const panel of panels()) {
   for (const widget of panel.widgets("org.kde.plasma.icontasks")) {
     tasks++;
+    // Not "launchers": the widget reads and writes a key of its own whatever the group.
+    widget.currentConfigGroup = ["Pagurus"];
+    if (String(widget.readConfig("pinned", "")) === "1") continue;
     widget.currentConfigGroup = ["General"];
-    if (plasmas.includes(String(widget.readConfig("launchers", "")))) {
+    const launchers = String(widget.readConfig("launchers", ""));
+    if (plasmas.includes(launchers)) {
       widget.writeConfig("launchers", ["applications:org.kde.dolphin.desktop",
-        "applications:org.kde.konsole.desktop", "applications:systemsettings.desktop"]);
+        "applications:org.kde.konsole.desktop", "applications:org.kde.kate.desktop",
+        "applications:systemsettings.desktop"]);
       widget.reloadConfig();
+    }
+    // Once written, the list belongs to the user, even one that matches an earlier default.
+    if (launchers !== "") {
+      widget.currentConfigGroup = ["Pagurus"];
+      widget.writeConfig("pinned", "1");
     }
   }
 }
@@ -110,12 +124,24 @@ for (const d of desktops()) {
     d.reloadConfig();
   }
 }
+// The home screen reads them only as it starts.
+let again = false;
+for (const d of desktops()) {
+  if (d.type !== "org.kde.plasma.mobile.homescreen.folio") continue;
+  d.currentConfigGroup = [];
+  if (String(d.readConfig("Favourites", "")) === "") {
+    const apps = ["pagurus.desktop", "org.kde.dolphin.desktop", "org.kde.konsole.desktop",
+      "org.kde.mobile.plasmasettings.desktop"];
+    d.writeConfig("Favourites", JSON.stringify(apps.map(app => ({type: "application", storageId: app}))));
+    again = true;
+  }
+}
 // The mobile shell has no taskbar.
 const taskbar = panels().some(p => p.type === "org.kde.panel");
-print(desktop > 0 && (tasks > 0 || !taskbar) ? "done" : "waiting");
+print(desktop > 0 && (tasks > 0 || !taskbar) ? (again ? "done again" : "done") : "waiting");
 '
 WALLPAPER_VERSION=4
-# Pagurus' colors, fonts and desktop icons (apply_look), set once for each
+# Pagurus' colors and fonts (apply_look), set once for each
 # version where Plasma's or Pagurus' earlier ones still are.
 LOOK_VERSION=1
 LOOK_FONT="Noto Sans,11,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
@@ -136,6 +162,10 @@ kept_scale=$config/pagurus/desktop-scale
 kept_shell=$config/pagurus/desktop-shell
 kept_output_scale=$config/pagurus/desktop-output-scale
 kept_look=$config/pagurus/desktop-look
+# Apps on the desktop, each placed once: one the user removed stays away.
+DESKTOP_ICONS=(pagurus org.kde.dolphin org.kde.konsole systemsettings org.kde.kate org.kde.gwenview org.kde.okular org.kde.ark)
+kept_icons=$config/pagurus/desktop-icons
+back=$data/applications/pagurus.desktop
 # KWin starts the input method this names: the app's keyboard (pagurus-input).
 input_method=$data/pagurus/pagurus-input.desktop
 # Plasma's files as the session changes them, found before the installed ones.
@@ -492,6 +522,14 @@ EOF
 <path fill="#BFE0FA" fill-rule="evenodd" d="M34.27,52.80 L35.50,49.79 L36.71,47.53 L37.82,45.85 L39.37,43.90 L40.72,42.47 L42.53,40.87 L44.06,39.74 L46.06,38.52 L47.72,37.69 L49.42,37.01 L51.14,36.48 L53.31,36.00 L55.92,35.72 L58.49,35.75 L60.99,36.07 L64.07,36.85 L64.47,36.75 L64.81,36.44 L64.96,36.00 L64.86,35.54 L64.64,35.27 L64.34,35.10 L62.63,34.60 L60.87,34.23 L58.15,33.93 L55.36,33.96 L52.56,34.31 L50.20,34.88 L47.45,35.86 L45.21,36.94 L42.63,38.55 L40.23,40.47 L38.02,42.71 L36.36,44.81 L34.89,47.08 L33.65,49.51 L32.61,52.15 L32.58,52.50 L32.69,52.84 L32.92,53.10 L33.23,53.26 L33.58,53.29 L33.91,53.18Z"/>
 </svg>
 EOF
+  replace "$back" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Back to Pagurus
+Comment=Leave the desktop for the app; it keeps running
+Icon=pagurus
+Exec=pagurus-desktop leave
+EOF
   write "$config/kdeglobals" <<'EOF'
 [Icons]
 Theme=breeze-dark
@@ -532,14 +570,33 @@ EOF
   # cover the screen until a startup that never finishes under proot gives up.
   kwriteconfig6 --file ksplashrc --group KSplash --key Engine none
   kwriteconfig6 --file ksplashrc --group KSplash --key Theme None
-  apply_look
+  # Without its icons the look would be kept as done.
+  desktop_icons && apply_look
+}
+
+desktop_icons() {
+  local desktop=$HOME/Desktop app source placed
+  placed=$(cat "$kept_icons" 2>/dev/null)
+  # Placed with the first look, before this list was kept.
+  [[ -z $placed && -e $kept_look ]] && placed=$'pagurus\norg.kde.dolphin\norg.kde.konsole\nsystemsettings'
+  mkdir -p "$desktop" || return
+  for app in "${DESKTOP_ICONS[@]}"; do
+    grep -qxF "$app" <<<"$placed" && continue
+    source=/usr/share/applications/$app.desktop
+    [[ $app == pagurus ]] && source=$back
+    [[ -r $source ]] || continue
+    # Plasma starts only launchers that may run.
+    [[ -e $desktop/$app.desktop ]] || install -m 755 "$source" "$desktop/$app.desktop" || continue
+    placed+=$'\n'$app
+  done
+  keep "$kept_icons" "$(grep . <<<"$placed")"
 }
 
 # Once for each LOOK_VERSION, Pagurus' look where Plasma's or Pagurus' earlier
 # one still is: what the user chose stays.
 apply_look() {
   [[ $(cat "$kept_look" 2>/dev/null) == "$LOOK_VERSION" ]] && return
-  local scheme key file app desktop=$HOME/Desktop failed=0
+  local scheme key file failed=0
   scheme=$(kreadconfig6 --file kdeglobals --group General --key ColorScheme)
   if [[ -z $scheme || $scheme == BreezeDark ]]; then
     QT_QPA_PLATFORM=offscreen plasma-apply-colorscheme PagurusDark >/dev/null 2>&1 || failed=1
@@ -555,23 +612,6 @@ apply_look() {
     [[ ! -f $file ]] || sed -i -e 's/^gtk-font-name=Noto Sans 10$/gtk-font-name=Noto Sans 11/' \
       -e "s/^font-name='Noto Sans 10'$/font-name='Noto Sans 11'/" "$file" || failed=1
   done
-  # Plasma starts only launchers that may run.
-  mkdir -p "$desktop" || failed=1
-  for app in org.kde.dolphin org.kde.konsole systemsettings; do
-    [[ -e $desktop/$app.desktop || ! -r /usr/share/applications/$app.desktop ]] ||
-      install -m 755 "/usr/share/applications/$app.desktop" "$desktop/$app.desktop" || failed=1
-  done
-  [[ -e $desktop/pagurus.desktop ]] || {
-    cat >"$desktop/pagurus.desktop" <<'EOF' || failed=1
-[Desktop Entry]
-Type=Application
-Name=Back to Pagurus
-Comment=Leave the desktop for the app; it keeps running
-Icon=pagurus
-Exec=pagurus-desktop leave
-EOF
-    chmod 755 "$desktop/pagurus.desktop" || failed=1
-  }
   # What failed is tried again on the next start.
   ((failed)) || keep "$kept_look" "$LOOK_VERSION"
 }
@@ -642,7 +682,7 @@ switch_shells() {
     kwin_settings "$asked"
     dbus-send --session --type=method_call --dest=org.kde.KWin /KWin org.kde.KWin.reconfigure
     plasmashell --replace -p "$PLASMA_DEFAULT_SHELL" </dev/null &
-    first_look &
+    { first_look; look_again $?; } &
   done
   rm -f "$fifo"
 }
@@ -664,6 +704,7 @@ start_shell() {
   switch_shells &
   plasmashell -p "$PLASMA_DEFAULT_SHELL" </dev/null &
   first_look
+  look_again $?
   printf '%s\n' "$WAYLAND_DISPLAY" >"$XDG_RUNTIME_DIR/$READY"
 }
 
@@ -697,8 +738,18 @@ first_look() {
     sleep 1
     reply=$(dbus-send --session --print-reply=literal --dest=org.kde.plasmashell /PlasmaShell \
       org.kde.PlasmaShell.evaluateScript string:"$script" 2>/dev/null) || continue
-    [[ $reply == *done* ]] && return
+    if [[ $reply == *done* ]]; then
+      [[ $reply == *again* ]] && return 2
+      return 0
+    fi
   done
+}
+
+# The shell, started again if what first_look set shows only then.
+look_again() {
+  (($1 == 2)) || return 0
+  plasmashell --replace -p "$PLASMA_DEFAULT_SHELL" </dev/null &
+  first_look
 }
 
 # KWin's socket: the one in XDG_RUNTIME_DIR that is not the app's.
