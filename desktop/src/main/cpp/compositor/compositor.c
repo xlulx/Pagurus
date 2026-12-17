@@ -21,7 +21,7 @@ struct comp g_comp;
 
 enum msg_type {
     MSG_STOP, MSG_RESIZE, MSG_REDRAW, MSG_MOTION, MSG_BUTTON, MSG_AXIS, MSG_KEY, MSG_TOUCH, MSG_TYPE_TEXT, MSG_TYPE_KEY,
-    MSG_FIELD_COMMIT, MSG_FIELD_COMPOSE, MSG_FIELD_KEY, MSG_ZOOM
+    MSG_FIELD_COMMIT, MSG_FIELD_COMPOSE, MSG_FIELD_KEY, MSG_ZOOM, MSG_SCROLL
 };
 
 /* Written whole by one write(2): smaller than PIPE_BUF. */
@@ -200,6 +200,7 @@ static void set_desktop_zoom(double zoom) {
 void comp_pointer_motion(double x, double y) { queue(MSG_MOTION, 0, 0, 0, x, y); }
 void comp_pointer_button(uint32_t button, int pressed) { queue(MSG_BUTTON, (int32_t)button, pressed, 0, 0, 0); }
 void comp_pointer_axis(int vertical120, int horizontal120) { queue(MSG_AXIS, vertical120, horizontal120, 0, 0, 0); }
+void comp_pointer_scroll(double dx, double dy, int stop) { queue(MSG_SCROLL, stop, 0, 0, dx, dy); }
 void comp_key(uint32_t key, int pressed) { queue(MSG_KEY, (int32_t)key, pressed, 0, 0, 0); }
 void comp_touch(enum comp_touch_action action, int id, double x, double y) { queue(MSG_TOUCH, action, id, 0, x, y); }
 uint32_t comp_typing_reader(void) { return input_reader(); }
@@ -246,6 +247,7 @@ static int on_queue(int fd, uint32_t mask, void *data) {
         case MSG_MOTION: seat_pointer_motion(m.x, m.y); break;
         case MSG_BUTTON: seat_pointer_button((uint32_t)m.a, m.b); break;
         case MSG_AXIS: seat_pointer_axis(m.a, m.b); break;
+        case MSG_SCROLL: seat_pointer_scroll(m.x, m.y, m.a); break;
         case MSG_KEY: seat_key((uint32_t)m.a, m.b); break;
         case MSG_TOUCH: seat_touch((enum comp_touch_action)m.a, m.b, m.x, m.y); break;
         case MSG_TYPE_TEXT: input_type_text((uint32_t)m.c, (uint32_t)m.a, m.data, (size_t)m.b); break;

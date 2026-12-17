@@ -5,6 +5,9 @@
     <string name="desktop_menu_keyboard">Keyboard</string>
     <string name="desktop_menu_scale">Scale</string>
     <string name="desktop_menu_scale_auto">Auto</string>
+    <string name="desktop_menu_touch">Touch</string>
+    <string name="desktop_menu_touch_direct">Direct</string>
+    <string name="desktop_menu_touch_touchpad">Touchpad</string>
     <string name="desktop_menu_shell">Mobile / Desktop</string>
     <string name="desktop_menu_leave">Leave desktop</string>
 </resources>

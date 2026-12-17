@@ -180,6 +180,14 @@ JNIEXPORT void JNICALL JNI_METHOD(nativePointerAxis)(JNIEnv *env, jobject thiz, 
     comp_pointer_axis(vertical120, horizontal120);
 }
 
+JNIEXPORT void JNICALL JNI_METHOD(nativePointerScroll)(JNIEnv *env, jobject thiz, jfloat dx, jfloat dy, jboolean stop) {
+    comp_pointer_scroll(dx, dy, stop);
+}
+
+JNIEXPORT void JNICALL JNI_METHOD(nativeTouch)(JNIEnv *env, jobject thiz, jint action, jint id, jfloat x, jfloat y) {
+    if (action >= COMP_TOUCH_DOWN && action <= COMP_TOUCH_CANCEL) comp_touch((enum comp_touch_action)action, id, x, y);
+}
+
 JNIEXPORT void JNICALL JNI_METHOD(nativeKey)(JNIEnv *env, jobject thiz, jint key, jboolean pressed) {
     comp_key((uint32_t)key, pressed);
 }

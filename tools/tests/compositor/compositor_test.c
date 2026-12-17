@@ -128,8 +128,8 @@ static struct {
     uint32_t mods;
 } kb;
 static struct {
-    int enters, buttons;
-    double x, y;
+    int enters, buttons, source, stops;
+    double x, y, scrolled;
 } ptr;
 static struct {
     int downs;
@@ -246,10 +246,12 @@ static void p_motion(void *d, struct wl_pointer *p, uint32_t time, wl_fixed_t x,
 static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button, uint32_t state) {
     if (button == BTN_LEFT && state == WL_POINTER_BUTTON_STATE_PRESSED) ptr.buttons++;
 }
-static void p_axis(void *d, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value) {}
+static void p_axis(void *d, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value) {
+    if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) ptr.scrolled += wl_fixed_to_double(value);
+}
 static void p_frame(void *d, struct wl_pointer *p) {}
-static void p_axis_source(void *d, struct wl_pointer *p, uint32_t source) {}
-static void p_axis_stop(void *d, struct wl_pointer *p, uint32_t time, uint32_t axis) {}
+static void p_axis_source(void *d, struct wl_pointer *p, uint32_t source) { ptr.source = (int)source; }
+static void p_axis_stop(void *d, struct wl_pointer *p, uint32_t time, uint32_t axis) { ptr.stops++; }
 static void p_axis_discrete(void *d, struct wl_pointer *p, uint32_t axis, int32_t discrete) {}
 static void p_axis_value120(void *d, struct wl_pointer *p, uint32_t axis, int32_t value120) {}
 static const struct wl_pointer_listener ptr_listener = {
@@ -494,6 +496,11 @@ int main(int argc, char **argv) {
     comp_pointer_button(BTN_LEFT, 0);
     WAIT_FOR(ptr.buttons == 1);
     CHECK(ptr.buttons == 1, "button presses %d", ptr.buttons);
+    comp_pointer_scroll(0, 30, 0);
+    comp_pointer_scroll(0, 0, 1);
+    WAIT_FOR(ptr.stops == 2);
+    CHECK(ptr.source == WL_POINTER_AXIS_SOURCE_FINGER && ptr.scrolled == 2.5 && ptr.stops == 2,
+          "finger scroll source %d by %g, stops %d", ptr.source, ptr.scrolled, ptr.stops);
     comp_touch(COMP_TOUCH_DOWN, 3, 20, 40);
     WAIT_FOR(touch.downs == 1);
     CHECK(touch.downs == 1 && touch.x == 10 && touch.y == 20, "touch downs %d at %g,%g", touch.downs, touch.x,

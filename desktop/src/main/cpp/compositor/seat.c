@@ -16,6 +16,9 @@
 #define MAX_TOUCH 16
 /* Surface units per wheel step. */
 #define AXIS_STEP 15.0
+/* Clients scroll a wheel step of 50-60 units for each 10 of a finger's axis (KWin passes on no source), so it is
+ * sent at a sixth of the fingers' travel: the content then follows them. */
+#define FINGER_AXIS 6.0
 
 static struct wl_list g_pointers, g_keyboards, g_touches;
 
@@ -354,6 +357,26 @@ void seat_pointer_axis(int vertical120, int horizontal120) {
             wl_pointer_send_axis_source(r, WL_POINTER_AXIS_SOURCE_WHEEL);
         send_axis(r, t, WL_POINTER_AXIS_VERTICAL_SCROLL, vertical120);
         send_axis(r, t, WL_POINTER_AXIS_HORIZONTAL_SCROLL, horizontal120);
+        pointer_frame(r);
+    }
+}
+
+void seat_pointer_scroll(double dx, double dy, int stop) {
+    struct surface *target = g_pointer_focus;
+    if (!target) return;
+    struct wl_resource *r;
+    uint32_t t = comp_now_ms();
+    for_each_resource_of(&g_pointers, client_of(target), r) {
+        int version = wl_resource_get_version(r);
+        if (stop && version < WL_POINTER_AXIS_STOP_SINCE_VERSION) continue;
+        if (version >= WL_POINTER_AXIS_SOURCE_SINCE_VERSION) wl_pointer_send_axis_source(r, WL_POINTER_AXIS_SOURCE_FINGER);
+        if (stop) {
+            wl_pointer_send_axis_stop(r, t, WL_POINTER_AXIS_VERTICAL_SCROLL);
+            wl_pointer_send_axis_stop(r, t, WL_POINTER_AXIS_HORIZONTAL_SCROLL);
+        } else {
+            if (dy != 0) wl_pointer_send_axis(r, t, WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_double(dy / g_comp.unit / FINGER_AXIS));
+            if (dx != 0) wl_pointer_send_axis(r, t, WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_double(dx / g_comp.unit / FINGER_AXIS));
+        }
         pointer_frame(r);
     }
 }
