@@ -181,16 +181,28 @@ class DesktopSession {
 data class DesktopCommandResult(val exit: Int?, val output: String)
 
 /** `pagurus-desktop status`: whether it is installed, and the kept scale. Null if it is not that. */
-internal fun parseDesktopStatus(output: String): Pair<Boolean, Float?>? {
+/** What `pagurus-desktop status` says. [scale] null: fitted to the screen. */
+internal data class DesktopReport(val installed: Boolean, val scale: Float?, val mobileShell: Boolean)
+
+internal fun parseDesktopStatus(output: String): DesktopReport? {
     val words = output.trim().lines().lastOrNull()?.split(' ') ?: return null
-    if (words.size != 2) return null
+    if (words.size != 3) return null
     val installed = when (words[0]) {
         "installed" -> true
         "missing" -> false
         else -> return null
     }
-    return installed to words[1].toFloatOrNull()
+    val mobile = parseDesktopShell(words[2]) ?: return null
+    return DesktopReport(installed, words[1].toFloatOrNull(), mobile)
 }
+
+/** true for the mobile shell, false for the desktop one. */
+internal fun parseDesktopShell(word: String): Boolean? =
+    when (word.trim()) {
+        "mobile" -> true
+        "desktop" -> false
+        else -> null
+    }
 
 internal fun desktopScaleArgument(scale: Float?): String =
     when {
@@ -387,12 +399,18 @@ class DesktopController(
     }
 
     /** Plasma's shell, mobile or desktop, switched over on the running desktop. */
-    fun switchShell() = work {
+    /** [done] runs once it has switched, with [DesktopUiState.mobileShell] updated. */
+    fun switchShell(done: () -> Unit = {}) = work {
         val before = revision
         val result = execute(listOf("shell", "toggle"))
-        if (revision == before && result.exit != 0) {
+        if (revision != before) return@work
+        val mobile = if (result.exit == 0) parseDesktopShell(result.output.trim().lines().last()) else null
+        if (mobile == null) {
             state = state.copy(message = result.output.trim().ifEmpty { null })
+            return@work
         }
+        state = state.copy(mobileShell = mobile)
+        done()
     }
 
     fun reset() = work {
@@ -407,13 +425,13 @@ class DesktopController(
         if (revision != before) return
         val parsed = if (result.exit == 0) parseDesktopStatus(result.output) else null
         val recovered = installation == DesktopStatus.UNREADABLE
-        installation = when (parsed?.first) {
+        installation = when (parsed?.installed) {
             true -> DesktopStatus.INSTALLED
             false -> DesktopStatus.NOT_INSTALLED
             null -> DesktopStatus.UNREADABLE
         }
         state = if (parsed != null) {
-            state.copy(scale = parsed.second, message = if (recovered) null else state.message)
+            state.copy(scale = parsed.scale, mobileShell = parsed.mobileShell, message = if (recovered) null else state.message)
         } else {
             state.copy(message = result.output.trim().lines().lastOrNull()?.ifBlank { null })
         }

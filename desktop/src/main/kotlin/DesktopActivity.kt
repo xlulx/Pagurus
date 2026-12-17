@@ -51,6 +51,7 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        host?.let { requestedOrientation = desktopOrientation(it.mobileShell) }
         scale = DesktopInput.scale(resources.displayMetrics.density)
         val metrics = resources.displayMetrics
         val refreshMhz = (currentDisplay().refreshRate * 1000).toInt()
@@ -80,7 +81,7 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         Compositor.textFieldListener = listener
         keyboard.textFieldChanged(Compositor.textField)
         val menu = DesktopMenu(this, DesktopMenuActions(keyboard = keyboard::toggle, scale = { host?.setScale(it) },
-            leave = ::finish))
+            leave = ::finish, shellSwitched = ::shellSwitched))
         this.menu = menu
         frame.setOnApplyWindowInsetsListener { v, insets ->
             val safe = safeInsets(insets)
@@ -336,6 +337,11 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         }
+    }
+
+    private fun shellSwitched() {
+        val host = host ?: return
+        if (!isDestroyed) requestedOrientation = desktopOrientation(host.mobileShell)
     }
 
     companion object {

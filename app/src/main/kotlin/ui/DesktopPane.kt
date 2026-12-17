@@ -50,6 +50,8 @@ data class DesktopUiState(
     val message: String? = null,
     /** While it installs, 0 to 100. */
     val installProgress: Int? = null,
+    /** Plasma's mobile shell, rather than its desktop one. */
+    val mobileShell: Boolean = true,
 )
 
 class DesktopActions(

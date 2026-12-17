@@ -50,7 +50,8 @@ object DesktopEntry {
         override val scales: List<Float?> = DESKTOP_SCALES
         override val scale: Float? get() = controller.chosenScale
         override fun setScale(scale: Float?) = controller.scale(scale)
-        override fun switchShell() = controller.switchShell()
+        override val mobileShell: Boolean get() = controller.state.mobileShell
+        override fun switchShell(done: () -> Unit) = controller.switchShell(done)
         override val starting: Boolean get() = DesktopSession.shared.shellStarting(ready)
     }
 }
