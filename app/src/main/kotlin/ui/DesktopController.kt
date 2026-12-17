@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -201,6 +203,20 @@ internal fun parseDesktopShell(word: String): Boolean? =
         else -> null
     }
 
+/**
+ * The desktop's zoom when none is chosen: Android's own size ([density], pixels per dp) for the mobile shell, and about
+ * 1280x720 on the landscape screen for the desktop one; in quarters, at least 1.
+ */
+internal fun desktopAutoZoom(mobileShell: Boolean, density: Float, widthPx: Int, heightPx: Int): Float {
+    val longer = maxOf(widthPx, heightPx)
+    val shorter = minOf(widthPx, heightPx)
+    val zoom = if (mobileShell) density else minOf(longer / 1280f, shorter / 720f)
+    return maxOf(1f, (zoom * 4).roundToInt() / 4f)
+}
+
+/** KWin draws sharp only at a whole scale: the one at or above the zoom, which the compositor then scales down. */
+internal fun desktopOutputScale(zoom: Float): Int = ceil(zoom - 0.01f).toInt().coerceIn(1, 4)
+
 internal fun desktopScaleArgument(scale: Float?): String =
     when {
         scale == null -> "auto"
@@ -212,8 +228,8 @@ internal fun desktopScaleArgument(scale: Float?): String =
  * The Desktop tab. Whether the desktop runs comes from [session] alone; Linux says whether it is installed.
  * [command] runs `pagurus-desktop` with arguments, [startInstall] starts `pagurus-desktop install --yes --progress`,
  * [launch] starts `pagurus-desktop run`, [prepare] starts the compositor it draws on (for the mobile shell or not),
- * [zoom] sets the scale there (KWin draws at scale 1, see Compositor.setDesktopZoom), [shellReady] says whether its
- * shell is up and [show] puts it on screen.
+ * [zoom] sets the scale there (Compositor.setDesktopZoom), [autoZoom] gives the shell's own, [shellReady] says
+ * whether its shell is up and [show] puts it on screen.
  */
 class DesktopController(
     private val scope: CoroutineScope,
@@ -223,7 +239,8 @@ class DesktopController(
     private val prepare: (mobileShell: Boolean) -> Boolean,
     private val shellReady: () -> Boolean,
     private val show: () -> Unit,
-    private val zoom: (Float?) -> Unit = {},
+    private val zoom: (Float) -> Unit = {},
+    private val autoZoom: (mobileShell: Boolean) -> Float = { 1f },
     private val messages: DesktopMessages,
     private val session: DesktopSession = DesktopSession.shared,
     private val io: CoroutineDispatcher = Dispatchers.IO,
@@ -303,7 +320,7 @@ class DesktopController(
             state = state.copy(message = messages.failed)
             return
         }
-        zoom(chosenScale)
+        applyZoom()
         if (session.stops != stops) return
         if (standalone) {
             state = state.copy(message = null)
@@ -396,11 +413,19 @@ class DesktopController(
         if (revision != before) return
         if (result.exit == 0) {
             state = state.copy(scale = scale, message = null)
-            zoom(scale)
+            applyZoom()
         } else {
             readStatus()
             if (revision == before) state = state.copy(message = result.output.trim().ifEmpty { messages.scaleFailed })
         }
+    }
+
+    /** The chosen scale, or the shell's own, on the compositor; KWin draws at the whole scale at or above it. */
+    private suspend fun applyZoom() {
+        val zoom = chosenScale ?: autoZoom(state.mobileShell)
+        zoom(zoom)
+        val result = execute(listOf("output-scale", desktopOutputScale(zoom).toString()))
+        if (result.exit != 0) state = state.copy(message = result.output.trim().ifEmpty { messages.scaleFailed })
     }
 
     private suspend fun execute(args: List<String>): DesktopCommandResult = try {
@@ -411,8 +436,10 @@ class DesktopController(
         DesktopCommandResult(null, e.message.orEmpty())
     }
 
-    /** Plasma's shell, mobile or desktop, switched over on the running desktop. */
-    /** [done] runs once it has switched, with [DesktopUiState.mobileShell] updated. */
+    /**
+     * Plasma's shell, mobile or desktop, switched over on the running desktop, with its own scale when none is
+     * chosen. [done] runs once it has switched, with [DesktopUiState.mobileShell] updated.
+     */
     fun switchShell(done: () -> Unit = {}) = work {
         val before = revision
         val result = execute(listOf("shell", "toggle"))
@@ -423,6 +450,7 @@ class DesktopController(
             return@work
         }
         state = state.copy(mobileShell = mobile)
+        applyZoom()
         done()
     }
 
@@ -524,6 +552,7 @@ class DesktopController(
                 shellReady = { DesktopEntry.shellReady(context) },
                 show = { DesktopEntry.show(context) },
                 zoom = DesktopEntry::zoom,
+                autoZoom = { DesktopEntry.autoZoom(context, mobileShell = it) },
                 messages = DesktopMessages(
                     failed = context.getString(R.string.desktop_start_failed),
                     stopped = context.getString(R.string.desktop_ended),

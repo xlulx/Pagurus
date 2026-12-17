@@ -13,7 +13,11 @@
 #                             ones as *.bak
 #   pagurus-desktop scale FACTOR|auto
 #                             keep the desktop's scale, which the app sets
-#                             (auto: one that fits about 1280x720)
+#                             (auto: its own choice for the shell)
+#   pagurus-desktop output-scale N
+#                             keep KWin's own scale, a whole number at or
+#                             above the app's, and set it on the running
+#                             desktop: KWin draws sharp, the app scales down
 #   pagurus-desktop status    print installed or missing, the kept scale and
 #                             the kept shell (mobile or desktop)
 #   pagurus-desktop shell [mobile|desktop|toggle]
@@ -29,7 +33,7 @@ PACKAGES=(
   plasma-mobile plasma-desktop kwin-wayland dbus-x11 qt6-wayland libkf6config-bin
   qml6-module-org-kde-kirigamiaddons-formcard qml6-module-org-kde-kirigamiaddons-components
   qml6-module-org-kde-kirigamiaddons-delegates
-  konsole dolphin systemsettings breeze-gtk-theme breeze-cursor-theme fonts-noto-core
+  libkscreen-bin konsole dolphin systemsettings breeze-gtk-theme breeze-cursor-theme fonts-noto-core
 )
 # The desktop Pagurus installed before Plasma (labwc and LXQt), without what
 # Plasma uses too.
@@ -76,6 +80,8 @@ print(desktop > 0 && (tasks > 0 || !taskbar) ? "done" : "waiting");
 '
 WALLPAPER_VERSION=4
 BREEZE_COLORS=/usr/share/color-schemes/BreezeDark.colors
+# The mobile shell's home screen, in a data folder.
+HOME_SCREEN=plasma/plasmoids/org.kde.plasma.mobile.homescreen.folio
 # The compositor's sockets in XDG_RUNTIME_DIR: for a nested desktop, for apps.
 DESKTOP_DISPLAY=wayland-desktop
 APP_DISPLAY=wayland-0
@@ -87,8 +93,11 @@ data=${XDG_DATA_HOME:-$HOME/.local/share}
 wallpaper=$data/pagurus/wallpaper.png
 kept_scale=$config/pagurus/desktop-scale
 kept_shell=$config/pagurus/desktop-shell
+kept_output_scale=$config/pagurus/desktop-output-scale
 # KWin starts the input method this names: the app's keyboard (pagurus-input).
 input_method=$data/pagurus/pagurus-input.desktop
+# Plasma's files as the session changes them, found before the installed ones.
+session_data=$data/pagurus/desktop-data
 
 die() { printf 'pagurus-desktop: %s\n' "$1" >&2; exit 1; }
 
@@ -353,15 +362,16 @@ shell() {
   echo "$want"
 }
 
-# Tells the running Plasma desktop, if any, to switch its shell.
+# Tells the running Plasma desktop, if any, a shell to switch to or a scale.
 tell_desktop() {
   desktop_display >/dev/null || return 0
   local fifo=$XDG_RUNTIME_DIR/$SHELL_FIFO
   [[ -p $fifo ]] && timeout 5 bash -c 'printf "%s\n" "$1" >"$2"' _ "$1" "$fifo" ||
-    die "the desktop did not answer: it switches on its next start"
+    die "the desktop did not answer: it changes on its next start"
 }
 
-# In the session: switches the shell when asked, until the desktop ends.
+# In the session: switches the shell, or KWin's scale, when asked, until the
+# desktop ends.
 switch_shells() {
   local fifo=$XDG_RUNTIME_DIR/$SHELL_FIFO asked
   rm -f "$fifo"
@@ -370,6 +380,10 @@ switch_shells() {
     read -r -t 1 -u 4 asked || continue
     case $asked in
       mobile | desktop) ;;
+      "scale "[1-4])
+        apply_output_scale "${asked#scale }"
+        continue
+        ;;
       *) continue ;;
     esac
     shell_env "$asked"
@@ -394,10 +408,19 @@ start_shell() {
   done
   plasma_env
   export WAYLAND_DISPLAY=$name
+  apply_output_scale "$(cat "$kept_output_scale" 2>/dev/null || echo 1)"
   switch_shells &
   plasmashell -p "$PLASMA_DEFAULT_SHELL" </dev/null &
   first_look
   printf '%s\n' "$WAYLAND_DISPLAY" >"$XDG_RUNTIME_DIR/$READY"
+}
+
+# KWin's scale for its output (WL-0, its only one), from the session. It draws
+# that many pixels per unit, and the app scales them to the screen.
+apply_output_scale() {
+  [[ $1 =~ ^[1-4]$ ]] || return 0
+  kscreen-doctor "output.WL-0.scale.$1" >/dev/null 2>&1 ||
+    echo "pagurus-desktop: KWin's scale could not be set to $1"
 }
 
 # What Plasma's startup set for the session (its menu, for one: without it the
@@ -449,8 +472,11 @@ session() {
   export XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=6
   export QT_QPA_PLATFORMTHEME=KDE QT_QUICK_CONTROLS_STYLE=org.kde.breeze
   export QT_ENABLE_GLYPH_CACHE_WORKAROUND=1 PLASMA_INTEGRATION_USE_PORTAL=1
-  # No GPU: KWin and Qt Quick draw in software.
+  # No GPU: KWin and Qt Quick draw in software (OpenGL on Mesa's llvmpipe is
+  # far slower on a phone).
   export KWIN_COMPOSE=Q QT_QUICK_BACKEND=software LIBGL_ALWAYS_SOFTWARE=1
+  software_home_screen
+  export XDG_DATA_DIRS=$session_data:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
   # KWin gives the shell its task list only once it finds the shell's program,
   # which it cannot always under proot. All programs here are the user's alike.
   export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1
@@ -458,8 +484,8 @@ session() {
   local log=${XDG_CACHE_HOME:-$HOME/.cache}/pagurus-desktop.log
   mkdir -p "$(dirname "$log")" && : >"$log"
   exec >>"$log" 2>&1
-  # KWin draws in software, which draws an output of another scale in a corner:
-  # its output stays at 1, and the app scales the screen (Compositor's zoom).
+  # KWin starts at scale 1 with the app's size, and takes the kept scale once
+  # up (start_shell): not one an earlier screen left.
   rm -f "$config/kwinoutputconfig.json"
   local shell
   shell=$(current_shell)
@@ -493,6 +519,26 @@ session() {
 }
 
 
+# Qt Quick's software backend draws no layer effects or masks, and leaves out
+# what has one: the mobile home screen's icons, and its app drawer (shown only
+# through a fading mask). The session takes a copy of the installed home screen
+# without them; a layer that only clips becomes a clip.
+software_home_screen() {
+  local dir dirs copy=$session_data/$HOME_SCREEN
+  rm -rf "$copy"
+  IFS=: read -r -a dirs <<<"${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  for dir in "${dirs[@]}"; do
+    [[ -d $dir/$HOME_SCREEN ]] || continue
+    mkdir -p "$(dirname "$copy")" && cp -r "$dir/$HOME_SCREEN" "$copy" || return 0
+    find "$copy" -name '*.qml' -exec sed -E -i '/layer\.enabled:/{N
+s/layer\.enabled:[^\n]*\n[[:space:]]*layer\.effect:[^\n]*/layer.enabled: false/;t
+s/layer\.enabled:[^\n]*/clip: true/}' {} +
+    sed -i -e '/opacity: 0 \/\/ we display with the opacity gradient below/d' \
+      -e '/MobileShell\.FlickableOpacityGradient {/,/}/d' "$copy/contents/ui/AppDrawer.qml"
+    return 0
+  done
+}
+
 reset() {
   local file
   for file in "${SETTINGS[@]}"; do
@@ -522,12 +568,23 @@ scale() {
     return
   fi
   [[ $factor =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "not a scale: $factor"
-  mkdir -p "$(dirname "$kept_scale")" || die "the scale could not be saved"
+  keep "$kept_scale" "$factor" || die "the scale could not be saved"
+}
+
+output_scale() {
+  local factor=${1:-}
+  [[ $factor =~ ^[1-4]$ ]] || die "not a whole scale from 1 to 4: $factor"
+  keep "$kept_output_scale" "$factor" || die "the scale could not be saved"
+  tell_desktop "scale $factor"
+}
+
+# Writes a value to a file whole: a reader never sees half of it.
+keep() {
   local temp
-  temp=$(mktemp "$kept_scale.XXXXXX") || die "the scale could not be saved"
-  if ! printf '%s\n' "$factor" >"$temp" || ! mv -fT -- "$temp" "$kept_scale"; then
+  mkdir -p "$(dirname "$1")" && temp=$(mktemp "$1.XXXXXX") || return 1
+  if ! printf '%s\n' "$2" >"$temp" || ! mv -fT -- "$temp" "$1"; then
     rm -f -- "$temp"
-    die "the scale could not be saved"
+    return 1
   fi
 }
 
@@ -597,11 +654,12 @@ case ${1:-} in
   setup) setup ;;
   reset) reset ;;
   scale) shift; scale "$@" ;;
+  output-scale) shift; output_scale "$@" ;;
   install) shift; install_desktop "$@" ;;
   status) status ;;
   run) run_desktop ;;
   session) session ;;
   shell) shift; shell "$@" ;;
   "") die "open the desktop in the app's Desktop tab" ;;
-  *) die "usage: pagurus-desktop install [--yes] [--progress] | setup | reset | scale FACTOR|auto | shell [mobile|desktop|toggle] | status" ;;
+  *) die "usage: pagurus-desktop install [--yes] [--progress] | setup | reset | scale FACTOR|auto | output-scale N | shell [mobile|desktop|toggle] | status" ;;
 esac

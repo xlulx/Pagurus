@@ -7,7 +7,9 @@ import io.github.xlulx.pagurus.ui.DesktopReport
 import io.github.xlulx.pagurus.ui.DesktopRun
 import io.github.xlulx.pagurus.ui.DesktopSession
 import io.github.xlulx.pagurus.ui.DesktopStatus
+import io.github.xlulx.pagurus.ui.desktopAutoZoom
 import io.github.xlulx.pagurus.ui.desktopInstallProgress
+import io.github.xlulx.pagurus.ui.desktopOutputScale
 import io.github.xlulx.pagurus.ui.desktopScaleArgument
 import io.github.xlulx.pagurus.ui.parseDesktopStatus
 import kotlinx.coroutines.CoroutineScope
@@ -46,7 +48,7 @@ class DesktopControllerTest {
     private var shellFails = false
     @Volatile private var shellUp = true
     private val prepares = mutableListOf<Boolean>()
-    private val zooms = mutableListOf<Float?>()
+    private val zooms = mutableListOf<Float>()
 
     private fun controller(launch: () -> Process = { process }) = DesktopController(
         scope = CoroutineScope(Dispatchers.Unconfined),
@@ -66,6 +68,7 @@ class DesktopControllerTest {
         shellReady = { shellUp },
         show = { shows++ },
         zoom = { zooms += it },
+        autoZoom = { mobile -> if (mobile) 2.75f else 1.5f },
         messages = DesktopMessages(
             failed = "could not start",
             stopped = "stopped",
@@ -103,7 +106,36 @@ class DesktopControllerTest {
         desktop.scale(null)
         desktop.scale(2f)
         desktop.scale(3f)
-        assertEquals(listOf(1.5f, null, 2f), zooms)
+        assertEquals(listOf(1.5f, 2.75f, 2f), zooms)
+        assertEquals(listOf("2", "3", "2"), commands.filter { it.first() == "output-scale" }.map { it.last() })
+        process.exit(0)
+    }
+
+    @Test
+    fun `switching the shell gives it its own scale, when none is chosen`() {
+        val desktop = controller()
+        desktop.refresh()
+        desktop.switchShell()
+        assertEquals(listOf(1.5f), zooms)
+        assertEquals(listOf("output-scale", "2"), commands.last())
+        status = "installed 1 mobile"
+        desktop.refresh()
+        desktop.switchShell()
+        assertEquals(listOf(1.5f, 1f), zooms)
+    }
+
+    @Test
+    fun `auto zoom is the phone's own size for the mobile shell, about 1280x720 for the desktop one`() {
+        assertEquals(2.75f, desktopAutoZoom(mobileShell = true, density = 2.625f, widthPx = 1080, heightPx = 2400))
+        assertEquals(1f, desktopAutoZoom(mobileShell = true, density = 0.75f, widthPx = 480, heightPx = 800))
+        assertEquals(1.5f, desktopAutoZoom(mobileShell = false, density = 2.625f, widthPx = 1080, heightPx = 2400))
+        assertEquals(1.5f, desktopAutoZoom(mobileShell = false, density = 2.625f, widthPx = 2400, heightPx = 1080))
+        assertEquals(1f, desktopAutoZoom(mobileShell = false, density = 1f, widthPx = 1280, heightPx = 720))
+    }
+
+    @Test
+    fun `KWin draws at the whole scale at or above the zoom`() {
+        assertEquals(listOf(1, 2, 2, 3, 3), listOf(1f, 1.5f, 2f, 2.75f, 3f).map(::desktopOutputScale))
     }
 
     @Test
@@ -342,7 +374,13 @@ class DesktopControllerTest {
         desktop.open()
         desktop.scale(null)
         desktop.reset()
-        assertEquals(listOf(listOf("scale", "1.5"), listOf("scale", "auto"), listOf("reset")), commands)
+        assertEquals(
+            listOf(
+                listOf("scale", "1.5"), listOf("output-scale", "2"), listOf("output-scale", "2"),
+                listOf("scale", "auto"), listOf("output-scale", "3"), listOf("reset"),
+            ),
+            commands,
+        )
         assertEquals("Defaults again.", desktop.state.message)
         process.exit(0)
     }
@@ -352,7 +390,7 @@ class DesktopControllerTest {
         val desktop = controller()
         reading = { desktop.scale(2f); desktop.scale(1.5f) }
         desktop.refresh()
-        assertEquals(listOf(listOf("status"), listOf("scale", "1.5")), commands)
+        assertEquals(listOf(listOf("status"), listOf("scale", "1.5"), listOf("output-scale", "2")), commands)
         assertEquals(1.5f, desktop.state.scale)
         assertFalse(desktop.state.busy)
     }
@@ -369,7 +407,7 @@ class DesktopControllerTest {
             assertEquals(1f, desktop.chosenScale)
         }
         desktop.refresh()
-        assertEquals(listOf("scale", "1"), commands.last())
+        assertEquals(listOf("scale", "1"), commands.last { it.first() == "scale" })
         assertEquals(1f, desktop.state.scale)
         assertEquals(1f, desktop.chosenScale)
     }
@@ -385,7 +423,7 @@ class DesktopControllerTest {
             desktop.scale(1f)
         }
         desktop.refresh()
-        assertEquals(listOf("scale", "1"), commands.last())
+        assertEquals(listOf("scale", "1"), commands.last { it.first() == "scale" })
         assertEquals(1f, desktop.state.scale)
     }
 

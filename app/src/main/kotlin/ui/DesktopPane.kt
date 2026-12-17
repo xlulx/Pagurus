@@ -66,7 +66,7 @@ class DesktopActions(
     val reset: () -> Unit = {},
 )
 
-val DESKTOP_SCALES = listOf(null, 1f, 1.5f, 2f)
+val DESKTOP_SCALES = listOf(null, 1f, 1.5f, 2f, 2.5f, 3f)
 
 @Composable
 fun DesktopPane(state: DesktopUiState, actions: DesktopActions, modifier: Modifier = Modifier) {

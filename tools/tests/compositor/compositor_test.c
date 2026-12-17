@@ -329,7 +329,7 @@ static struct wl_data_source *make_source(void) {
         }                                                              \
     } while (0)
 
-static struct wl_buffer *make_buffer(int width, int height, uint32_t pixel) {
+static struct wl_buffer *make_shm_buffer(struct wl_shm *on, int width, int height, uint32_t pixel) {
     int stride = width * 4, size = stride * height;
     FILE *tmp = tmpfile();
     if (!tmp || ftruncate(fileno(tmp), size) != 0) return NULL;
@@ -337,13 +337,35 @@ static struct wl_buffer *make_buffer(int width, int height, uint32_t pixel) {
     if (data == MAP_FAILED) return NULL;
     for (int i = 0; i < width * height; i++) data[i] = pixel;
     munmap(data, (size_t)size);
-    struct wl_shm_pool *pool = wl_shm_create_pool(shm, fileno(tmp), size);
+    struct wl_shm_pool *pool = wl_shm_create_pool(on, fileno(tmp), size);
     struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, width, height, stride, WL_SHM_FORMAT_ARGB8888);
     wl_shm_pool_destroy(pool);
     fclose(tmp);
     wl_buffer_add_listener(buffer, &buffer_listener, NULL);
     return buffer;
 }
+
+static struct wl_buffer *make_buffer(int width, int height, uint32_t pixel) {
+    return make_shm_buffer(shm, width, height, pixel);
+}
+
+/* A client of the desktop socket, as KWin is. */
+static struct {
+    struct wl_compositor *compositor;
+    struct wl_shm *shm;
+    struct wl_seat *seat;
+    struct xdg_wm_base *wm_base;
+} nested_globals;
+
+static void nested_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
+    if (!strcmp(iface, wl_compositor_interface.name))
+        nested_globals.compositor = wl_registry_bind(r, name, &wl_compositor_interface, 4);
+    else if (!strcmp(iface, wl_shm_interface.name)) nested_globals.shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
+    else if (!strcmp(iface, wl_seat_interface.name)) nested_globals.seat = wl_registry_bind(r, name, &wl_seat_interface, 5);
+    else if (!strcmp(iface, xdg_wm_base_interface.name))
+        nested_globals.wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
+}
+static const struct wl_registry_listener nested_registry_listener = {nested_global, global_remove};
 
 static int connect_input(void) {
     struct sockaddr_un addr = {.sun_family = AF_UNIX};
@@ -546,6 +568,23 @@ int main(int argc, char **argv) {
     WAIT_FOR(frame_done == 3);
     CHECK(frame_done == 3, "frame after the window came back: %d", frame_done);
 
+    /* A toplevel that changes its buffer scale is sent its size again (KWin sizes its buffer then); not when the
+     * scale stays. */
+    int rescale_configures = configure.count;
+    wl_surface_set_buffer_scale(surface, 3);
+    wl_surface_commit(surface);
+    WAIT_FOR(configure.count > rescale_configures);
+    CHECK(configure.count == rescale_configures + 1, "new buffer scale: %d configures",
+          configure.count - rescale_configures);
+    wl_surface_set_buffer_scale(surface, 3);
+    wl_surface_commit(surface);
+    for (int i = 0; i < 5; i++) wl_display_roundtrip(dpy);
+    CHECK(configure.count == rescale_configures + 1, "same buffer scale: %d configures",
+          configure.count - rescale_configures);
+    wl_surface_set_buffer_scale(surface, 2);
+    wl_surface_commit(surface);
+    WAIT_FOR(configure.count > rescale_configures + 1);
+
     /* A client of the desktop socket gets pixels: scale 1 while it is connected, then the app's scale again. */
     snprintf(path, sizeof(path), "%s/wayland-test-desktop", g_runtime);
     struct wl_display *nested = wl_display_connect(path);
@@ -554,6 +593,43 @@ int main(int argc, char **argv) {
         WAIT_FOR(out.scale == 1 && configure.width == 800);
         CHECK(out.scale == 1 && configure.width == 800 && configure.height == 600,
               "desktop client: scale %d, configure %dx%d", out.scale, configure.width, configure.height);
+        /* KWin's cursor comes in the pixels of its window's scale, hotspot too, at buffer scale 1: shown at that
+         * scale. */
+        wl_registry_add_listener(wl_display_get_registry(nested), &nested_registry_listener, NULL);
+        wl_display_roundtrip(nested);
+        struct wl_surface *kwin = wl_compositor_create_surface(nested_globals.compositor);
+        struct xdg_surface *kwin_xs = xdg_wm_base_get_xdg_surface(nested_globals.wm_base, kwin);
+        struct xdg_toplevel *kwin_toplevel = xdg_surface_get_toplevel(kwin_xs);
+        wl_surface_commit(kwin);
+        wl_display_roundtrip(nested);
+        wl_surface_set_buffer_scale(kwin, 2);
+        wl_surface_attach(kwin, make_shm_buffer(nested_globals.shm, 1600, 1200, 0xff445566), 0, 0);
+        wl_surface_commit(kwin);
+        struct wl_pointer *kwin_pointer = wl_seat_get_pointer(nested_globals.seat);
+        wl_display_roundtrip(nested);
+        comp_pointer_motion(300, 200);
+        for (int i = 0; i < 5; i++) {
+            wl_display_roundtrip(nested);
+            usleep(5000);
+        }
+        struct wl_surface *kwin_cursor = wl_compositor_create_surface(nested_globals.compositor);
+        wl_surface_attach(kwin_cursor, make_shm_buffer(nested_globals.shm, 64, 64, 0xffffffff), 0, 0);
+        wl_surface_commit(kwin_cursor);
+        wl_pointer_set_cursor(kwin_pointer, 0, kwin_cursor, 8, 8);
+        wl_display_roundtrip(nested);
+        WAIT_FOR(g_last_count > 1 && g_last_items[g_last_count - 1].width == 32);
+        pthread_mutex_lock(&g_lock);
+        struct comp_draw_item drawn_cursor = g_last_items[g_last_count - 1];
+        pthread_mutex_unlock(&g_lock);
+        CHECK(drawn_cursor.width == 32 && drawn_cursor.height == 32 && drawn_cursor.x == 296 && drawn_cursor.y == 196,
+              "KWin's cursor drawn %dx%d at %d,%d", drawn_cursor.width, drawn_cursor.height, drawn_cursor.x,
+              drawn_cursor.y);
+        wl_pointer_release(kwin_pointer);
+        wl_surface_destroy(kwin_cursor);
+        xdg_toplevel_destroy(kwin_toplevel);
+        xdg_surface_destroy(kwin_xs);
+        wl_surface_destroy(kwin);
+        wl_display_roundtrip(nested);
         /* Or the desktop's zoom: fewer pixels, drawn larger, and input in them. */
         int zoom_drawn = draws();
         comp_set_desktop_zoom(1.25);
@@ -567,17 +643,14 @@ int main(int argc, char **argv) {
         comp_pointer_motion(100, 50);
         WAIT_FOR(ptr.x == 80 && ptr.y == 40);
         CHECK(ptr.x == 80 && ptr.y == 40, "zoom: pointer at %g,%g", ptr.x, ptr.y);
-        /* 0 fits about 1280x720: on this output, its pixels. */
-        comp_set_desktop_zoom(0);
-        WAIT_FOR(configure.width == 800);
-        CHECK(out.width == 800 && configure.width == 800 && configure.height == 600, "fitting zoom: configure %dx%d",
-              configure.width, configure.height);
-        /* A portrait output fits about 720x1280. */
+        /* Turned to portrait, the zoom stays. */
+        comp_set_desktop_zoom(1.5);
         comp_resize(1080, 2400, 2);
         WAIT_FOR(configure.width == 720);
         CHECK(out.width == 720 && out.height == 1600 && configure.width == 720 && configure.height == 1600,
-              "portrait fitting zoom: output %dx%d, configure %dx%d", out.width, out.height, configure.width,
+              "portrait zoom: output %dx%d, configure %dx%d", out.width, out.height, configure.width,
               configure.height);
+        comp_set_desktop_zoom(1);
         comp_resize(800, 600, 2);
         WAIT_FOR(configure.width == 800);
         wl_display_disconnect(nested);

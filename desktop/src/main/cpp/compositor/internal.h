@@ -85,6 +85,7 @@ COMP_HIDDEN extern struct comp g_comp;
 COMP_HIDDEN void comp_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 COMP_HIDDEN uint32_t comp_now_ms(void);
 COMP_HIDDEN void comp_schedule_render(void);
+COMP_HIDDEN int comp_is_desktop_client(struct wl_client *client);
 /* Surface units of the output in its pixels, rounded. */
 COMP_HIDDEN int comp_pixels(double units);
 

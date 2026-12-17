@@ -46,11 +46,11 @@ object Compositor {
     }
 
     /**
-     * How many screen pixels each of the desktop's is, while one runs: 1, or more for a desktop that cannot scale
-     * itself, which then draws fewer; null for one that fits about 1280x720.
+     * How many screen pixels each of the desktop's units is, while one runs. A desktop drawing at a higher whole scale
+     * (KWin's own) is scaled down to it, sharp.
      */
-    fun setDesktopZoom(zoom: Float?) {
-        if (running) nativeSetDesktopZoom(zoom ?: 0f)
+    fun setDesktopZoom(zoom: Float) {
+        if (running) nativeSetDesktopZoom(zoom)
     }
 
     fun pointerMotion(x: Float, y: Float) {

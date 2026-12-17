@@ -12,6 +12,7 @@ import io.github.xlulx.pagurus.desktop.DesktopInput
 import io.github.xlulx.pagurus.runtime.DesktopBridge
 import io.github.xlulx.pagurus.ui.DESKTOP_SCALES
 import io.github.xlulx.pagurus.ui.DesktopController
+import io.github.xlulx.pagurus.ui.desktopAutoZoom
 import java.io.File
 
 /** The experimental desktop, in this build. */
@@ -39,7 +40,12 @@ object DesktopEntry {
 
     private fun readyFile(context: Context) = File(DesktopBridge.runtimeDir(context.filesDir), DesktopBridge.READY)
 
-    fun zoom(zoom: Float?) = Compositor.setDesktopZoom(zoom)
+    fun zoom(zoom: Float) = Compositor.setDesktopZoom(zoom)
+
+    fun autoZoom(context: Context, mobileShell: Boolean): Float {
+        val metrics = context.resources.displayMetrics
+        return desktopAutoZoom(mobileShell, metrics.density, metrics.widthPixels, metrics.heightPixels)
+    }
 
     fun show(context: Context) {
         DesktopActivity.host = AppHost(DesktopController.get(context))

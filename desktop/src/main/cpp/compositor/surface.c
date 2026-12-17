@@ -250,6 +250,8 @@ static void take_buffer(struct surface *s, struct wl_resource *buffer) {
 
 static void apply_state(struct surface *s) {
     struct surface_state *st = &s->pending;
+    /* KWin's nested output takes a new scale without a new buffer size: it sizes its buffer on the next configure. */
+    int rescaled = st->scale_set && st->scale != s->scale && s->xdg_toplevel && s->initial_commit;
     if (st->scale_set) s->scale = st->scale;
     if (st->src_set) memcpy(s->src, st->src, sizeof(s->src));
     if (st->dst_set) memcpy(s->dst, st->dst, sizeof(s->dst));
@@ -276,6 +278,7 @@ static void apply_state(struct surface *s) {
         child->sub_pending = 0;
     }
     if (s->role == ROLE_TOPLEVEL && s->xdg_toplevel) set_mapped(s, s->has_content);
+    if (rescaled) send_toplevel_configure(s);
     comp_schedule_render();
 }
 
