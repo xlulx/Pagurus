@@ -11,7 +11,9 @@ object DesktopEntry {
 
     fun shellReady(context: Context): Boolean = false
 
-    fun zoom(zoom: Float?) = Unit
+    fun zoom(zoom: Float) = Unit
+
+    fun autoZoom(context: Context, mobileShell: Boolean): Float = 1f
 
     fun show(context: Context) = Unit
 

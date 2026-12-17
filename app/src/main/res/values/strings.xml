@@ -101,7 +101,7 @@
     <string name="desktop_stop_install">Stop installing</string>
     <string name="desktop_settings">Desktop settings</string>
     <string name="desktop_scale">Scale</string>
-    <string name="desktop_scale_hint">How big windows and text are. Auto fits about 1280×720 on the screen.</string>
+    <string name="desktop_scale_hint">How big windows and text are. Auto: as big as the phone\'s own text on the mobile shell, about 1280×720 on the desktop one.</string>
     <string name="desktop_scale_auto">Auto</string>
     <string name="desktop_reset">Default settings</string>
     <string name="desktop_reset_hint">Puts the panel, theme and window settings back. The old ones are kept as .bak files.</string>
