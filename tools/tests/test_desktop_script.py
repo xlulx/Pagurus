@@ -442,7 +442,8 @@ class DesktopScriptTest(unittest.TestCase):
 
     def test_the_session_starts_the_kept_shell_with_kwin_s_settings(self):
         self.fake("startplasma-wayland",
-                  'echo "plasma $PLASMA_DEFAULT_SHELL $KWIN_WAYLAND_NO_PERMISSION_CHECKS" >> "$LOG"')
+                  'echo "plasma $PLASMA_DEFAULT_SHELL $KWIN_WAYLAND_NO_PERMISSION_CHECKS" >> "$LOG"\n'
+                  'echo "qt quick [$QT_QUICK_BACKEND] gl $LIBGL_ALWAYS_SOFTWARE" >> "$LOG"')
         (self.home / ".config/pagurus").mkdir(parents=True)
         (self.home / ".config/pagurus/desktop-shell").write_text("desktop\n")
         output = self.home / ".config/kwinoutputconfig.json"
@@ -454,6 +455,8 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertIn("--key convergenceModeEnabled --notify true", self.configured())
         self.assertIn("envmanager phone:handset\n", self.logged())
         self.assertIn("plasma org.kde.plasma.desktop 1\n", self.logged())
+        # Qt Quick's software backend draws no layers, such as the mobile home screen's icons.
+        self.assertIn("qt quick [] gl 1\n", self.logged())
         self.assertFalse(output.exists())
         self.assertEqual(kwinrc.read_text(), "[Wayland]\nVirtualKeyboardEnabled=true\n")
         input_method = self.home / ".local/share/pagurus/pagurus-input.desktop"

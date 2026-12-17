@@ -33,7 +33,8 @@ PACKAGES=(
   plasma-mobile plasma-desktop kwin-wayland dbus-x11 qt6-wayland libkf6config-bin
   qml6-module-org-kde-kirigamiaddons-formcard qml6-module-org-kde-kirigamiaddons-components
   qml6-module-org-kde-kirigamiaddons-delegates
-  libkscreen-bin konsole dolphin systemsettings breeze-gtk-theme breeze-cursor-theme fonts-noto-core
+  libkscreen-bin libegl-mesa0 libgl1-mesa-dri
+  konsole dolphin systemsettings breeze-gtk-theme breeze-cursor-theme fonts-noto-core
 )
 # The desktop Pagurus installed before Plasma (labwc and LXQt), without what
 # Plasma uses too.
@@ -468,8 +469,10 @@ session() {
   export XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=6
   export QT_QPA_PLATFORMTHEME=KDE QT_QUICK_CONTROLS_STYLE=org.kde.breeze
   export QT_ENABLE_GLYPH_CACHE_WORKAROUND=1 PLASMA_INTEGRATION_USE_PORTAL=1
-  # No GPU: KWin and Qt Quick draw in software.
-  export KWIN_COMPOSE=Q QT_QUICK_BACKEND=software LIBGL_ALWAYS_SOFTWARE=1
+  # No GPU: KWin draws in software, and Qt Quick with OpenGL on Mesa's llvmpipe,
+  # as its software backend skips layers and effects, such as the mobile home
+  # screen's icons.
+  export KWIN_COMPOSE=Q LIBGL_ALWAYS_SOFTWARE=1
   # KWin gives the shell its task list only once it finds the shell's program,
   # which it cannot always under proot. All programs here are the user's alike.
   export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1
