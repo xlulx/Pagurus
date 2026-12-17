@@ -3,6 +3,7 @@ package io.github.xlulx.pagurus
 import io.github.xlulx.pagurus.ui.DesktopCommandResult
 import io.github.xlulx.pagurus.ui.DesktopController
 import io.github.xlulx.pagurus.ui.DesktopMessages
+import io.github.xlulx.pagurus.ui.DesktopReport
 import io.github.xlulx.pagurus.ui.DesktopRun
 import io.github.xlulx.pagurus.ui.DesktopSession
 import io.github.xlulx.pagurus.ui.DesktopStatus
@@ -31,18 +32,20 @@ import kotlin.concurrent.thread
 
 class DesktopControllerTest {
     private val commands = mutableListOf<List<String>>()
-    private var status = "installed auto"
+    private var status = "installed auto mobile"
     private var statusExit: Int? = 0
     private var prepared = true
     private var preparing: () -> Unit = {}
     private var reading: () -> Unit = {}
     private var launches = 0
-    private var shows = 0
+    @Volatile private var shows = 0
     private var starts = 0
     private var process = FakeProcess()
     private val session = DesktopSession()
     private var installs = 0
     private var shellFails = false
+    @Volatile private var shellUp = true
+    private val prepares = mutableListOf<Boolean>()
     private val zooms = mutableListOf<Float?>()
 
     private fun controller(launch: () -> Process = { process }) = DesktopController(
@@ -59,7 +62,8 @@ class DesktopControllerTest {
         },
         startInstall = { installs++; process },
         launch = { launches++; launch() },
-        prepare = { preparing(); prepared },
+        prepare = { prepares += it; preparing(); prepared },
+        shellReady = { shellUp },
         show = { shows++ },
         zoom = { zooms += it },
         messages = DesktopMessages(
@@ -71,12 +75,15 @@ class DesktopControllerTest {
         ),
         session = session,
         io = Dispatchers.Unconfined,
+        shellPollMs = 5,
     ).also { it.starting = { starts++ } }
 
     @Test
     fun `reads the status`() {
-        assertEquals(true to 1.5f, parseDesktopStatus("installed 1.5\n"))
-        assertEquals(false to null, parseDesktopStatus("missing auto"))
+        assertEquals(DesktopReport(true, 1.5f, mobileShell = true), parseDesktopStatus("installed 1.5 mobile\n"))
+        assertEquals(DesktopReport(false, null, mobileShell = false), parseDesktopStatus("missing auto desktop"))
+        assertNull(parseDesktopStatus("installed auto"))
+        assertNull(parseDesktopStatus("installed auto plasma"))
         assertNull(parseDesktopStatus("bash: pagurus-desktop: not found"))
     }
 
@@ -89,7 +96,7 @@ class DesktopControllerTest {
 
     @Test
     fun `the screen is zoomed to the scale on opening and when it is chosen`() {
-        status = "installed 1.5"
+        status = "installed 1.5 mobile"
         val desktop = controller()
         desktop.refresh()
         desktop.open()
@@ -100,19 +107,26 @@ class DesktopControllerTest {
     }
 
     @Test
-    fun `switching the shell runs in Linux and says why it failed`() {
+    fun `switching the shell runs in Linux, keeps the new shell and says why it failed`() {
         val desktop = controller()
-        desktop.switchShell()
+        var switched = 0
+        desktop.refresh()
+        assertTrue(desktop.state.mobileShell)
+        desktop.switchShell { switched++ }
         assertEquals(listOf(listOf("shell", "toggle")), commands.filter { it.first() == "shell" })
         assertEquals(null, desktop.state.message)
+        assertFalse(desktop.state.mobileShell)
+        assertEquals(1, switched)
         shellFails = true
-        desktop.switchShell()
+        desktop.switchShell { switched++ }
         assertEquals("the desktop did not answer", desktop.state.message)
+        assertFalse(desktop.state.mobileShell)
+        assertEquals(1, switched)
     }
 
     @Test
     fun `refresh shows whether it is installed`() {
-        status = "missing 2"
+        status = "missing 2 mobile"
         val desktop = controller()
         assertNull(desktop.state.status)
         desktop.refresh()
@@ -136,7 +150,7 @@ class DesktopControllerTest {
     @Test
     fun `a failed scale reads back the saved value and keeps the error`() {
         val desktop = controller()
-        status = "installed 1.5"
+        status = "installed 1.5 mobile"
         desktop.scale(3f)
         assertEquals(1.5f, desktop.state.scale)
         assertEquals("no scale", desktop.state.message)
@@ -158,7 +172,7 @@ class DesktopControllerTest {
         assertEquals("bash: pagurus-desktop: not found", desktop.state.message)
         assertFalse(desktop.state.busy)
 
-        status = "installed auto"
+        status = "installed auto mobile"
         desktop.refresh()
         assertEquals(DesktopStatus.INSTALLED, desktop.state.status)
         assertNull(desktop.state.message)
@@ -225,17 +239,43 @@ class DesktopControllerTest {
     }
 
     @Test
-    fun `the shell is starting while it runs and has not said it is up`() {
-        val ready = File.createTempFile("ready", null).apply { delete() }
-        assertFalse(session.shellStarting(ready))
-        controller().open()
-        assertTrue(session.shellStarting(ready))
-        ready.writeText("wayland-1\n")
-        assertFalse(session.shellStarting(ready))
-        ready.delete()
+    fun `its screen opens once the shell is up, loading until then`() {
+        shellUp = false
+        val desktop = controller()
+        desktop.refresh()
+        desktop.open()
+        assertEquals(listOf(true), prepares)
+        assertTrue(desktop.state.loading)
+        assertTrue(desktop.state.busy)
+        assertEquals(0, shows)
+        shellUp = true
+        waitUntil { shows == 1 }
+        waitUntil { !desktop.state.loading && !desktop.state.busy }
         process.exit(0)
-        waitUntil { session.run.value == DesktopRun.STOPPED }
-        assertFalse(session.shellStarting(ready))
+    }
+
+    @Test
+    fun `stopped while loading, its screen does not open`() {
+        shellUp = false
+        val desktop = controller()
+        desktop.open()
+        assertTrue(desktop.state.loading)
+        desktop.stop()
+        process.exit(0)
+        waitUntil { !desktop.state.loading && !desktop.state.busy }
+        shellUp = true
+        Thread.sleep(50)
+        assertEquals(0, shows)
+    }
+
+    @Test
+    fun `the compositor starts for the kept shell`() {
+        status = "installed auto desktop"
+        val desktop = controller()
+        desktop.refresh()
+        desktop.open()
+        assertEquals(listOf(false), prepares)
+        process.exit(0)
     }
 
     @Test
@@ -319,7 +359,7 @@ class DesktopControllerTest {
 
     @Test
     fun `the scale chosen last wins, even the kept one`() {
-        status = "installed 1"
+        status = "installed 1 mobile"
         val desktop = controller()
         desktop.refresh()
         reading = {
@@ -336,7 +376,7 @@ class DesktopControllerTest {
 
     @Test
     fun `Auto chosen during other work is a choice too`() {
-        status = "installed 1"
+        status = "installed 1 mobile"
         val desktop = controller()
         desktop.refresh()
         reading = {
@@ -367,10 +407,10 @@ class DesktopControllerTest {
 
     @Test
     fun `installs in the background with its progress, then reads the status`() {
-        status = "missing auto"
+        status = "missing auto mobile"
         val desktop = controller()
         desktop.refresh()
-        status = "installed auto"
+        status = "installed auto mobile"
         process.print("progress 0\nprogress 40\nUnpacking\n")
         val installing = thread { desktop.install() }
         waitUntil { desktop.state.installProgress == 40 }
@@ -391,7 +431,7 @@ class DesktopControllerTest {
 
     @Test
     fun `a failed install says why and offers it again`() {
-        status = "missing auto"
+        status = "missing auto mobile"
         val desktop = controller()
         desktop.refresh()
         process.print("progress 10\nE: Unable to fetch some archives\n")
@@ -405,7 +445,7 @@ class DesktopControllerTest {
 
     @Test
     fun `an install keeps its progress while Linux files change, then says why it failed`() {
-        status = "missing auto"
+        status = "missing auto mobile"
         val desktop = controller()
         desktop.refresh()
         process.print("progress 20\n")
@@ -423,7 +463,7 @@ class DesktopControllerTest {
 
     @Test
     fun `Exit stops a running install, and that is no failure to show`() {
-        status = "missing auto"
+        status = "missing auto mobile"
         val desktop = controller()
         desktop.refresh()
         process.print("progress 20\n")
@@ -444,7 +484,7 @@ class DesktopControllerTest {
 
     @Test
     fun `the tab's Stop ends an install as Exit does`() {
-        status = "missing auto"
+        status = "missing auto mobile"
         val desktop = controller()
         desktop.refresh()
         process.print("progress 20\n")

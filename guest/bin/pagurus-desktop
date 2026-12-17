@@ -14,7 +14,8 @@
 #   pagurus-desktop scale FACTOR|auto
 #                             keep the desktop's scale, which the app sets
 #                             (auto: one that fits about 1280x720)
-#   pagurus-desktop status    print installed or missing, and the kept scale
+#   pagurus-desktop status    print installed or missing, the kept scale and
+#                             the kept shell (mobile or desktop)
 #   pagurus-desktop shell [mobile|desktop|toggle]
 #                             keep Plasma's shell and switch the running
 #                             desktop to it
@@ -37,7 +38,7 @@ OLD_PACKAGES=(labwc swaybg wlr-randr lxqt-panel lxqt-qtplugin lxqt-themes pcmanf
 SETTINGS=(
   autostart/org.kde.plasmashell.desktop autostart/powerdevil.desktop kdeglobals plasmarc
   plasma-org.kde.plasma.desktop-appletsrc plasma-org.kde.plasma.mobileshell-appletsrc plasmashellrc
-  plasmamobilerc kwinrc gtk-3.0/settings.ini gtk-4.0/settings.ini glib-2.0/settings/keyfile
+  plasmamobilerc kwinrc ksplashrc gtk-3.0/settings.ini gtk-4.0/settings.ini glib-2.0/settings/keyfile
 )
 # Where the running desktop takes the shell to switch to.
 SHELL_FIFO=pagurus-desktop.shell
@@ -308,6 +309,10 @@ EOF
   # Android locks the phone; a lock screen here has no password to take.
   kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock false
   kwriteconfig6 --file kscreenlockerrc --group Daemon --key LockOnResume false
+  # The app says it is loading until the shell is up; Plasma's splash would
+  # cover the screen until a startup that never finishes under proot gives up.
+  kwriteconfig6 --file ksplashrc --group KSplash --key Engine none
+  kwriteconfig6 --file ksplashrc --group KSplash --key Theme None
 }
 
 current_shell() {
@@ -529,7 +534,7 @@ scale() {
 status() {
   local state=installed
   [[ -n $(missing_packages) ]] && state=missing
-  printf '%s %s\n' "$state" "$(cat "$kept_scale" 2>/dev/null || echo auto)"
+  printf '%s %s %s\n' "$state" "$(cat "$kept_scale" 2>/dev/null || echo auto)" "$(current_shell)"
 }
 
 install_desktop() {

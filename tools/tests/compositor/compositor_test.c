@@ -572,6 +572,14 @@ int main(int argc, char **argv) {
         WAIT_FOR(configure.width == 800);
         CHECK(out.width == 800 && configure.width == 800 && configure.height == 600, "fitting zoom: configure %dx%d",
               configure.width, configure.height);
+        /* A portrait output fits about 720x1280. */
+        comp_resize(1080, 2400, 2);
+        WAIT_FOR(configure.width == 720);
+        CHECK(out.width == 720 && out.height == 1600 && configure.width == 720 && configure.height == 1600,
+              "portrait fitting zoom: output %dx%d, configure %dx%d", out.width, out.height, configure.width,
+              configure.height);
+        comp_resize(800, 600, 2);
+        WAIT_FOR(configure.width == 800);
         wl_display_disconnect(nested);
         WAIT_FOR(out.scale == 2 && configure.width == 400);
         CHECK(out.scale == 2 && configure.width == 400 && configure.height == 300,

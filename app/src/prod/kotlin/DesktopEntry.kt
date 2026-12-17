@@ -7,7 +7,9 @@ import java.io.File
 object DesktopEntry {
     val available = false
 
-    fun startCompositor(context: Context): Boolean = false
+    fun startCompositor(context: Context, mobileShell: Boolean): Boolean = false
+
+    fun shellReady(context: Context): Boolean = false
 
     fun zoom(zoom: Float?) = Unit
 

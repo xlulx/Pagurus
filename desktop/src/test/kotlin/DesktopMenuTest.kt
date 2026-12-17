@@ -1,5 +1,6 @@
 package io.github.xlulx.pagurus.desktop
 
+import android.content.pm.ActivityInfo
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -18,15 +19,18 @@ class DesktopMenuTest {
     private val done = mutableListOf<String>()
     private val menu = DesktopMenu(
         RuntimeEnvironment.getApplication(),
-        DesktopMenuActions(keyboard = { done += "keyboard" }, scale = { done += "scale $it" }, leave = { done += "leave" }),
+        DesktopMenuActions(keyboard = { done += "keyboard" }, scale = { done += "scale $it" }, leave = { done += "leave" },
+            shellSwitched = { done += "switched" }),
     )
 
     private val host = object : DesktopHost {
         override val scales = listOf(null, 1f, 2f)
         override val scale: Float? = 1f
         override fun setScale(scale: Float?) = Unit
-        override fun switchShell() {
-            done += "shell"
+        override val mobileShell = true
+        override fun switchShell(done: () -> Unit) {
+            this@DesktopMenuTest.done += "shell"
+            done()
         }
     }
 
@@ -72,11 +76,17 @@ class DesktopMenuTest {
     }
 
     @Test
-    fun `switching the shell closes the menu`() {
+    fun `switching the shell closes the menu and says when it has switched`() {
         menu.open(host, keyboard = false)
         clickItem("Mobile / Desktop")
         assertFalse(menu.opened)
-        assertEquals(listOf("shell"), done)
+        assertEquals(listOf("shell", "switched"), done)
+    }
+
+    @Test
+    fun `the mobile shell turns with the phone and the desktop one stays landscape`() {
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_FULL_USER, desktopOrientation(mobileShell = true))
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, desktopOrientation(mobileShell = false))
     }
 
     @Test
@@ -104,7 +114,8 @@ class DesktopMenuTest {
             override val scales = listOf(null, 1f, 2f)
             override val scale get() = current
             override fun setScale(scale: Float?) = Unit
-            override fun switchShell() = Unit
+            override val mobileShell = true
+            override fun switchShell(done: () -> Unit) = Unit
         }
         menu.open(changing, keyboard = true)
         current = 1f

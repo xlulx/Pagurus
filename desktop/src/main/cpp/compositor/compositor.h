@@ -49,7 +49,7 @@ void comp_stop(void);
 void comp_resize(int width, int height, int scale);
 /* While a client of the desktop socket is connected, each of its pixels is zoom output pixels: it draws fewer, and
  * at the size it is made for, as KWin's software drawing only does at its scale 1. 0: a zoom that fits about
- * 1280x720 on the output, in quarters. 1 at first. */
+ * 1280x720 on the output (720x1280 on a portrait one), in quarters. 1 at first. */
 void comp_set_desktop_zoom(double zoom);
 /* The renderer's window came or changed: draw again. */
 void comp_redraw(void);

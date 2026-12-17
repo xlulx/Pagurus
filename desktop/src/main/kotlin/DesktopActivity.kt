@@ -5,10 +5,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.Display
-import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -21,8 +18,6 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
 
 /**
@@ -34,8 +29,6 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
     private var surfaceView: SurfaceView? = null
     private var keyboard: DesktopKeyboard? = null
     private var menu: DesktopMenu? = null
-    private var loading: View? = null
-    private val handler = Handler(Looper.getMainLooper())
 
     private var textFieldListener: ((TextField?) -> Unit)? = null
 
@@ -51,6 +44,7 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        host?.let { requestedOrientation = desktopOrientation(it.mobileShell) }
         scale = DesktopInput.scale(resources.displayMetrics.density)
         val metrics = resources.displayMetrics
         val refreshMhz = (currentDisplay().refreshRate * 1000).toInt()
@@ -80,7 +74,7 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         Compositor.textFieldListener = listener
         keyboard.textFieldChanged(Compositor.textField)
         val menu = DesktopMenu(this, DesktopMenuActions(keyboard = keyboard::toggle, scale = { host?.setScale(it) },
-            leave = ::finish))
+            leave = ::finish, shellSwitched = ::shellSwitched))
         this.menu = menu
         frame.setOnApplyWindowInsetsListener { v, insets ->
             val safe = safeInsets(insets)
@@ -91,12 +85,8 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         // The menu covers the whole screen, the safe area's padding aside.
         val root = FrameLayout(this)
         root.addView(frame)
-        val loading = loadingView()
-        this.loading = loading
-        root.addView(loading)
         root.addView(menu)
         setContentView(root)
-        watchStart()
         // The desktop slides up under the keyboard itself (pan) rather than Android moving the window. Before 11 only
         // the visible frame tells where the keyboard is, and only when the window may pan: the keyboard's view is at
         // the top, so it never has to.
@@ -111,34 +101,8 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
         if (Compositor.textFieldListener === textFieldListener) Compositor.textFieldListener = null
         super.onDestroy()
-    }
-
-    /** Over the desktop's screen, black until its shell draws, while the host says it is starting. */
-    private fun loadingView(): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER
-        setBackgroundColor(Color.BLACK)
-        isClickable = true
-        visibility = if (host?.starting == true) View.VISIBLE else View.GONE
-        addView(ProgressBar(this@DesktopActivity))
-        addView(TextView(this@DesktopActivity).apply {
-            setText(R.string.desktop_starting)
-            setTextColor(Color.WHITE)
-            setPadding(0, (16 * resources.displayMetrics.density).toInt(), 0, 0)
-        })
-    }
-
-    private fun watchStart() {
-        val view = loading ?: return
-        if (host?.starting == true) {
-            view.visibility = View.VISIBLE
-            handler.postDelayed(::watchStart, START_POLL_MS)
-        } else {
-            view.visibility = View.GONE
-        }
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {}
@@ -338,9 +302,12 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    companion object {
-        private const val START_POLL_MS = 250L
+    private fun shellSwitched() {
+        val host = host ?: return
+        if (!isDestroyed) requestedOrientation = desktopOrientation(host.mobileShell)
+    }
 
+    companion object {
         /** Set by the app: what the menu changes there. */
         @Volatile
         var host: DesktopHost? = null

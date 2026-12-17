@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,7 +23,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -120,9 +120,6 @@ class DesktopSession {
         }
     }
 
-    /** Whether it runs but has not said yet that its shell is up, with [ready] (DesktopBridge.READY). */
-    fun shellStarting(ready: File): Boolean = _run.value == DesktopRun.RUNNING && !ready.exists()
-
     /** Asks it to stop; [run] says when it has. */
     @Synchronized
     fun stop() {
@@ -181,16 +178,28 @@ class DesktopSession {
 data class DesktopCommandResult(val exit: Int?, val output: String)
 
 /** `pagurus-desktop status`: whether it is installed, and the kept scale. Null if it is not that. */
-internal fun parseDesktopStatus(output: String): Pair<Boolean, Float?>? {
+/** What `pagurus-desktop status` says. [scale] null: fitted to the screen. */
+internal data class DesktopReport(val installed: Boolean, val scale: Float?, val mobileShell: Boolean)
+
+internal fun parseDesktopStatus(output: String): DesktopReport? {
     val words = output.trim().lines().lastOrNull()?.split(' ') ?: return null
-    if (words.size != 2) return null
+    if (words.size != 3) return null
     val installed = when (words[0]) {
         "installed" -> true
         "missing" -> false
         else -> return null
     }
-    return installed to words[1].toFloatOrNull()
+    val mobile = parseDesktopShell(words[2]) ?: return null
+    return DesktopReport(installed, words[1].toFloatOrNull(), mobile)
 }
+
+/** true for the mobile shell, false for the desktop one. */
+internal fun parseDesktopShell(word: String): Boolean? =
+    when (word.trim()) {
+        "mobile" -> true
+        "desktop" -> false
+        else -> null
+    }
 
 internal fun desktopScaleArgument(scale: Float?): String =
     when {
@@ -202,21 +211,23 @@ internal fun desktopScaleArgument(scale: Float?): String =
 /**
  * The Desktop tab. Whether the desktop runs comes from [session] alone; Linux says whether it is installed.
  * [command] runs `pagurus-desktop` with arguments, [startInstall] starts `pagurus-desktop install --yes --progress`,
- * [launch] starts `pagurus-desktop run`, [prepare] starts the
- * compositor it draws on, [zoom] sets the scale there (KWin draws at scale 1, see Compositor.setDesktopZoom) and
- * [show] puts it on screen.
+ * [launch] starts `pagurus-desktop run`, [prepare] starts the compositor it draws on (for the mobile shell or not),
+ * [zoom] sets the scale there (KWin draws at scale 1, see Compositor.setDesktopZoom), [shellReady] says whether its
+ * shell is up and [show] puts it on screen.
  */
 class DesktopController(
     private val scope: CoroutineScope,
     private val command: (args: List<String>, timeoutSeconds: Long) -> DesktopCommandResult,
     private val startInstall: () -> Process,
     private val launch: () -> Process,
-    private val prepare: () -> Boolean,
+    private val prepare: (mobileShell: Boolean) -> Boolean,
+    private val shellReady: () -> Boolean,
     private val show: () -> Unit,
     private val zoom: (Float?) -> Unit = {},
     private val messages: DesktopMessages,
     private val session: DesktopSession = DesktopSession.shared,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val shellPollMs: Long = 250,
 ) {
     var state by mutableStateOf(DesktopUiState())
         private set
@@ -285,10 +296,10 @@ class DesktopController(
 
     private suspend fun startScreen(standalone: Boolean, stops: Long) {
         if (session.run.value == DesktopRun.RUNNING) {
-            show()
+            if (awaitShell(stops)) show()
             return
         }
-        if (!withContext(io) { prepare() }) {
+        if (!withContext(io) { prepare(state.mobileShell) }) {
             state = state.copy(message = messages.failed)
             return
         }
@@ -310,7 +321,21 @@ class DesktopController(
             DesktopSession.Start.STOPPED_SINCE -> return
             DesktopSession.Start.STARTED, DesktopSession.Start.ALREADY_RUNNING -> Unit
         }
-        if (session.stops == stops) show()
+        if (awaitShell(stops)) show()
+    }
+
+    /** Shown as loading until the shell is up; false if the desktop stopped first. */
+    private suspend fun awaitShell(stops: Long): Boolean {
+        state = state.copy(loading = true)
+        try {
+            while (session.run.value == DesktopRun.RUNNING && session.stops == stops) {
+                if (withContext(io) { shellReady() }) return true
+                delay(shellPollMs)
+            }
+            return false
+        } finally {
+            state = state.copy(loading = false)
+        }
     }
 
     fun stop() = session.stop()
@@ -387,12 +412,18 @@ class DesktopController(
     }
 
     /** Plasma's shell, mobile or desktop, switched over on the running desktop. */
-    fun switchShell() = work {
+    /** [done] runs once it has switched, with [DesktopUiState.mobileShell] updated. */
+    fun switchShell(done: () -> Unit = {}) = work {
         val before = revision
         val result = execute(listOf("shell", "toggle"))
-        if (revision == before && result.exit != 0) {
+        if (revision != before) return@work
+        val mobile = if (result.exit == 0) parseDesktopShell(result.output.trim().lines().last()) else null
+        if (mobile == null) {
             state = state.copy(message = result.output.trim().ifEmpty { null })
+            return@work
         }
+        state = state.copy(mobileShell = mobile)
+        done()
     }
 
     fun reset() = work {
@@ -407,13 +438,13 @@ class DesktopController(
         if (revision != before) return
         val parsed = if (result.exit == 0) parseDesktopStatus(result.output) else null
         val recovered = installation == DesktopStatus.UNREADABLE
-        installation = when (parsed?.first) {
+        installation = when (parsed?.installed) {
             true -> DesktopStatus.INSTALLED
             false -> DesktopStatus.NOT_INSTALLED
             null -> DesktopStatus.UNREADABLE
         }
         state = if (parsed != null) {
-            state.copy(scale = parsed.second, message = if (recovered) null else state.message)
+            state.copy(scale = parsed.scale, mobileShell = parsed.mobileShell, message = if (recovered) null else state.message)
         } else {
             state.copy(message = result.output.trim().lines().lastOrNull()?.ifBlank { null })
         }
@@ -489,7 +520,8 @@ class DesktopController(
                 command = { args, seconds -> runDesktopScript(linux, args, seconds) },
                 startInstall = { linux.environment.start(listOf(DESKTOP_SCRIPT, "install", "--yes", "--progress"), desktop = true) },
                 launch = { linux.environment.start(listOf(DESKTOP_SCRIPT, "run"), desktop = true) },
-                prepare = { DesktopEntry.startCompositor(context) },
+                prepare = { DesktopEntry.startCompositor(context, mobileShell = it) },
+                shellReady = { DesktopEntry.shellReady(context) },
                 show = { DesktopEntry.show(context) },
                 zoom = DesktopEntry::zoom,
                 messages = DesktopMessages(

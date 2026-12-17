@@ -98,10 +98,11 @@ static void bind_output(struct wl_client *c, void *data, uint32_t version, uint3
     output_send_state(r);
 }
 
-/* About 1280x720 on the output, in quarters, at least 1. */
+/* About 1280x720 on the output, or 720x1280 on a portrait one, in quarters, at least 1. */
 static double fitting_zoom(int width, int height) {
-    double zoom = width / 1280.0;
-    if (height / 720.0 < zoom) zoom = height / 720.0;
+    int longer = width > height ? width : height, shorter = width > height ? height : width;
+    double zoom = longer / 1280.0;
+    if (shorter / 720.0 < zoom) zoom = shorter / 720.0;
     zoom = (int)(zoom * 4 + 0.5) / 4.0;
     return zoom < 1 ? 1 : zoom;
 }

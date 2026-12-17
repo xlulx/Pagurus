@@ -104,6 +104,8 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertIn("Hidden=true", (config / "autostart/powerdevil.desktop").read_text())
         self.assertIn("--group InitialStart --key wizardRun true", self.configured())
         self.assertIn("--file kscreenlockerrc --group Daemon --key Autolock false", self.configured())
+        # The app shows loading itself: no splash over the screen.
+        self.assertIn("--file ksplashrc --group KSplash --key Engine none", self.configured())
         self.assertIn("name=breeze-dark", (config / "plasmarc").read_text())
         for gtk in ["gtk-3.0", "gtk-4.0"]:
             self.assertIn("gtk-theme-name=Breeze-Dark", (config / gtk / "settings.ini").read_text())
@@ -148,6 +150,7 @@ class DesktopScriptTest(unittest.TestCase):
             result = self.run_script("shell", "toggle")
             self.assertEqual((result.returncode, result.stdout), (0, shell + "\n"), result.stderr)
         self.assertEqual((self.home / ".config/pagurus/desktop-shell").read_text(), "desktop\n")
+        self.assertEqual(self.run_script("status").stdout, "installed auto desktop\n")
         self.assertNotEqual(self.run_script("shell", "tablet").returncode, 0)
 
     def running_desktop(self):
@@ -181,12 +184,12 @@ class DesktopScriptTest(unittest.TestCase):
     def test_a_given_scale_is_kept(self):
         result = self.run_script("scale", "2")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.run_script("status").stdout, "installed 2\n")
+        self.assertEqual(self.run_script("status").stdout, "installed 2 mobile\n")
 
     def test_auto_forgets_the_kept_scale(self):
         self.run_script("scale", "2")
         self.assertEqual(self.run_script("scale", "auto").returncode, 0)
-        self.assertEqual(self.run_script("status").stdout, "installed auto\n")
+        self.assertEqual(self.run_script("status").stdout, "installed auto mobile\n")
 
     def test_a_scale_is_a_number(self):
         result = self.run_script("scale", "big")
@@ -204,12 +207,12 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertEqual(self.run_script("scale", "1.5").returncode, 0)
         self.fake("mv", "exit 1")
         self.assertNotEqual(self.run_script("scale", "2").returncode, 0)
-        self.assertEqual(self.run_script("status").stdout, "installed 1.5\n")
+        self.assertEqual(self.run_script("status").stdout, "installed 1.5 mobile\n")
 
     def test_status(self):
-        self.assertEqual(self.run_script("status").stdout, "installed auto\n")
+        self.assertEqual(self.run_script("status").stdout, "installed auto mobile\n")
         self.fake("dpkg-query", '[[ ${@: -1} == kwin-wayland ]] || printf installed')
-        self.assertEqual(self.run_script("status").stdout, "missing auto\n")
+        self.assertEqual(self.run_script("status").stdout, "missing auto mobile\n")
 
     def test_install_does_not_start(self):
         self.fake_packages()
@@ -249,7 +252,7 @@ class DesktopScriptTest(unittest.TestCase):
         result = self.run_script("install", "--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.logged(), "")
-        self.assertEqual(self.run_script("status").stdout, "installed auto\n")
+        self.assertEqual(self.run_script("status").stdout, "installed auto mobile\n")
 
     def test_install_with_progress_asks_first_without_yes(self):
         self.fake_packages()

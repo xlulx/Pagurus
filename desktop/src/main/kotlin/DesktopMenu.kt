@@ -2,6 +2,7 @@ package io.github.xlulx.pagurus.desktop
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -23,16 +24,24 @@ interface DesktopHost {
 
     fun setScale(scale: Float?)
 
-    /** From the mobile shell to the desktop one, or back. */
-    fun switchShell()
+    /** Plasma's mobile shell, rather than its desktop one. */
+    val mobileShell: Boolean
 
-    /** While the desktop runs but its shell is not up yet: a loading screen covers its black screen. */
-    val starting: Boolean
-        get() = false
+    /** From the mobile shell to the desktop one, or back; [done] once [mobileShell] is the new one. */
+    fun switchShell(done: () -> Unit)
 }
 
+/** The mobile shell turns with the phone, as Android's rotation lock allows; the desktop one stays landscape. */
+fun desktopOrientation(mobileShell: Boolean): Int =
+    if (mobileShell) ActivityInfo.SCREEN_ORIENTATION_FULL_USER else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+
 /** What the menu's items do. */
-class DesktopMenuActions(val keyboard: () -> Unit, val scale: (Float?) -> Unit, val leave: () -> Unit)
+class DesktopMenuActions(
+    val keyboard: () -> Unit,
+    val scale: (Float?) -> Unit,
+    val leave: () -> Unit,
+    val shellSwitched: () -> Unit = {},
+)
 
 /** The desktop's menu, over it: the keyboard (when it can type), the scale (when a host is there) and leaving. */
 @SuppressLint("ViewConstructor")
@@ -61,7 +70,7 @@ class DesktopMenu(context: Context, private val actions: DesktopMenuActions) : F
         if (host != null) {
             panel.addView(item(R.drawable.ic_fit_screen, R.string.desktop_menu_scale, null))
             panel.addView(scales(host))
-            panel.addView(item(R.drawable.ic_devices, R.string.desktop_menu_shell) { close(); host.switchShell() })
+            panel.addView(item(R.drawable.ic_devices, R.string.desktop_menu_shell) { close(); host.switchShell(actions.shellSwitched) })
         }
         panel.addView(item(R.drawable.ic_logout, R.string.desktop_menu_leave) { close(); actions.leave() })
         visibility = VISIBLE

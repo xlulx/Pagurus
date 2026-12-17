@@ -85,6 +85,8 @@ static struct {
     ANativeWindow *window;
     VkSurfaceKHR surface;
     struct swapchain swap;
+    /* The window's size as Android gave it, 0 until then. */
+    int width, height;
     int rebuild;
     int failed;
 } g = {.lock = PTHREAD_MUTEX_INITIALIZER};
@@ -474,8 +476,10 @@ static int swapchain_create(void) {
             break;
         }
 
-    VkExtent2D extent = caps.currentExtent;
-    if (extent.width == UINT32_MAX) {
+    /* Not currentExtent: Android gives it in the display's natural orientation, so on a rotated display it is the
+     * window's size turned, and identity frames of that size are stretched into the window. */
+    VkExtent2D extent = {(uint32_t)g.width, (uint32_t)g.height};
+    if (!g.width || !g.height) {
         extent.width = (uint32_t)ANativeWindow_getWidth(g.window);
         extent.height = (uint32_t)ANativeWindow_getHeight(g.window);
     }
@@ -544,6 +548,14 @@ void vk_renderer_set_window(ANativeWindow *window) {
     }
     /* Also when the same window changed size. */
     g.rebuild = 1;
+    pthread_mutex_unlock(&g.lock);
+}
+
+void vk_renderer_set_size(int width, int height) {
+    pthread_mutex_lock(&g.lock);
+    if (width != g.width || height != g.height) g.rebuild = 1;
+    g.width = width;
+    g.height = height;
     pthread_mutex_unlock(&g.lock);
 }
 
