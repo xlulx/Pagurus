@@ -12,6 +12,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 /** What the desktop's menu changes in the app: the scale and Plasma's shell. */
@@ -61,8 +62,15 @@ class DesktopMenu(context: Context, private val actions: DesktopMenuActions) : F
         panel.background = rounded(PANEL, dp(20))
         panel.setPadding(dp(8), dp(8), dp(8), dp(8))
         panel.isClickable = true
-        addView(panel, LayoutParams(dp(PANEL_WIDTH_DP), LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL)
-            .apply { marginStart = dp(16) })
+        // On a short screen the panel scrolls.
+        val scroll = ScrollView(context)
+        scroll.addView(panel)
+        addView(scroll, LayoutParams(dp(PANEL_WIDTH_DP), LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL)
+            .apply {
+                marginStart = dp(16)
+                topMargin = dp(16)
+                bottomMargin = dp(16)
+            })
     }
 
     val opened: Boolean

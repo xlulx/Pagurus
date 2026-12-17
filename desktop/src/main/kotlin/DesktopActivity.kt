@@ -74,7 +74,7 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         }
         val slop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
         val held: () -> Unit = { view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
-        touchInput = TouchInput(CompositorSeat, timer, slop, pointer, held)
+        touchInput = TouchInput(seat, timer, slop, pointer, held)
             .apply { mode = touchModes.get(mobileShell) }
         view.setOnTouchListener { _, event -> onPointer(event) }
         view.setOnGenericMotionListener { _, event -> onPointer(event) }
@@ -123,6 +123,12 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         fullScreen()
     }
 
+    // A fling would go on scrolling the desktop out of sight.
+    override fun onStop() {
+        touchInput?.cancel()
+        super.onStop()
+    }
+
     override fun onDestroy() {
         if (Compositor.textFieldListener === textFieldListener) Compositor.textFieldListener = null
         leaveRequests?.stop()
@@ -149,7 +155,12 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) return super.dispatchKeyEvent(event)
         return when (DesktopInput.keyAction(event.scanCode, event.repeatCount, event.isSystem)) {
             DesktopInput.KeyAction.FORWARD -> {
-                Compositor.key(event.scanCode, event.action == KeyEvent.ACTION_DOWN)
+                val pressed = event.action == KeyEvent.ACTION_DOWN
+                if (event.scanCode == TouchInput.KEY_LEFTCTRL) {
+                    control.press(PHYSICAL, pressed)
+                } else {
+                    Compositor.key(event.scanCode, pressed)
+                }
                 true
             }
             DesktopInput.KeyAction.SWALLOW -> true
@@ -219,7 +230,9 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
 
     private fun onPointer(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            lastY = event.y
+            // A touchpad clicks where its pointer is.
+            val touchpad = touchInput?.mode == TouchMode.TOUCHPAD && !event.isFromSource(InputDevice.SOURCE_MOUSE)
+            lastY = if (touchpad && !pointer.x.isNaN()) pointer.y else event.y
             keyboard?.desktopTouched()
         }
         return if (event.isFromSource(InputDevice.SOURCE_MOUSE)) onMouse(event) else onTouch(event)
@@ -228,7 +241,11 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
     private fun onMouse(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE,
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP -> Compositor.pointerMotion(event.x, event.y)
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP -> {
+                Compositor.pointerMotion(event.x, event.y)
+                pointer.x = event.x
+                pointer.y = event.y
+            }
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
                 val button = DesktopInput.mouseButton(event.actionButton)
                 if (button != 0) Compositor.pointerButton(button, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS)
@@ -329,17 +346,23 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         touchInput?.mode = touchModes?.get(host.mobileShell) ?: return
     }
 
-    private object CompositorSeat : TouchSeat {
+    /** Left Control, held by the keyboard, a pinch or both. */
+    private val control = SharedKey(TouchInput.KEY_LEFTCTRL, Compositor::key)
+
+    private val seat = object : TouchSeat {
         override fun motion(x: Float, y: Float) = Compositor.pointerMotion(x, y)
         override fun button(button: Int, pressed: Boolean) = Compositor.pointerButton(button, pressed)
         override fun scroll(dx: Float, dy: Float, stop: Boolean) = Compositor.pointerScroll(dx, dy, stop)
         override fun wheel(vertical120: Int) = Compositor.pointerAxis(vertical120, 0)
-        override fun key(evdevCode: Int, pressed: Boolean) = Compositor.key(evdevCode, pressed)
+        override fun key(evdevCode: Int, pressed: Boolean) =
+            if (evdevCode == TouchInput.KEY_LEFTCTRL) control.press(TOUCH, pressed) else Compositor.key(evdevCode, pressed)
         override fun touch(action: Int, id: Int, x: Float, y: Float) = Compositor.touch(action, id, x, y)
     }
 
     companion object {
         private const val PREFS = "desktop"
+        private const val PHYSICAL = 0
+        private const val TOUCH = 1
 
         /** The touchpad's pointer, where it was when the desktop opens again. */
         private val pointer = TouchPointer()

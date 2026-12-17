@@ -164,6 +164,50 @@ class TouchInputTest {
     }
 
     @Test
+    fun `two fingers scroll from where they came down, even on their first move`() {
+        send(MotionEvent.ACTION_DOWN, f(0, 100, 300))
+        send(MotionEvent.ACTION_POINTER_DOWN, f(0, 100, 300), f(1, 200, 300), index = 1)
+        send(MotionEvent.ACTION_MOVE, f(0, 100, 270), f(1, 200, 270))
+        send(MotionEvent.ACTION_MOVE, f(0, 100, 250), f(1, 200, 250))
+        send(MotionEvent.ACTION_POINTER_UP, f(0, 100, 250), f(1, 200, 250), index = 1, after = 200)
+        send(MotionEvent.ACTION_UP, f(0, 100, 250))
+        assertEquals(listOf("motion 500 250", "scroll 0 30", "scroll 0 20", "scroll stop"), done)
+    }
+
+    @Test
+    fun `a two-finger touch is no tap once the finger left behind slides`() {
+        send(MotionEvent.ACTION_DOWN, f(0, 10, 10))
+        send(MotionEvent.ACTION_POINTER_DOWN, f(0, 10, 10), f(1, 50, 10), index = 1)
+        send(MotionEvent.ACTION_POINTER_UP, f(0, 10, 10), f(1, 50, 10), index = 1)
+        send(MotionEvent.ACTION_MOVE, f(0, 110, 10))
+        send(MotionEvent.ACTION_UP, f(0, 110, 10))
+        assertEquals(listOf("motion 500 250"), done)
+    }
+
+    @Test
+    fun `a quick swipe after a pause still flings`() {
+        send(MotionEvent.ACTION_DOWN, f(0, 100, 600))
+        send(MotionEvent.ACTION_POINTER_DOWN, f(0, 100, 600), f(1, 200, 600), index = 1, after = 100_000)
+        send(MotionEvent.ACTION_MOVE, f(0, 100, 500), f(1, 200, 500), after = 16)
+        send(MotionEvent.ACTION_POINTER_UP, f(0, 100, 500), f(1, 200, 500), index = 1)
+        assertEquals("scroll 0 100", done[1])
+        assertTrue(done.last(), done.last().startsWith("scroll 0 ") && done.last() != "scroll 0 0")
+    }
+
+    @Test
+    fun `a shared key is down while anything holds it`() {
+        val sent = mutableListOf<String>()
+        val key = SharedKey(29) { code, pressed -> sent += "$code $pressed" }
+        key.press(0, true)
+        key.press(1, true)
+        key.press(1, false)
+        key.press(0, false)
+        key.press(1, true)
+        key.press(1, false)
+        assertEquals(listOf("29 true", "29 false", "29 true", "29 false"), sent)
+    }
+
+    @Test
     fun `a fast scroll goes on and slows down after the fingers leave, until a touch`() {
         send(MotionEvent.ACTION_DOWN, f(0, 100, 600))
         send(MotionEvent.ACTION_POINTER_DOWN, f(0, 100, 600), f(1, 200, 600), index = 1)

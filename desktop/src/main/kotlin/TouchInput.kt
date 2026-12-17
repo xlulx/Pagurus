@@ -48,6 +48,18 @@ fun interface TouchTimer {
     fun after(millis: Long, block: () -> Unit): () -> Unit
 }
 
+/** A key [send] holds down while any of its holders (0 to 7) does. */
+class SharedKey(private val code: Int, private val send: (Int, Boolean) -> Unit) {
+    private var holders = 0
+
+    fun press(holder: Int, pressed: Boolean) {
+        val before = holders != 0
+        holders = if (pressed) holders or (1 shl holder) else holders and (1 shl holder).inv()
+        val after = holders != 0
+        if (before != after) send(code, after)
+    }
+}
+
 /** The touch mode each shell had last, kept by the app. The mobile shell starts direct, the desktop one as a touchpad. */
 class TouchModes(private val prefs: SharedPreferences) {
     fun get(mobileShell: Boolean): TouchMode {
@@ -104,20 +116,24 @@ class TouchInput(
 
     private var twoFingers = TwoFingers.NONE
 
-    /** Where two fingers were, and how far apart; NaN after a finger came or went. */
+    /** Where two fingers were; NaN after a finger came or went. */
     private var centerX = Float.NaN
     private var centerY = Float.NaN
-    private var spread = 0f
     private var travel = 0f
     private var startSpread = 0f
 
     /** The zoom's wheel steps so far, as the log of the fingers' spread. */
     private var zoomed = 0f
 
-    /** The scroll's speed in pixels a millisecond, for a fling. */
+    /** The scroll's speed in pixels a millisecond, for a fling, and when the fingers were last where they were. */
     private var speedX = 0f
     private var speedY = 0f
-    private var scrolledAt = 0L
+    private var sampled = false
+    private var sampledAt = 0L
+
+    /** Where the finger left after a two-finger tap was; moving it away makes no tap. */
+    private var restX = 0f
+    private var restY = 0f
     private var cancelFling: (() -> Unit)? = null
 
     /** The screen's size, which the touchpad's pointer stays in. */
@@ -211,13 +227,19 @@ class TouchInput(
                     seat.button(DesktopInput.BTN_LEFT, false)
                     pressed = false
                 }
-                if (twoFingers == TwoFingers.NONE) twoFingers = TwoFingers.UNDECIDED
-                centerX = Float.NaN
+                val fresh = twoFingers == TwoFingers.NONE
+                if (fresh) twoFingers = TwoFingers.UNDECIDED
+                baseline(event, fresh)
             }
             MotionEvent.ACTION_POINTER_UP -> if (!ignored) {
                 // A fling goes on from the scroll; the finger left behind moves nothing.
-                if (twoFingers == TwoFingers.SCROLL || twoFingers == TwoFingers.ZOOM) {
-                    if (twoFingers == TwoFingers.SCROLL && event.eventTime - scrolledAt <= FLING_GAP_MILLIS) {
+                if (twoFingers == TwoFingers.UNDECIDED) {
+                    val rest = if (event.actionIndex == 0) 1 else 0
+                    restX = event.getX(rest)
+                    restY = event.getY(rest)
+                    centerX = Float.NaN
+                } else if (twoFingers == TwoFingers.SCROLL || twoFingers == TwoFingers.ZOOM) {
+                    if (twoFingers == TwoFingers.SCROLL && event.eventTime - sampledAt <= FLING_GAP_MILLIS) {
                         fling()
                     } else {
                         endTwoFingers()
@@ -259,20 +281,19 @@ class TouchInput(
 
     /** They scroll, or zoom if they first move apart or together rather than along. */
     private fun twoFingersMoved(event: MotionEvent) {
-        if (event.pointerCount < 2) return
+        if (event.pointerCount < 2) {
+            if (twoFingers == TwoFingers.UNDECIDED && hypot(event.x - restX, event.y - restY) > slop) ignored = true
+            return
+        }
+        if (centerX.isNaN()) {
+            baseline(event, fresh = false)
+            return
+        }
         val x = (event.getX(0) + event.getX(1)) / 2
         val y = (event.getY(0) + event.getY(1)) / 2
         val apart = hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
-        if (centerX.isNaN()) {
-            centerX = x
-            centerY = y
-            spread = apart
-            if (twoFingers == TwoFingers.UNDECIDED) {
-                travel = 0f
-                startSpread = apart
-            }
-            return
-        }
+        val millis = (event.eventTime - sampledAt).coerceAtLeast(1)
+        sampledAt = event.eventTime
         val dx = x - centerX
         val dy = y - centerY
         if (twoFingers == TwoFingers.UNDECIDED) {
@@ -289,22 +310,35 @@ class TouchInput(
             TwoFingers.SCROLL -> {
                 // The content follows the fingers, as on Android.
                 seat.scroll(-dx, -dy, false)
-                val millis = (event.eventTime - scrolledAt).coerceAtLeast(1)
-                if (millis < FLING_GAP_MILLIS) {
+                if (sampled && millis < FLING_GAP_MILLIS) {
                     speedX = speedX * SPEED_SMOOTHING + (-dx / millis) * (1 - SPEED_SMOOTHING)
                     speedY = speedY * SPEED_SMOOTHING + (-dy / millis) * (1 - SPEED_SMOOTHING)
                 } else {
                     speedX = -dx / millis
                     speedY = -dy / millis
                 }
-                scrolledAt = event.eventTime
+                sampled = true
             }
             TwoFingers.ZOOM -> zoom(apart)
             else -> {}
         }
         centerX = x
         centerY = y
-        spread = apart
+    }
+
+    /** Where the fingers are now, which their next move goes from; [fresh] for a gesture's first two. */
+    private fun baseline(event: MotionEvent, fresh: Boolean) {
+        if (event.pointerCount < 2) return
+        centerX = (event.getX(0) + event.getX(1)) / 2
+        centerY = (event.getY(0) + event.getY(1)) / 2
+        sampledAt = event.eventTime
+        if (fresh) {
+            travel = 0f
+            startSpread = hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
+            sampled = false
+            speedX = 0f
+            speedY = 0f
+        }
     }
 
     /** A wheel step up (in) or down (out) with Control held, for each [ZOOM_STEP] the fingers' spread grows or shrinks. */
