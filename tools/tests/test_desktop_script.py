@@ -181,6 +181,23 @@ class DesktopScriptTest(unittest.TestCase):
         result = self.run_script("shell", "desktop", runtime_dir=runtime, display="wayland-0")
         self.assertEqual((result.returncode, result.stdout), (0, "desktop\n"), result.stderr)
 
+    def test_kwin_s_scale_is_kept_and_reaches_the_running_desktop(self):
+        runtime = self.running_desktop()
+        fifo = runtime / "pagurus-desktop.shell"
+        os.mkfifo(fifo)
+        reader = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, reader)
+        result = self.run_script("output-scale", "3", runtime_dir=runtime)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(os.read(reader, 100), b"scale 3\n")
+        self.assertEqual((self.home / ".config/pagurus/desktop-output-scale").read_text(), "3\n")
+
+    def test_kwin_s_scale_is_whole(self):
+        result = self.run_script("output-scale", "2.5")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not a whole scale", result.stderr)
+        self.assertFalse((self.home / ".config/pagurus/desktop-output-scale").exists())
+
     def test_a_given_scale_is_kept(self):
         result = self.run_script("scale", "2")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -447,6 +464,9 @@ class DesktopScriptTest(unittest.TestCase):
         ready = runtime / "pagurus-desktop.display"
         ready.write_text("wayland-9\n")
         wallpaper = self.home / ".local/share/pagurus/wallpaper.png"
+        (self.home / ".config/pagurus").mkdir(parents=True)
+        (self.home / ".config/pagurus/desktop-output-scale").write_text("3\n")
+        self.fake("kscreen-doctor", 'echo "kscreen-doctor $* on $WAYLAND_DISPLAY" >> "$LOG"')
         self.fake("pgrep", "exit 1")
         self.fake("plasmashell", 'echo "plasmashell $* on $WAYLAND_DISPLAY" >> "$LOG"')
         self.fake("dbus-send", f"""case $* in
@@ -464,7 +484,9 @@ echo "named $(cat "{ready}")" >> "$LOG\"""")
         server.bind(str(runtime / "wayland-1"))
         self.assertEqual(self.ended(session, timeout=30), 0)
         started = [line for line in self.logged().splitlines() if not line.startswith("envmanager")]
-        self.assertEqual(started, ["plasmashell -p org.kde.plasma.mobileshell on wayland-1", "first look",
+        # KWin takes its kept scale before the shell draws.
+        self.assertEqual(started, ["kscreen-doctor output.WL-0.scale.3 on wayland-1",
+                                   "plasmashell -p org.kde.plasma.mobileshell on wayland-1", "first look",
                                    "named wayland-1"])
         self.assertFalse(ready.exists())
 

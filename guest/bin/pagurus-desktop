@@ -13,7 +13,11 @@
 #                             ones as *.bak
 #   pagurus-desktop scale FACTOR|auto
 #                             keep the desktop's scale, which the app sets
-#                             (auto: one that fits about 1280x720)
+#                             (auto: its own choice for the shell)
+#   pagurus-desktop output-scale N
+#                             keep KWin's own scale, a whole number at or
+#                             above the app's, and set it on the running
+#                             desktop: KWin draws sharp, the app scales down
 #   pagurus-desktop status    print installed or missing, the kept scale and
 #                             the kept shell (mobile or desktop)
 #   pagurus-desktop shell [mobile|desktop|toggle]
@@ -29,7 +33,7 @@ PACKAGES=(
   plasma-mobile plasma-desktop kwin-wayland dbus-x11 qt6-wayland libkf6config-bin
   qml6-module-org-kde-kirigamiaddons-formcard qml6-module-org-kde-kirigamiaddons-components
   qml6-module-org-kde-kirigamiaddons-delegates
-  konsole dolphin systemsettings breeze-gtk-theme breeze-cursor-theme fonts-noto-core
+  libkscreen-bin konsole dolphin systemsettings breeze-gtk-theme breeze-cursor-theme fonts-noto-core
 )
 # The desktop Pagurus installed before Plasma (labwc and LXQt), without what
 # Plasma uses too.
@@ -87,6 +91,7 @@ data=${XDG_DATA_HOME:-$HOME/.local/share}
 wallpaper=$data/pagurus/wallpaper.png
 kept_scale=$config/pagurus/desktop-scale
 kept_shell=$config/pagurus/desktop-shell
+kept_output_scale=$config/pagurus/desktop-output-scale
 # KWin starts the input method this names: the app's keyboard (pagurus-input).
 input_method=$data/pagurus/pagurus-input.desktop
 
@@ -353,15 +358,16 @@ shell() {
   echo "$want"
 }
 
-# Tells the running Plasma desktop, if any, to switch its shell.
+# Tells the running Plasma desktop, if any, a shell to switch to or a scale.
 tell_desktop() {
   desktop_display >/dev/null || return 0
   local fifo=$XDG_RUNTIME_DIR/$SHELL_FIFO
   [[ -p $fifo ]] && timeout 5 bash -c 'printf "%s\n" "$1" >"$2"' _ "$1" "$fifo" ||
-    die "the desktop did not answer: it switches on its next start"
+    die "the desktop did not answer: it changes on its next start"
 }
 
-# In the session: switches the shell when asked, until the desktop ends.
+# In the session: switches the shell, or KWin's scale, when asked, until the
+# desktop ends.
 switch_shells() {
   local fifo=$XDG_RUNTIME_DIR/$SHELL_FIFO asked
   rm -f "$fifo"
@@ -370,6 +376,10 @@ switch_shells() {
     read -r -t 1 -u 4 asked || continue
     case $asked in
       mobile | desktop) ;;
+      "scale "[1-4])
+        apply_output_scale "${asked#scale }"
+        continue
+        ;;
       *) continue ;;
     esac
     shell_env "$asked"
@@ -394,10 +404,19 @@ start_shell() {
   done
   plasma_env
   export WAYLAND_DISPLAY=$name
+  apply_output_scale "$(cat "$kept_output_scale" 2>/dev/null || echo 1)"
   switch_shells &
   plasmashell -p "$PLASMA_DEFAULT_SHELL" </dev/null &
   first_look
   printf '%s\n' "$WAYLAND_DISPLAY" >"$XDG_RUNTIME_DIR/$READY"
+}
+
+# KWin's scale for its output (WL-0, its only one), from the session. It draws
+# that many pixels per unit, and the app scales them to the screen.
+apply_output_scale() {
+  [[ $1 =~ ^[1-4]$ ]] || return 0
+  kscreen-doctor "output.WL-0.scale.$1" >/dev/null 2>&1 ||
+    echo "pagurus-desktop: KWin's scale could not be set to $1"
 }
 
 # What Plasma's startup set for the session (its menu, for one: without it the
@@ -458,8 +477,8 @@ session() {
   local log=${XDG_CACHE_HOME:-$HOME/.cache}/pagurus-desktop.log
   mkdir -p "$(dirname "$log")" && : >"$log"
   exec >>"$log" 2>&1
-  # KWin draws in software, which draws an output of another scale in a corner:
-  # its output stays at 1, and the app scales the screen (Compositor's zoom).
+  # KWin starts at scale 1 with the app's size, and takes the kept scale once
+  # up (start_shell): not one an earlier screen left.
   rm -f "$config/kwinoutputconfig.json"
   local shell
   shell=$(current_shell)
@@ -522,12 +541,23 @@ scale() {
     return
   fi
   [[ $factor =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "not a scale: $factor"
-  mkdir -p "$(dirname "$kept_scale")" || die "the scale could not be saved"
+  keep "$kept_scale" "$factor" || die "the scale could not be saved"
+}
+
+output_scale() {
+  local factor=${1:-}
+  [[ $factor =~ ^[1-4]$ ]] || die "not a whole scale from 1 to 4: $factor"
+  keep "$kept_output_scale" "$factor" || die "the scale could not be saved"
+  tell_desktop "scale $factor"
+}
+
+# Writes a value to a file whole: a reader never sees half of it.
+keep() {
   local temp
-  temp=$(mktemp "$kept_scale.XXXXXX") || die "the scale could not be saved"
-  if ! printf '%s\n' "$factor" >"$temp" || ! mv -fT -- "$temp" "$kept_scale"; then
+  mkdir -p "$(dirname "$1")" && temp=$(mktemp "$1.XXXXXX") || return 1
+  if ! printf '%s\n' "$2" >"$temp" || ! mv -fT -- "$temp" "$1"; then
     rm -f -- "$temp"
-    die "the scale could not be saved"
+    return 1
   fi
 }
 
@@ -597,11 +627,12 @@ case ${1:-} in
   setup) setup ;;
   reset) reset ;;
   scale) shift; scale "$@" ;;
+  output-scale) shift; output_scale "$@" ;;
   install) shift; install_desktop "$@" ;;
   status) status ;;
   run) run_desktop ;;
   session) session ;;
   shell) shift; shell "$@" ;;
   "") die "open the desktop in the app's Desktop tab" ;;
-  *) die "usage: pagurus-desktop install [--yes] [--progress] | setup | reset | scale FACTOR|auto | shell [mobile|desktop|toggle] | status" ;;
+  *) die "usage: pagurus-desktop install [--yes] [--progress] | setup | reset | scale FACTOR|auto | output-scale N | shell [mobile|desktop|toggle] | status" ;;
 esac
