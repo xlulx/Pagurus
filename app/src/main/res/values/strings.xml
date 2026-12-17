@@ -96,6 +96,7 @@
     <string name="desktop_install_failed">The desktop could not be installed.</string>
     <string name="desktop_open_compositor">Open Wayland screen for terminal apps</string>
     <string name="desktop_open">Open desktop</string>
+    <string name="desktop_loading">Loading desktop…</string>
     <string name="desktop_stop">Stop</string>
     <string name="desktop_stop_install">Stop installing</string>
     <string name="desktop_settings">Desktop settings</string>

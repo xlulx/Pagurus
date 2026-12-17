@@ -29,10 +29,6 @@ interface DesktopHost {
 
     /** From the mobile shell to the desktop one, or back; [done] once [mobileShell] is the new one. */
     fun switchShell(done: () -> Unit)
-
-    /** While the desktop runs but its shell is not up yet: a loading screen covers its black screen. */
-    val starting: Boolean
-        get() = false
 }
 
 /** The mobile shell turns with the phone, as Android's rotation lock allows; the desktop one stays landscape. */

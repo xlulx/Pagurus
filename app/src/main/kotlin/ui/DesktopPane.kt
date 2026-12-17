@@ -52,6 +52,8 @@ data class DesktopUiState(
     val installProgress: Int? = null,
     /** Plasma's mobile shell, rather than its desktop one. */
     val mobileShell: Boolean = true,
+    /** Started, its screen opens once its shell is up. */
+    val loading: Boolean = false,
 )
 
 class DesktopActions(
@@ -131,6 +133,7 @@ private fun Launch(state: DesktopUiState, actions: DesktopActions, modifier: Mod
                         stringResource(
                             when {
                                 unreadable -> R.string.desktop_check_again
+                                state.loading -> R.string.desktop_loading
                                 installed -> R.string.desktop_open
                                 else -> R.string.desktop_install
                             },
@@ -142,8 +145,8 @@ private fun Launch(state: DesktopUiState, actions: DesktopActions, modifier: Mod
             if (state.status == DesktopStatus.RUNNING || installing != null) {
                 OutlinedIconButton(
                     onClick = actions.stop,
-                    // An install is work of its own: busy while it runs, and stopped all the same.
-                    enabled = installing != null || !state.busy,
+                    // An install, or loading, is work of its own: busy while it runs, and stopped all the same.
+                    enabled = installing != null || state.loading || !state.busy,
                     modifier = Modifier.size(LAUNCH_HEIGHT),
                     shape = RoundedCornerShape(20.dp),
                 ) {

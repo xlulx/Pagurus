@@ -38,12 +38,14 @@ class DesktopControllerTest {
     private var preparing: () -> Unit = {}
     private var reading: () -> Unit = {}
     private var launches = 0
-    private var shows = 0
+    @Volatile private var shows = 0
     private var starts = 0
     private var process = FakeProcess()
     private val session = DesktopSession()
     private var installs = 0
     private var shellFails = false
+    @Volatile private var shellUp = true
+    private val prepares = mutableListOf<Boolean>()
     private val zooms = mutableListOf<Float?>()
 
     private fun controller(launch: () -> Process = { process }) = DesktopController(
@@ -60,7 +62,8 @@ class DesktopControllerTest {
         },
         startInstall = { installs++; process },
         launch = { launches++; launch() },
-        prepare = { preparing(); prepared },
+        prepare = { prepares += it; preparing(); prepared },
+        shellReady = { shellUp },
         show = { shows++ },
         zoom = { zooms += it },
         messages = DesktopMessages(
@@ -72,6 +75,7 @@ class DesktopControllerTest {
         ),
         session = session,
         io = Dispatchers.Unconfined,
+        shellPollMs = 5,
     ).also { it.starting = { starts++ } }
 
     @Test
@@ -235,17 +239,43 @@ class DesktopControllerTest {
     }
 
     @Test
-    fun `the shell is starting while it runs and has not said it is up`() {
-        val ready = File.createTempFile("ready", null).apply { delete() }
-        assertFalse(session.shellStarting(ready))
-        controller().open()
-        assertTrue(session.shellStarting(ready))
-        ready.writeText("wayland-1\n")
-        assertFalse(session.shellStarting(ready))
-        ready.delete()
+    fun `its screen opens once the shell is up, loading until then`() {
+        shellUp = false
+        val desktop = controller()
+        desktop.refresh()
+        desktop.open()
+        assertEquals(listOf(true), prepares)
+        assertTrue(desktop.state.loading)
+        assertTrue(desktop.state.busy)
+        assertEquals(0, shows)
+        shellUp = true
+        waitUntil { shows == 1 }
+        waitUntil { !desktop.state.loading && !desktop.state.busy }
         process.exit(0)
-        waitUntil { session.run.value == DesktopRun.STOPPED }
-        assertFalse(session.shellStarting(ready))
+    }
+
+    @Test
+    fun `stopped while loading, its screen does not open`() {
+        shellUp = false
+        val desktop = controller()
+        desktop.open()
+        assertTrue(desktop.state.loading)
+        desktop.stop()
+        process.exit(0)
+        waitUntil { !desktop.state.loading && !desktop.state.busy }
+        shellUp = true
+        Thread.sleep(50)
+        assertEquals(0, shows)
+    }
+
+    @Test
+    fun `the compositor starts for the kept shell`() {
+        status = "installed auto desktop"
+        val desktop = controller()
+        desktop.refresh()
+        desktop.open()
+        assertEquals(listOf(false), prepares)
+        process.exit(0)
     }
 
     @Test

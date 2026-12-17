@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,7 +23,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -120,9 +120,6 @@ class DesktopSession {
         }
     }
 
-    /** Whether it runs but has not said yet that its shell is up, with [ready] (DesktopBridge.READY). */
-    fun shellStarting(ready: File): Boolean = _run.value == DesktopRun.RUNNING && !ready.exists()
-
     /** Asks it to stop; [run] says when it has. */
     @Synchronized
     fun stop() {
@@ -214,21 +211,23 @@ internal fun desktopScaleArgument(scale: Float?): String =
 /**
  * The Desktop tab. Whether the desktop runs comes from [session] alone; Linux says whether it is installed.
  * [command] runs `pagurus-desktop` with arguments, [startInstall] starts `pagurus-desktop install --yes --progress`,
- * [launch] starts `pagurus-desktop run`, [prepare] starts the
- * compositor it draws on, [zoom] sets the scale there (KWin draws at scale 1, see Compositor.setDesktopZoom) and
- * [show] puts it on screen.
+ * [launch] starts `pagurus-desktop run`, [prepare] starts the compositor it draws on (for the mobile shell or not),
+ * [zoom] sets the scale there (KWin draws at scale 1, see Compositor.setDesktopZoom), [shellReady] says whether its
+ * shell is up and [show] puts it on screen.
  */
 class DesktopController(
     private val scope: CoroutineScope,
     private val command: (args: List<String>, timeoutSeconds: Long) -> DesktopCommandResult,
     private val startInstall: () -> Process,
     private val launch: () -> Process,
-    private val prepare: () -> Boolean,
+    private val prepare: (mobileShell: Boolean) -> Boolean,
+    private val shellReady: () -> Boolean,
     private val show: () -> Unit,
     private val zoom: (Float?) -> Unit = {},
     private val messages: DesktopMessages,
     private val session: DesktopSession = DesktopSession.shared,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val shellPollMs: Long = 250,
 ) {
     var state by mutableStateOf(DesktopUiState())
         private set
@@ -297,10 +296,10 @@ class DesktopController(
 
     private suspend fun startScreen(standalone: Boolean, stops: Long) {
         if (session.run.value == DesktopRun.RUNNING) {
-            show()
+            if (awaitShell(stops)) show()
             return
         }
-        if (!withContext(io) { prepare() }) {
+        if (!withContext(io) { prepare(state.mobileShell) }) {
             state = state.copy(message = messages.failed)
             return
         }
@@ -322,7 +321,21 @@ class DesktopController(
             DesktopSession.Start.STOPPED_SINCE -> return
             DesktopSession.Start.STARTED, DesktopSession.Start.ALREADY_RUNNING -> Unit
         }
-        if (session.stops == stops) show()
+        if (awaitShell(stops)) show()
+    }
+
+    /** Shown as loading until the shell is up; false if the desktop stopped first. */
+    private suspend fun awaitShell(stops: Long): Boolean {
+        state = state.copy(loading = true)
+        try {
+            while (session.run.value == DesktopRun.RUNNING && session.stops == stops) {
+                if (withContext(io) { shellReady() }) return true
+                delay(shellPollMs)
+            }
+            return false
+        } finally {
+            state = state.copy(loading = false)
+        }
     }
 
     fun stop() = session.stop()
@@ -507,7 +520,8 @@ class DesktopController(
                 command = { args, seconds -> runDesktopScript(linux, args, seconds) },
                 startInstall = { linux.environment.start(listOf(DESKTOP_SCRIPT, "install", "--yes", "--progress"), desktop = true) },
                 launch = { linux.environment.start(listOf(DESKTOP_SCRIPT, "run"), desktop = true) },
-                prepare = { DesktopEntry.startCompositor(context) },
+                prepare = { DesktopEntry.startCompositor(context, mobileShell = it) },
+                shellReady = { DesktopEntry.shellReady(context) },
                 show = { DesktopEntry.show(context) },
                 zoom = DesktopEntry::zoom,
                 messages = DesktopMessages(
