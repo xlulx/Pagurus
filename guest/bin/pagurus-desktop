@@ -25,6 +25,8 @@
 #                             desktop to it
 #   pagurus-desktop run       for the app: start the desktop, which stops
 #                             when the standard input closes
+#   pagurus-desktop leave     in the desktop: back to the app, the desktop
+#                             running on
 #
 # Settings are written only where there are none, so changes are kept.
 set -u
@@ -48,8 +50,32 @@ SETTINGS=(
 SHELL_FIFO=pagurus-desktop.shell
 # Run by the shell: Pagurus' wallpaper, and on the taskbar apps this desktop
 # has (Plasma first pins some it does not), where they are still Plasma's
-# own (not written yet, or its defaults); "done" once it found them.
+# own (not written yet, or its defaults); "done" once it found them. Once for
+# each panel and desktop, where Plasma's defaults still are: the panel's
+# height for the larger font, Pagurus' icon on the launcher, the date in
+# numbers, and room for the desktop icons' names.
 FIRST_LOOK='
+for (const panel of panels()) {
+  panel.currentConfigGroup = ["Pagurus"];
+  if (panel.type !== "org.kde.panel" || panel.readConfig("look", "") !== "") continue;
+  // The default height with the earlier font (Noto Sans 10) becomes the default for this one.
+  if (panel.height === 44) panel.height = 2 * Math.floor(gridUnit * 2.5 / 2);
+  for (const widget of panel.widgets("org.kde.plasma.kickoff")) {
+    widget.currentConfigGroup = ["General"];
+    if (["", "start-here-kde-symbolic"].includes(String(widget.readConfig("icon", "")))) {
+      widget.writeConfig("icon", "pagurus");
+      widget.reloadConfig();
+    }
+  }
+  for (const widget of panel.widgets("org.kde.plasma.digitalclock")) {
+    widget.currentConfigGroup = ["Appearance"];
+    if (["", "shortDate"].includes(String(widget.readConfig("dateFormat", "")))) {
+      widget.writeConfig("dateFormat", "isoDate");
+      widget.reloadConfig();
+    }
+  }
+  panel.writeConfig("look", "1");
+}
 const plasmas = ["", "applications:systemsettings.desktop,applications:org.kde.discover.desktop," +
   "preferred://filemanager,preferred://browser"];
 let tasks = 0;
@@ -67,6 +93,16 @@ for (const panel of panels()) {
 let desktop = 0;
 for (const d of desktops()) {
   desktop++;
+  d.currentConfigGroup = ["Pagurus"];
+  if (d.type === "org.kde.plasma.folder" && d.readConfig("look", "") === "") {
+    d.currentConfigGroup = ["General"];
+    if (Number(d.readConfig("labelWidth", 1)) === 1) {
+      d.writeConfig("labelWidth", 2);
+      d.reloadConfig();
+    }
+    d.currentConfigGroup = ["Pagurus"];
+    d.writeConfig("look", "1");
+  }
   if (d.wallpaperPlugin !== "org.kde.image") continue;
   d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
   if (String(d.readConfig("Image", "")) === "") {
@@ -79,7 +115,10 @@ const taskbar = panels().some(p => p.type === "org.kde.panel");
 print(desktop > 0 && (tasks > 0 || !taskbar) ? "done" : "waiting");
 '
 WALLPAPER_VERSION=4
-BREEZE_COLORS=/usr/share/color-schemes/BreezeDark.colors
+# Pagurus' colors, fonts and desktop icons (apply_look), set once for each
+# version where Plasma's or Pagurus' earlier ones still are.
+LOOK_VERSION=1
+LOOK_FONT="Noto Sans,11,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
 # The mobile shell's home screen, in a data folder.
 HOME_SCREEN=plasma/plasmoids/org.kde.plasma.mobile.homescreen.folio
 # The compositor's sockets in XDG_RUNTIME_DIR: for a nested desktop, for apps.
@@ -87,6 +126,8 @@ DESKTOP_DISPLAY=wayland-desktop
 APP_DISPLAY=wayland-0
 # Names KWin's socket once the shell is up, until the desktop ends.
 READY=pagurus-desktop.display
+# Made in XDG_RUNTIME_DIR for the app, which then leaves the desktop's screen.
+LEAVE=pagurus-desktop.leave
 
 config=${XDG_CONFIG_HOME:-$HOME/.config}
 data=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -94,6 +135,7 @@ wallpaper=$data/pagurus/wallpaper.png
 kept_scale=$config/pagurus/desktop-scale
 kept_shell=$config/pagurus/desktop-shell
 kept_output_scale=$config/pagurus/desktop-output-scale
+kept_look=$config/pagurus/desktop-look
 # KWin starts the input method this names: the app's keyboard (pagurus-input).
 input_method=$data/pagurus/pagurus-input.desktop
 # Plasma's files as the session changes them, found before the installed ones.
@@ -283,13 +325,181 @@ Type=Service
 Name=Power management
 Hidden=true
 EOF
-  # Dark, as the app's desktop has been.
-  if [[ -r $BREEZE_COLORS ]]; then
-    write "$config/kdeglobals" < <(cat "$BREEZE_COLORS"; printf '\n[Icons]\nTheme=breeze-dark\n')
-  fi
+  replace "$data/color-schemes/PagurusDark.colors" <<'EOF'
+# SPDX-FileCopyrightText: Andrew Lake <jamboarder@gmail.com>
+# SPDX-FileCopyrightText: Marco Martin <notmart@gmail.com>
+# SPDX-FileCopyrightText: Nate Graham <nate@kde.org>
+# SPDX-FileCopyrightText: Noah Davis <noahadvs@gmail.com>
+# SPDX-FileCopyrightText: Neal Gompa <ngompa@kde.org>
+# SPDX-FileCopyrightText: David Redondo <kde@david-redondo.de>
+# SPDX-FileCopyrightText: Thomas Duckworth <tduck973564@gmail.com>
+# SPDX-License-Identifier: LGPL-2.0-or-later
+#
+# Breeze Dark in the colors of the Pagurus app.
+
+[ColorEffects:Disabled]
+Color=56,56,56
+ColorAmount=0
+ColorEffect=0
+ContrastAmount=0.65
+ContrastEffect=1
+IntensityAmount=0.1
+IntensityEffect=2
+
+[ColorEffects:Inactive]
+ChangeSelectionColor=true
+Color=112,111,110
+ColorAmount=0.025
+ColorEffect=2
+ContrastAmount=0.1
+ContrastEffect=2
+Enable=false
+IntensityAmount=0
+IntensityEffect=0
+
+[Colors:Button]
+BackgroundAlternate=50,86,110
+BackgroundNormal=32,39,44
+DecorationFocus=167,203,230
+DecorationHover=167,203,230
+ForegroundActive=167,203,230
+ForegroundInactive=165,172,179
+ForegroundLink=167,203,230
+ForegroundNegative=218,68,83
+ForegroundNeutral=246,116,0
+ForegroundNormal=223,230,238
+ForegroundPositive=39,174,96
+ForegroundVisited=155,89,182
+
+[Colors:Complementary]
+BackgroundAlternate=26,32,37
+BackgroundNormal=11,15,17
+DecorationFocus=167,203,230
+DecorationHover=167,203,230
+ForegroundActive=167,203,230
+ForegroundInactive=165,172,179
+ForegroundLink=167,203,230
+ForegroundNegative=218,68,83
+ForegroundNeutral=246,116,0
+ForegroundNormal=223,230,238
+ForegroundPositive=39,174,96
+ForegroundVisited=155,89,182
+
+[Colors:Header]
+BackgroundAlternate=32,39,44
+BackgroundNormal=26,32,37
+DecorationFocus=167,203,230
+DecorationHover=167,203,230
+ForegroundActive=167,203,230
+ForegroundInactive=165,172,179
+ForegroundLink=167,203,230
+ForegroundNegative=218,68,83
+ForegroundNeutral=246,116,0
+ForegroundNormal=223,230,238
+ForegroundPositive=39,174,96
+ForegroundVisited=155,89,182
+
+[Colors:Header][Inactive]
+BackgroundAlternate=26,32,37
+BackgroundNormal=21,26,30
+DecorationFocus=167,203,230
+DecorationHover=167,203,230
+ForegroundActive=167,203,230
+ForegroundInactive=165,172,179
+ForegroundLink=167,203,230
+ForegroundNegative=218,68,83
+ForegroundNeutral=246,116,0
+ForegroundNormal=223,230,238
+ForegroundPositive=39,174,96
+ForegroundVisited=155,89,182
+
+[Colors:Selection]
+BackgroundAlternate=63,99,123
+BackgroundNormal=50,86,110
+DecorationFocus=167,203,230
+DecorationHover=167,203,230
+ForegroundActive=252,252,252
+ForegroundInactive=165,172,179
+ForegroundLink=167,203,230
+ForegroundNegative=176,55,69
+ForegroundNeutral=198,92,0
+ForegroundNormal=252,252,252
+ForegroundPositive=23,104,57
+ForegroundVisited=155,89,182
+
+[Colors:Tooltip]
+BackgroundAlternate=32,39,44
+BackgroundNormal=26,32,37
+DecorationFocus=167,203,230
+DecorationHover=167,203,230
+ForegroundActive=167,203,230
+ForegroundInactive=165,172,179
+ForegroundLink=167,203,230
+ForegroundNegative=218,68,83
+ForegroundNeutral=246,116,0
+ForegroundNormal=223,230,238
+ForegroundPositive=39,174,96
+ForegroundVisited=155,89,182
+
+[Colors:View]
+BackgroundAlternate=21,26,30
+BackgroundNormal=15,20,23
+DecorationFocus=167,203,230
+DecorationHover=167,203,230
+ForegroundActive=167,203,230
+ForegroundInactive=165,172,179
+ForegroundLink=167,203,230
+ForegroundNegative=218,68,83
+ForegroundNeutral=246,116,0
+ForegroundNormal=223,230,238
+ForegroundPositive=39,174,96
+ForegroundVisited=155,89,182
+
+[Colors:Window]
+BackgroundAlternate=26,32,37
+BackgroundNormal=21,26,30
+DecorationFocus=167,203,230
+DecorationHover=167,203,230
+ForegroundActive=167,203,230
+ForegroundInactive=165,172,179
+ForegroundLink=167,203,230
+ForegroundNegative=218,68,83
+ForegroundNeutral=246,116,0
+ForegroundNormal=223,230,238
+ForegroundPositive=39,174,96
+ForegroundVisited=155,89,182
+
+[General]
+ColorScheme=PagurusDark
+Name=Pagurus Dark
+shadeSortColumn=true
+
+[KDE]
+contrast=4
+
+[WM]
+activeBackground=26,32,37
+activeBlend=26,32,37
+activeForeground=223,230,238
+inactiveBackground=21,26,30
+inactiveBlend=21,26,30
+inactiveForeground=165,172,179
+EOF
+  replace "$data/icons/hicolor/scalable/apps/pagurus.svg" <<'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72" width="64" height="64">
+<circle cx="54" cy="54" r="36.0" fill="#316483"/>
+<path fill="#F5F9FF" fill-rule="evenodd" d="M25.38,64.51 L28.74,65.54 L30.38,65.87 L31.98,66.07 L33.55,66.14 L35.09,66.08 L37.33,65.75 L38.79,65.37 L40.22,64.87 L41.61,64.24 L42.97,63.48 L44.96,62.10 L46.24,61.02 L47.49,59.81 L47.68,61.51 L48.10,63.20 L48.74,64.86 L49.60,66.45 L50.67,67.96 L51.77,69.18 L53.22,70.44 L54.63,71.41 L56.17,72.22 L57.81,72.88 L59.55,73.36 L61.36,73.65 L63.23,73.74 L65.12,73.63 L67.02,73.30 L68.65,72.85 L70.50,72.11 L72.30,71.17 L74.01,70.01 L75.39,68.86 L76.88,67.33 L78.03,65.87 L79.06,64.29 L79.94,62.59 L80.68,60.79 L81.25,58.90 L81.64,56.94 L81.85,54.92 L81.88,52.85 L81.70,50.77 L81.32,48.68 L80.74,46.60 L79.80,44.22 L78.59,41.91 L77.11,39.72 L75.63,37.95 L73.67,36.04 L71.80,34.57 L69.77,33.25 L67.60,32.11 L65.29,31.17 L62.87,30.44 L60.35,29.94 L57.76,29.66 L55.11,29.64 L52.44,29.86 L49.76,30.35 L47.09,31.09 L44.47,32.10 L42.34,33.14 L39.87,34.62 L37.89,36.05 L35.65,37.99 L33.90,39.78 L31.97,42.14 L30.52,44.27 L28.99,46.99 L27.69,49.90 L26.67,52.96 L26.03,55.60 L25.47,59.44 L25.34,63.37ZM48.54,57.06 L48.30,58.62 L48.08,58.90 L47.78,59.07 L47.43,59.11 L47.09,59.01 L46.82,58.80 L46.65,58.49 L46.60,58.14 L46.82,56.47 L47.31,54.62 L47.93,53.11 L48.84,51.51 L50.32,49.69 L51.24,48.83 L52.23,48.08 L54.17,47.00 L55.29,46.57 L56.44,46.26 L58.50,46.00 L59.62,46.02 L60.73,46.14 L62.65,46.65 L64.56,47.56 L66.20,48.81 L67.53,50.32 L68.50,52.01 L69.10,53.83 L69.31,55.48 L69.20,57.25 L68.79,58.79 L68.07,60.31 L67.07,61.63 L65.87,62.69 L64.51,63.47 L63.05,63.95 L61.60,64.13 L60.15,64.01 L58.81,63.61 L57.50,62.90 L56.42,61.96 L55.58,60.82 L55.04,59.57 L54.78,58.15 L54.83,56.98 L55.14,55.77 L55.69,54.71 L56.44,53.81 L57.35,53.11 L58.37,52.64 L59.50,52.40 L60.64,52.45 L61.31,52.63 L61.67,53.01 L61.76,53.52 L61.52,54.04 L61.00,54.30 L59.66,54.19 L59.05,54.30 L58.51,54.51 L58.00,54.83 L57.54,55.25 L57.15,55.76 L56.85,56.35 L56.60,57.32 L56.61,58.38 L56.90,59.45 L57.44,60.39 L58.30,61.26 L59.31,61.87 L60.49,62.24 L61.78,62.32 L63.01,62.12 L64.20,61.63 L65.30,60.85 L66.16,59.92 L66.66,59.15 L67.01,58.43 L67.45,56.83 L67.49,55.09 L67.35,54.21 L67.09,53.33 L66.34,51.77 L65.23,50.36 L63.77,49.19 L62.20,48.40 L60.99,48.02 L59.89,47.84 L58.75,47.79 L57.59,47.88 L56.42,48.11 L55.27,48.48 L54.15,49.01 L53.08,49.68 L52.07,50.49 L51.15,51.43 L50.34,52.50 L49.75,53.48 L49.17,54.75 L48.80,55.88Z"/>
+<path fill="#BFE0FA" fill-rule="evenodd" d="M34.27,52.80 L35.50,49.79 L36.71,47.53 L37.82,45.85 L39.37,43.90 L40.72,42.47 L42.53,40.87 L44.06,39.74 L46.06,38.52 L47.72,37.69 L49.42,37.01 L51.14,36.48 L53.31,36.00 L55.92,35.72 L58.49,35.75 L60.99,36.07 L64.07,36.85 L64.47,36.75 L64.81,36.44 L64.96,36.00 L64.86,35.54 L64.64,35.27 L64.34,35.10 L62.63,34.60 L60.87,34.23 L58.15,33.93 L55.36,33.96 L52.56,34.31 L50.20,34.88 L47.45,35.86 L45.21,36.94 L42.63,38.55 L40.23,40.47 L38.02,42.71 L36.36,44.81 L34.89,47.08 L33.65,49.51 L32.61,52.15 L32.58,52.50 L32.69,52.84 L32.92,53.10 L33.23,53.26 L33.58,53.29 L33.91,53.18Z"/>
+</svg>
+EOF
+  write "$config/kdeglobals" <<'EOF'
+[Icons]
+Theme=breeze-dark
+EOF
+  # Plasma's own theme, in the colors of the color scheme.
   write "$config/plasmarc" <<'EOF'
 [Theme]
-name=breeze-dark
+name=default
 EOF
   local gtk
   for gtk in gtk-3.0 gtk-4.0; do
@@ -299,7 +509,7 @@ gtk-theme-name=Breeze-Dark
 gtk-icon-theme-name=breeze-dark
 gtk-cursor-theme-name=breeze_cursors
 gtk-cursor-theme-size=24
-gtk-font-name=Noto Sans 10
+gtk-font-name=Noto Sans 11
 gtk-application-prefer-dark-theme=true
 EOF
   done
@@ -311,7 +521,7 @@ gtk-theme='Breeze-Dark'
 icon-theme='breeze-dark'
 cursor-theme='breeze_cursors'
 cursor-size=24
-font-name='Noto Sans 10'
+font-name='Noto Sans 11'
 color-scheme='prefer-dark'
 EOF
   kwriteconfig6 --file plasmamobilerc --group InitialStart --key wizardRun true
@@ -322,6 +532,48 @@ EOF
   # cover the screen until a startup that never finishes under proot gives up.
   kwriteconfig6 --file ksplashrc --group KSplash --key Engine none
   kwriteconfig6 --file ksplashrc --group KSplash --key Theme None
+  apply_look
+}
+
+# Once for each LOOK_VERSION, Pagurus' look where Plasma's or Pagurus' earlier
+# one still is: what the user chose stays.
+apply_look() {
+  [[ $(cat "$kept_look" 2>/dev/null) == "$LOOK_VERSION" ]] && return
+  local scheme key file app desktop=$HOME/Desktop failed=0
+  scheme=$(kreadconfig6 --file kdeglobals --group General --key ColorScheme)
+  if [[ -z $scheme || $scheme == BreezeDark ]]; then
+    QT_QPA_PLATFORM=offscreen plasma-apply-colorscheme PagurusDark >/dev/null 2>&1 || failed=1
+  fi
+  if [[ $(kreadconfig6 --file plasmarc --group Theme --key name) == breeze-dark ]]; then
+    kwriteconfig6 --file plasmarc --group Theme --key name default || failed=1
+  fi
+  for key in font menuFont toolBarFont; do
+    [[ -n $(kreadconfig6 --file kdeglobals --group General --key "$key") ]] ||
+      kwriteconfig6 --file kdeglobals --group General --key "$key" "$LOOK_FONT" || failed=1
+  done
+  for file in "$config/gtk-3.0/settings.ini" "$config/gtk-4.0/settings.ini" "$config/glib-2.0/settings/keyfile"; do
+    [[ ! -f $file ]] || sed -i -e 's/^gtk-font-name=Noto Sans 10$/gtk-font-name=Noto Sans 11/' \
+      -e "s/^font-name='Noto Sans 10'$/font-name='Noto Sans 11'/" "$file" || failed=1
+  done
+  # Plasma starts only launchers that may run.
+  mkdir -p "$desktop" || failed=1
+  for app in org.kde.dolphin org.kde.konsole systemsettings; do
+    [[ -e $desktop/$app.desktop || ! -r /usr/share/applications/$app.desktop ]] ||
+      install -m 755 "/usr/share/applications/$app.desktop" "$desktop/$app.desktop" || failed=1
+  done
+  [[ -e $desktop/pagurus.desktop ]] || {
+    cat >"$desktop/pagurus.desktop" <<'EOF' || failed=1
+[Desktop Entry]
+Type=Application
+Name=Back to Pagurus
+Comment=Leave the desktop for the app; it keeps running
+Icon=pagurus
+Exec=pagurus-desktop leave
+EOF
+    chmod 755 "$desktop/pagurus.desktop" || failed=1
+  }
+  # What failed is tried again on the next start.
+  ((failed)) || keep "$kept_look" "$LOOK_VERSION"
 }
 
 current_shell() {
@@ -539,11 +791,17 @@ s/layer\.enabled:[^\n]*/clip: true/}' {} +
   done
 }
 
+leave() {
+  [[ -n ${XDG_RUNTIME_DIR:-} && -S $XDG_RUNTIME_DIR/$DESKTOP_DISPLAY ]] || die "the desktop is not open in the app"
+  : >"$XDG_RUNTIME_DIR/$LEAVE"
+}
+
 reset() {
   local file
   for file in "${SETTINGS[@]}"; do
     [[ -e $config/$file ]] && mv -f "$config/$file" "$config/$file.bak"
   done
+  rm -f "$kept_look"
   setup
   echo "The desktop's settings are Pagurus' defaults again; the old ones are in *.bak files. They apply the next time the desktop starts."
 }
@@ -660,6 +918,7 @@ case ${1:-} in
   run) run_desktop ;;
   session) session ;;
   shell) shift; shell "$@" ;;
+  leave) leave ;;
   "") die "open the desktop in the app's Desktop tab" ;;
-  *) die "usage: pagurus-desktop install [--yes] [--progress] | setup | reset | scale FACTOR|auto | output-scale N | shell [mobile|desktop|toggle] | status" ;;
+  *) die "usage: pagurus-desktop install [--yes] [--progress] | setup | reset | scale FACTOR|auto | output-scale N | shell [mobile|desktop|toggle] | leave | status" ;;
 esac
