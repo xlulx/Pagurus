@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.InputDevice
 import android.view.MotionEvent
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -30,15 +31,25 @@ class TouchInputTest {
             done += if (stop) "scroll stop" else "scroll ${dx.toInt()} ${dy.toInt()}"
         }
 
+        override fun wheel(vertical120: Int) {
+            done += "wheel $vertical120"
+        }
+
+        override fun key(evdevCode: Int, pressed: Boolean) {
+            done += "key $evdevCode ${if (pressed) "down" else "up"}"
+        }
+
         override fun touch(action: Int, id: Int, x: Float, y: Float) {
             done += "touch $action $id ${x.toInt()} ${y.toInt()}"
         }
     }
 
+    private val pointer = TouchPointer()
+
     private val input = TouchInput(seat, { _, block ->
         waiting += block
         return@TouchInput { waiting.remove(block) }
-    }, slop = 10f).apply { size(1000, 500) }
+    }, slop = 10f, pointer = pointer, held = { done += "held" }).apply { size(1000, 500) }
 
     private var time = 0L
 
@@ -65,48 +76,11 @@ class TouchInputTest {
 
     private fun f(id: Int, x: Int, y: Int) = Triple(id, x, y)
 
-    private fun longPress() = waiting.toList().forEach { it() }
-
-    @Test
-    fun `a mouse is clicked by a tap where it is`() {
-        send(MotionEvent.ACTION_DOWN, f(0, 100, 50))
-        send(MotionEvent.ACTION_UP, f(0, 102, 51))
-        assertEquals(listOf("motion 100 50", "left down", "left up"), done)
-        assertEquals(emptyList<() -> Unit>(), waiting)
-    }
-
-    @Test
-    fun `a mouse drags once the finger moves`() {
-        send(MotionEvent.ACTION_DOWN, f(0, 100, 50))
-        send(MotionEvent.ACTION_MOVE, f(0, 105, 50))
-        send(MotionEvent.ACTION_MOVE, f(0, 200, 50))
-        send(MotionEvent.ACTION_UP, f(0, 210, 60))
-        assertEquals(listOf("motion 100 50", "left down", "motion 200 50", "motion 210 60", "left up"), done)
-    }
-
-    @Test
-    fun `a long press right-clicks a mouse, and the rest of the touch is ignored`() {
-        send(MotionEvent.ACTION_DOWN, f(0, 100, 50))
-        longPress()
-        send(MotionEvent.ACTION_MOVE, f(0, 300, 50))
-        send(MotionEvent.ACTION_UP, f(0, 300, 50))
-        assertEquals(listOf("motion 100 50", "right down", "right up"), done)
-    }
-
-    @Test
-    fun `two fingers scroll the content along with them, a held button let go first`() {
-        send(MotionEvent.ACTION_DOWN, f(0, 100, 300))
-        send(MotionEvent.ACTION_MOVE, f(0, 100, 250))
-        send(MotionEvent.ACTION_POINTER_DOWN, f(0, 100, 250), f(1, 200, 250), index = 1)
-        send(MotionEvent.ACTION_MOVE, f(0, 100, 250), f(1, 200, 250))
-        send(MotionEvent.ACTION_MOVE, f(0, 100, 230), f(1, 200, 230))
-        send(MotionEvent.ACTION_MOVE, f(0, 100, 200), f(1, 200, 200))
-        send(MotionEvent.ACTION_POINTER_UP, f(0, 100, 200), f(1, 200, 200), index = 1)
-        send(MotionEvent.ACTION_UP, f(0, 100, 200))
-        assertEquals(
-            listOf("motion 100 300", "left down", "motion 100 250", "left up", "scroll 0 20", "scroll 0 30", "scroll stop"),
-            done,
-        )
+    /** The timer's blocks due now; each may add the next. */
+    private fun runTimers() {
+        val due = waiting.toList()
+        waiting.clear()
+        due.forEach { it() }
     }
 
     @Test
@@ -131,50 +105,110 @@ class TouchInputTest {
         input.cancel()
         send(MotionEvent.ACTION_MOVE, f(0, 120, 50))
         send(MotionEvent.ACTION_UP, f(0, 120, 50))
-        input.mode = TouchMode.MOUSE
+        input.mode = TouchMode.TOUCHPAD
         send(MotionEvent.ACTION_DOWN, f(0, 100, 50))
-        send(MotionEvent.ACTION_MOVE, f(0, 200, 50))
+        runTimers()
         input.cancel()
         send(MotionEvent.ACTION_UP, f(0, 200, 50))
-        assertEquals(listOf("touch 0 0 100 50", "touch 3 0 0 0", "motion 100 50", "left down", "motion 200 50", "left up"), done)
+        assertEquals(listOf("touch 0 0 100 50", "touch 3 0 0 0", "motion 500 250", "left down", "held", "left up"), done)
     }
 
     @Test
-    fun `a touchpad moves its pointer from the middle, further than the finger`() {
-        input.mode = TouchMode.TOUCHPAD
+    fun `a touchpad moves its pointer from the middle, further than the finger, and keeps it`() {
         send(MotionEvent.ACTION_DOWN, f(0, 0, 0))
         send(MotionEvent.ACTION_MOVE, f(0, 20, 0))
         send(MotionEvent.ACTION_MOVE, f(0, 40, 10))
         send(MotionEvent.ACTION_MOVE, f(0, 4000, 10))
         send(MotionEvent.ACTION_UP, f(0, 4000, 10))
-        assertEquals(listOf("motion 530 250", "motion 560 265", "motion 999 265"), done)
+        TouchInput(seat, { _, _ -> {} }, slop = 10f, pointer = pointer).apply { size(1000, 500) }
+            .onTouch(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 5f, 5f, 0))
+        assertEquals(listOf("motion 500 250", "motion 530 250", "motion 560 265", "motion 999 265", "motion 999 265"), done)
     }
 
     @Test
-    fun `a touchpad clicks by a tap, holds the button for a touch soon after, and right-clicks by two`() {
-        input.mode = TouchMode.TOUCHPAD
+    fun `a touchpad clicks by a tap and right-clicks by a tap of two fingers`() {
         send(MotionEvent.ACTION_DOWN, f(0, 10, 10))
         send(MotionEvent.ACTION_UP, f(0, 10, 10))
-        send(MotionEvent.ACTION_DOWN, f(0, 10, 10), after = 100)
-        send(MotionEvent.ACTION_MOVE, f(0, 30, 10))
-        send(MotionEvent.ACTION_UP, f(0, 30, 10))
         send(MotionEvent.ACTION_DOWN, f(0, 10, 10), after = 1000)
         send(MotionEvent.ACTION_POINTER_DOWN, f(0, 10, 10), f(1, 50, 10), index = 1)
         send(MotionEvent.ACTION_POINTER_UP, f(0, 10, 10), f(1, 50, 10), index = 1)
         send(MotionEvent.ACTION_UP, f(0, 10, 10))
         send(MotionEvent.ACTION_DOWN, f(0, 10, 10), after = 1000)
         send(MotionEvent.ACTION_UP, f(0, 10, 10), after = 600)
-        assertEquals(listOf("left down", "left up", "left down", "motion 530 250", "left up", "right down", "right up"), done)
+        assertEquals(
+            listOf("motion 500 250", "left down", "left up", "motion 500 250", "right down", "right up", "motion 500 250"),
+            done,
+        )
     }
 
     @Test
-    fun `each shell keeps its touch mode, direct on the mobile one and a mouse on the desktop one at first`() {
+    fun `a long press holds the button to drag`() {
+        send(MotionEvent.ACTION_DOWN, f(0, 10, 10))
+        runTimers()
+        send(MotionEvent.ACTION_MOVE, f(0, 30, 10))
+        send(MotionEvent.ACTION_UP, f(0, 30, 10))
+        assertEquals(listOf("motion 500 250", "left down", "held", "motion 530 250", "left up"), done)
+    }
+
+    @Test
+    fun `two fingers scroll the content along with them`() {
+        send(MotionEvent.ACTION_DOWN, f(0, 100, 300))
+        send(MotionEvent.ACTION_POINTER_DOWN, f(0, 100, 300), f(1, 200, 300), index = 1)
+        send(MotionEvent.ACTION_MOVE, f(0, 100, 300), f(1, 200, 300))
+        send(MotionEvent.ACTION_MOVE, f(0, 100, 280), f(1, 200, 280))
+        send(MotionEvent.ACTION_MOVE, f(0, 100, 250), f(1, 200, 250))
+        send(MotionEvent.ACTION_POINTER_UP, f(0, 100, 250), f(1, 200, 250), index = 1, after = 200)
+        send(MotionEvent.ACTION_MOVE, f(0, 100, 100))
+        send(MotionEvent.ACTION_UP, f(0, 100, 100))
+        assertEquals(listOf("motion 500 250", "scroll 0 20", "scroll 0 30", "scroll stop"), done)
+    }
+
+    @Test
+    fun `a fast scroll goes on and slows down after the fingers leave, until a touch`() {
+        send(MotionEvent.ACTION_DOWN, f(0, 100, 600))
+        send(MotionEvent.ACTION_POINTER_DOWN, f(0, 100, 600), f(1, 200, 600), index = 1)
+        send(MotionEvent.ACTION_MOVE, f(0, 100, 600), f(1, 200, 600))
+        send(MotionEvent.ACTION_MOVE, f(0, 100, 500), f(1, 200, 500))
+        send(MotionEvent.ACTION_MOVE, f(0, 100, 400), f(1, 200, 400))
+        send(MotionEvent.ACTION_POINTER_UP, f(0, 100, 400), f(1, 200, 400), index = 1)
+        send(MotionEvent.ACTION_UP, f(0, 100, 400))
+        done.clear()
+        repeat(3) { runTimers() }
+        val flung = done.toList()
+        assertEquals(3, flung.size)
+        assertTrue(flung.all { it.startsWith("scroll 0 ") })
+        val steps = flung.map { it.removePrefix("scroll 0 ").toInt() }
+        assertTrue("$steps", steps.zipWithNext().all { (a, b) -> b <= a } && steps.last() > 0)
+        done.clear()
+        send(MotionEvent.ACTION_DOWN, f(0, 100, 400))
+        runTimers()
+        assertEquals(listOf("scroll stop", "motion 500 250"), done.take(2))
+    }
+
+    @Test
+    fun `fingers moving apart zoom in with Control held, and together zoom out`() {
+        send(MotionEvent.ACTION_DOWN, f(0, 400, 250))
+        send(MotionEvent.ACTION_POINTER_DOWN, f(0, 400, 250), f(1, 600, 250), index = 1)
+        send(MotionEvent.ACTION_MOVE, f(0, 400, 250), f(1, 600, 250))
+        send(MotionEvent.ACTION_MOVE, f(0, 370, 250), f(1, 630, 250))
+        send(MotionEvent.ACTION_MOVE, f(0, 340, 250), f(1, 660, 250))
+        send(MotionEvent.ACTION_MOVE, f(0, 410, 250), f(1, 590, 250))
+        send(MotionEvent.ACTION_POINTER_UP, f(0, 410, 250), f(1, 590, 250), index = 1)
+        send(MotionEvent.ACTION_UP, f(0, 410, 250))
+        assertEquals(listOf("motion 500 250", "key 29 down", "wheel -120", "wheel -120", "wheel 120", "wheel 120",
+            "key 29 up"), done)
+    }
+
+    @Test
+    fun `each shell keeps its touch mode, direct on the mobile one and a touchpad on the desktop one at first`() {
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("touch-test", Context.MODE_PRIVATE)
         val modes = TouchModes(prefs)
         assertEquals(TouchMode.DIRECT, modes.get(mobileShell = true))
-        assertEquals(TouchMode.MOUSE, modes.get(mobileShell = false))
-        modes.set(mobileShell = false, TouchMode.TOUCHPAD)
+        assertEquals(TouchMode.TOUCHPAD, modes.get(mobileShell = false))
+        modes.set(mobileShell = false, TouchMode.DIRECT)
+        assertEquals(TouchMode.DIRECT, TouchModes(prefs).get(mobileShell = false))
+        // A mode this app no longer has.
+        prefs.edit().putString("touch_desktop", "MOUSE").apply()
         assertEquals(TouchMode.TOUCHPAD, TouchModes(prefs).get(mobileShell = false))
-        assertEquals(TouchMode.DIRECT, TouchModes(prefs).get(mobileShell = true))
     }
 }

@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.view.Display
+import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -71,7 +72,9 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
             view.postDelayed(run, millis)
             return@TouchTimer { view.removeCallbacks(run) }
         }
-        touchInput = TouchInput(CompositorSeat, timer, ViewConfiguration.get(this).scaledTouchSlop.toFloat())
+        val slop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
+        val held: () -> Unit = { view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
+        touchInput = TouchInput(CompositorSeat, timer, slop, pointer, held)
             .apply { mode = touchModes.get(mobileShell) }
         view.setOnTouchListener { _, event -> onPointer(event) }
         view.setOnGenericMotionListener { _, event -> onPointer(event) }
@@ -159,7 +162,7 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         menu.close()
     } else {
         menu.open(host, keyboard = Compositor.typingReader != Compositor.NO_READER || keyboard?.shown == true,
-            touch = touchInput?.mode ?: TouchMode.MOUSE)
+            touch = touchInput?.mode ?: TouchMode.TOUCHPAD)
     }
 
     /** Without the app's host (the screen for terminal apps) touch is as on the desktop shell. */
@@ -330,11 +333,16 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         override fun motion(x: Float, y: Float) = Compositor.pointerMotion(x, y)
         override fun button(button: Int, pressed: Boolean) = Compositor.pointerButton(button, pressed)
         override fun scroll(dx: Float, dy: Float, stop: Boolean) = Compositor.pointerScroll(dx, dy, stop)
+        override fun wheel(vertical120: Int) = Compositor.pointerAxis(vertical120, 0)
+        override fun key(evdevCode: Int, pressed: Boolean) = Compositor.key(evdevCode, pressed)
         override fun touch(action: Int, id: Int, x: Float, y: Float) = Compositor.touch(action, id, x, y)
     }
 
     companion object {
         private const val PREFS = "desktop"
+
+        /** The touchpad's pointer, where it was when the desktop opens again. */
+        private val pointer = TouchPointer()
 
         /** Set by the app: what the menu changes there. */
         @Volatile

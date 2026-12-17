@@ -161,7 +161,6 @@ class DesktopMenu(context: Context, private val actions: DesktopMenuActions) : F
 
 private fun touchLabel(mode: TouchMode): Int = when (mode) {
     TouchMode.DIRECT -> R.string.desktop_menu_touch_direct
-    TouchMode.MOUSE -> R.string.desktop_menu_touch_mouse
     TouchMode.TOUCHPAD -> R.string.desktop_menu_touch_touchpad
 }
 
