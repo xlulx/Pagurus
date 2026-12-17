@@ -73,7 +73,7 @@ for (const d of desktops()) {
 const taskbar = panels().some(p => p.type === "org.kde.panel");
 print(desktop > 0 && (tasks > 0 || !taskbar) ? "done" : "waiting");
 '
-WALLPAPER_VERSION=3
+WALLPAPER_VERSION=4
 BREEZE_COLORS=/usr/share/color-schemes/BreezeDark.colors
 # The compositor's sockets in XDG_RUNTIME_DIR: for a nested desktop, for apps.
 DESKTOP_DISPLAY=wayland-desktop
@@ -203,14 +203,14 @@ make_wallpaper() {
   python3 - "$wallpaper" <<'EOF' && echo "$WALLPAPER_VERSION" >"$wallpaper.version"
 import math, random, struct, sys, zlib
 
-# Plasma scales it to the screen; the soft edges stay smooth.
-W, H = 960, 540
+# At least the desktop's size, so that Plasma shrinks it: edges a pixel wide stay sharp.
+W, H = 1920, 1080
 # Ribbons from the lower left to the upper right: start color, end color,
 # opacity, center height, rise, amplitude, frequency, phase, half width.
 ribbons = [((41, 98, 255), (61, 174, 233), 0.55, 0.78, 0.42, 0.06, 1.1, 0.4, 0.10),
            ((110, 64, 200), (41, 128, 185), 0.45, 0.88, 0.38, 0.08, 0.9, 2.1, 0.13),
            ((29, 153, 243), (120, 200, 255), 0.35, 0.70, 0.46, 0.05, 1.4, 4.0, 0.05)]
-edge = 0.007
+edge = 1.0 / H
 rng = random.Random(1)
 cols = []
 for c0, c1, a, h, rise, amp, freq, ph, hw in ribbons:
