@@ -173,6 +173,19 @@ class DesktopScriptTest(unittest.TestCase):
         self.run_script("reset")
         self.assertEqual(self.colors(), "PagurusDark offscreen\nPagurusDark offscreen\n")
 
+    def test_desktop_icons_are_placed_once(self):
+        self.run_script("setup")
+        self.assertEqual((self.home / ".config/pagurus/desktop-icons").read_text(), "pagurus\n")
+        self.assertIn("Exec=pagurus-desktop leave\n",
+                      (self.home / ".local/share/applications/pagurus.desktop").read_text())
+
+    def test_an_earlier_desktop_gets_only_the_new_icons(self):
+        (self.home / ".config/pagurus").mkdir(parents=True)
+        (self.home / ".config/pagurus/desktop-look").write_text("1\n")
+        self.run_script("setup")
+        self.assertFalse((self.home / "Desktop/pagurus.desktop").exists())
+        self.assertIn("pagurus\n", (self.home / ".config/pagurus/desktop-icons").read_text())
+
     def test_setup_keeps_the_user_s_colors(self):
         self.read("ColorScheme", "Mine")
         self.read("name", "mine")
