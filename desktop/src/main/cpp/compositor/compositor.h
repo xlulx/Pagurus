@@ -31,7 +31,14 @@ struct comp_config {
      * reports a desktop program's text field getting the focus (active, field: its number, new each time, with
      * text-input-v3's content hint and purpose) or losing it; also when that program goes, with a field active. */
     void (*text_field)(uint32_t reader, int active, uint32_t field, uint32_t hint, uint32_t purpose);
+    /* NULL, or called on the compositor thread with the text around the cursor in text field field (at most
+     * COMP_SURROUNDING_MAX bytes of UTF-8, not 0-terminated) as it reports it, cursor and anchor (the selection's
+     * other end) as byte offsets into it, which it has not checked. */
+    void (*surrounding)(uint32_t reader, uint32_t field, uint32_t cursor, uint32_t anchor, const char *utf8,
+                        size_t length);
 };
+
+#define COMP_SURROUNDING_MAX 4000
 
 /* Runs the compositor on the calling thread until comp_stop(). Returns 0, or -1 if it could not start. */
 int comp_run(const struct comp_config *config);

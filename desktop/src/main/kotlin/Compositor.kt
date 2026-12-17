@@ -97,7 +97,10 @@ object Compositor {
         return utf8.size <= Typed.FIELD_TEXT_BYTES && nativeTypeFieldText(reader, field, committed, utf8)
     }
 
-    /** The text field focused now, if any; [textFieldListener] hears of each change, on the compositor's thread. */
+    /**
+     * The text field focused now, if any, with its text; [textFieldListener] hears of each change, on the compositor's
+     * thread.
+     */
     @Volatile
     var textField: TextField? = null
         private set
@@ -111,6 +114,15 @@ object Compositor {
         val field = if (active) TextField(reader, id, hint, purpose) else textField?.takeIf { it.reader != reader }
         textField = field
         textFieldListener?.invoke(field)
+    }
+
+    @JvmStatic
+    @Suppress("unused") // Called by the compositor.
+    private fun onSurrounding(reader: Int, id: Int, cursor: Int, anchor: Int, utf8: ByteArray) {
+        val field = textField?.takeIf { it.reader == reader && it.id == id && !it.private } ?: return
+        val text = FieldText.parse(utf8, cursor, anchor) ?: return
+        textField = field.copy(text = text)
+        textFieldListener?.invoke(textField)
     }
 
     const val NO_READER = 0

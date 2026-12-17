@@ -364,7 +364,7 @@ int comp_run(const struct comp_config *config) {
     /* Typing is optional: without its socket the screen still starts. */
     if (config->input_socket_name) {
         input_fd = listen_socket(g_comp.runtime_dir, config->input_socket_name);
-        if (input_fd < 0 || input_init(loop, input_fd, config->text_field) != 0) {
+        if (input_fd < 0 || input_init(loop, input_fd, config->text_field, config->surrounding) != 0) {
             comp_log("typing is not available");
             if (input_fd >= 0) close(input_fd);
         }
