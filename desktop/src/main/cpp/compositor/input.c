@@ -3,7 +3,8 @@
 // which connects to the input socket; the latest one connected gets it), and what it reports of the desktop's text
 // fields. Messages are a kind byte, a little-endian 32-bit length and that many bytes. To it: 'T' modifiers then
 // UTF-8 text, 'K' modifiers, a key code and maybe a text field's number, 'C' and 'P' a text field's number then UTF-8 text committed into it or
-// composed in it. From it: 'F' a field's number, content hint and purpose (it has the focus), 'N' nothing (none has).
+// composed in it. From it: 'F' a field's number, content hint and purpose (it has the focus), 'N' nothing (none has),
+// 'S' a field's number, cursor and anchor then the UTF-8 text around the cursor.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stdatomic.h>
@@ -25,11 +26,13 @@ static uint32_t g_readers;
 static struct wl_event_source *g_listen_source, *g_source;
 static char *g_pending;
 static size_t g_pending_length;
-/* What the reader has sent of its next message. */
-static char g_received[32];
+/* What the reader has sent of its next message: the longest is 'S'. */
+static char g_received[5 + 12 + COMP_SURROUNDING_MAX];
 static size_t g_received_length;
 static int g_field_active;
 static void (*g_text_field)(uint32_t reader, int active, uint32_t field, uint32_t hint, uint32_t purpose);
+static void (*g_surrounding)(uint32_t reader, uint32_t field, uint32_t cursor, uint32_t anchor, const char *utf8,
+                             size_t length);
 
 static void tell_field(int active, uint32_t field, uint32_t hint, uint32_t purpose) {
     g_field_active = active;
@@ -76,10 +79,18 @@ static int take_messages(void) {
     while (g_received_length >= 5) {
         uint32_t length = get32(g_received + 1);
         char kind = g_received[0];
-        if (!((kind == 'F' && length == 12) || (kind == 'N' && length == 0))) return -1;
+        if (!((kind == 'F' && length == 12) || (kind == 'N' && length == 0) ||
+              (kind == 'S' && length >= 12 && length <= 12 + COMP_SURROUNDING_MAX)))
+            return -1;
         if (g_received_length < 5 + length) break;
-        if (kind == 'F') tell_field(1, get32(g_received + 5), get32(g_received + 9), get32(g_received + 13));
-        else tell_field(0, 0, 0, 0);
+        if (kind == 'F') {
+            tell_field(1, get32(g_received + 5), get32(g_received + 9), get32(g_received + 13));
+        } else if (kind == 'N') {
+            tell_field(0, 0, 0, 0);
+        } else if (g_surrounding) {
+            g_surrounding(atomic_load(&g_reader), get32(g_received + 5), get32(g_received + 9), get32(g_received + 13),
+                          g_received + 17, length - 12);
+        }
         g_received_length -= 5 + length;
         memmove(g_received, g_received + 5 + length, g_received_length);
     }
@@ -130,8 +141,11 @@ static int on_connect(int fd, uint32_t mask, void *data) {
 }
 
 int input_init(struct wl_event_loop *loop, int listen_fd,
-               void (*text_field)(uint32_t reader, int active, uint32_t field, uint32_t hint, uint32_t purpose)) {
+               void (*text_field)(uint32_t reader, int active, uint32_t field, uint32_t hint, uint32_t purpose),
+               void (*surrounding)(uint32_t reader, uint32_t field, uint32_t cursor, uint32_t anchor,
+                                   const char *utf8, size_t length)) {
     g_text_field = text_field;
+    g_surrounding = surrounding;
     g_listen_source = wl_event_loop_add_fd(loop, listen_fd, WL_EVENT_READABLE, on_connect, NULL);
     if (!g_listen_source) return -1;
     g_listen_fd = listen_fd;

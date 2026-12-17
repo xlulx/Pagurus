@@ -57,6 +57,22 @@ class DesktopKeyboardTest {
     }
 
     @Test
+    fun `the input method reads the field's text around the cursor, and only that field's`() {
+        keyboard.show()
+        keyboard.textFieldChanged(field.copy(text = FieldText("merhaba ", "dü", "nya")))
+        val connection = connect()
+        assertEquals("ba ", connection.getTextBeforeCursor(3, 0))
+        assertEquals("dü", connection.getSelectedText(0))
+        assertEquals("ny", connection.getTextAfterCursor(2, 0))
+        keyboard.textFieldChanged(field.copy(text = FieldText("merhaba dünya", "", "")))
+        assertEquals("dünya", connection.getTextBeforeCursor(5, 0))
+        assertEquals(null, connection.getSelectedText(0))
+        keyboard.textFieldChanged(password.copy(text = FieldText("secret", "", "")))
+        assertEquals("", connection.getTextBeforeCursor(5, 0))
+        assertEquals("", connect().getTextBeforeCursor(5, 0))
+    }
+
+    @Test
     fun `without a field nothing is suggested and text is typed`() {
         keyboard.show()
         val info = EditorInfo()

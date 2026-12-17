@@ -63,6 +63,12 @@ static void on_text_field(uint32_t reader, int active, uint32_t field, uint32_t 
     fflush(stdout);
 }
 
+static void on_surrounding(uint32_t reader, uint32_t field, uint32_t cursor, uint32_t anchor, const char *utf8,
+                           size_t length) {
+    printf("surrounding %u %u %u %u %.*s\n", reader, field, cursor, anchor, (int)length, utf8);
+    fflush(stdout);
+}
+
 static void *stop_later(void *arg) {
     sleep((unsigned)(long)arg);
     comp_stop();
@@ -115,6 +121,7 @@ int main(int argc, char **argv) {
         .refresh_mhz = 60000,
         .ready = on_ready,
         .text_field = on_text_field,
+        .surrounding = on_surrounding,
     };
     return comp_run(&config) == 0 ? 0 : 1;
 }

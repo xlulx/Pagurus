@@ -307,6 +307,31 @@ class SoftTypingTest {
     }
 
     @Test
+    fun `the field's text, with what is composed at the cursor, but never a private field's`() {
+        val text = FieldText("merhaba ", "", " dünya")
+        typing.textField = field.copy(text = text)
+        assertEquals(text, typing.fieldText)
+        assertEquals(-1, typing.composingStart)
+        typing.compose("gü")
+        // New text for the same field keeps what is composed.
+        typing.textField = field.copy(text = FieldText("merhaba ", "x", " dünya"))
+        assertEquals(FieldText("merhaba gü", "", " dünya"), typing.fieldText)
+        assertEquals(8, typing.composingStart)
+        typing.textField = TextField(1, 2, 0, 8, text)
+        assertEquals(null, typing.fieldText)
+    }
+
+    @Test
+    fun `a field's text is read from UTF-8 with the selection between the cursor and the anchor`() {
+        val utf8 = "ağaç dalı".toByteArray()
+        assertEquals(FieldText("ağaç", " ", "dalı"), FieldText.parse(utf8, 7, 6))
+        assertEquals(FieldText("ağaç dalı", "", ""), FieldText.parse(utf8, utf8.size, utf8.size))
+        assertEquals(null, FieldText.parse(utf8, 2, 2))
+        assertEquals(null, FieldText.parse(utf8, 0, utf8.size + 1))
+        assertEquals(null, FieldText.parse(byteArrayOf(0xff.toByte()), 0, 0))
+    }
+
+    @Test
     fun `passwords, PINs and hidden or sensitive text are private`() {
         assertFalse(TextField(1, 1, 0, 0).private)
         assertTrue(TextField(1, 1, 0, 8).private)

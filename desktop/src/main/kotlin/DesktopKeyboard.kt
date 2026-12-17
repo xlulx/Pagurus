@@ -54,10 +54,23 @@ class DesktopKeyboard(context: Context, type: (Typed, Int) -> Boolean, reader: (
         isFocusableInTouchMode = false
     }
 
-    /** The input method starts anew for [field] (null: none is focused), with suggestions unless it is private. */
+    /**
+     * The input method starts anew for [field] (null: none is focused), with suggestions unless it is private; for the
+     * same field with new text, it hears where the cursor is now.
+     */
     fun textFieldChanged(field: TextField?) {
+        val same = field?.sameAs(typing.textField) == true
         typing.textField = field
-        if (shown) inputMethods.restartInput(this)
+        if (!shown) return
+        if (!same) {
+            inputMethods.restartInput(this)
+            return
+        }
+        val text = typing.fieldText ?: return
+        val start = text.before.length
+        val composing = typing.composingStart
+        inputMethods.updateSelection(this, start, start + text.selected.length, composing,
+            if (composing < 0) -1 else start)
     }
 
     /** A touch may move the desktop's focus: the word being composed is left as it is, the input method starts anew. */
@@ -84,12 +97,15 @@ class DesktopKeyboard(context: Context, type: (Typed, Int) -> Boolean, reader: (
     }
 
     /**
-     * The input method's edits, made for [field]. Once another field has the focus they are dropped: the input
+     * The input method's edits, made for [target]. Once another field has the focus they are dropped: the input
      * method, started anew, may have to keep a private field's text from its suggestions.
      */
-    private inner class Connection(private val field: TextField?) : BaseInputConnection(this, false) {
+    private inner class Connection(private val target: TextField?) : BaseInputConnection(this, false) {
+        private val current: Boolean
+            get() = if (target == null) typing.textField == null else target.sameAs(typing.textField)
+
         private fun edit(edit: () -> Unit): Boolean {
-            if (typing.textField == field) edit()
+            if (current) edit()
             return true
         }
 
@@ -117,10 +133,16 @@ class DesktopKeyboard(context: Context, type: (Typed, Int) -> Boolean, reader: (
         override fun performEditorAction(editorAction: Int): Boolean =
             edit { typing.key(Typed.Key(DesktopInput.softKeyCode(KeyEvent.KEYCODE_ENTER))) }
 
-        override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence = ""
+        /** Only the field's own: another's could be private. */
+        private val text: FieldText?
+            get() = typing.fieldText.takeIf { target != null && current }
 
-        override fun getTextAfterCursor(length: Int, flags: Int): CharSequence = ""
+        override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence =
+            text?.before?.takeLast(length.coerceAtLeast(0)).orEmpty()
 
-        override fun getSelectedText(flags: Int): CharSequence? = null
+        override fun getTextAfterCursor(length: Int, flags: Int): CharSequence =
+            text?.after?.take(length.coerceAtLeast(0)).orEmpty()
+
+        override fun getSelectedText(flags: Int): CharSequence? = text?.selected?.ifEmpty { null }
     }
 }

@@ -108,6 +108,8 @@ class DesktopScriptTest(unittest.TestCase):
         for gtk in ["gtk-3.0", "gtk-4.0"]:
             self.assertIn("gtk-theme-name=Breeze-Dark", (config / gtk / "settings.ini").read_text())
         self.assertIn("color-scheme='prefer-dark'", (config / "glib-2.0/settings/keyfile").read_text())
+        input_method = self.home / ".local/share/pagurus/pagurus-input.desktop"
+        self.assertIn("Exec=/usr/local/bin/pagurus-input\n", input_method.read_text())
         self.assertEqual((self.home / ".local/share/pagurus/wallpaper.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
 
     def test_setup_keeps_changed_settings(self):
@@ -434,6 +436,8 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertIn("plasma org.kde.plasma.desktop 1\n", self.logged())
         self.assertFalse(output.exists())
         self.assertEqual(kwinrc.read_text(), "[Wayland]\nVirtualKeyboardEnabled=true\n")
+        input_method = self.home / ".local/share/pagurus/pagurus-input.desktop"
+        self.assertIn(f"--file kwinrc --group Wayland --key InputMethod {input_method}", self.configured())
 
     def test_the_desktop_names_kwin_s_socket_once_the_shell_is_up(self):
         runtime = self.runtime_with_socket("wayland-0", "wayland-desktop")

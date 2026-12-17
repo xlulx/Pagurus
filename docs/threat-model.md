@@ -103,7 +103,8 @@ A lost or stolen unlocked device, and Android or adb bugs, are out of scope.
   simply not where tools look for one.
 - What is typed on the desktop with the on-screen keyboard, passwords
   included, goes through `pagurus-input`, a program in the Linux
-  environment, on its way to the window it is typed into. A program there
+  environment that KWin runs as its input method, on its way to the window
+  it is typed into. A program there
   that sets out to read it may manage to, as it may read anything else in
   the environment: install only programs you trust.
 - `pagurus-input` also tells the app when a text field in a desktop app is
@@ -112,8 +113,14 @@ A lost or stolen unlocked device, and Android or adb bugs, are out of scope.
   learn nothing, as outside a text field. A desktop app that does not mark
   its password field so gets suggestions there, and the Android keyboard
   may learn what is typed. When the focus moves to a private field, the
-  keyboard is told a few milliseconds later: a key pressed before then
+  keyboard is told about 50 milliseconds later (`pagurus-input` waits for
+  everything KWin has to say about the field): a key pressed before then
   reaches a keyboard still set up for the field before.
+- For a field that is not private, `pagurus-input` also passes on the text
+  around the cursor (up to 4000 bytes), which the Android keyboard reads for
+  its suggestions and corrections, and may learn from. It never passes on a
+  private field's text. As above, a field the desktop app does not mark as
+  private is not private here.
   Text composed for one field is dropped once another has the focus, so it
   does not land in a field the keyboard was not set up for.
   A program that takes `pagurus-input`'s place can report any field as not

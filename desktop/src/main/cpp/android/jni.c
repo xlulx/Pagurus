@@ -32,7 +32,7 @@ static void on_ready(void) { set_state(2); }
 
 static JavaVM *g_vm;
 static jclass g_compositor;
-static jmethodID g_on_text_field;
+static jmethodID g_on_text_field, g_on_surrounding;
 /* The compositor thread's, once it has called into Java. */
 static JNIEnv *g_compositor_env;
 
@@ -49,6 +49,29 @@ static void on_text_field(uint32_t reader, int active, uint32_t field, uint32_t 
         (*env)->ExceptionDescribe(env);
         (*env)->ExceptionClear(env);
     }
+}
+
+/* Compositor.onSurrounding, on the compositor thread. */
+static void on_surrounding(uint32_t reader, uint32_t field, uint32_t cursor, uint32_t anchor, const char *utf8,
+                           size_t length) {
+    if (!g_compositor_env && (*g_vm)->AttachCurrentThread(g_vm, &g_compositor_env, NULL) != JNI_OK) {
+        g_compositor_env = NULL;
+        return;
+    }
+    JNIEnv *env = g_compositor_env;
+    jbyteArray text = (*env)->NewByteArray(env, (jsize)length);
+    if (!text) {
+        (*env)->ExceptionClear(env);
+        return;
+    }
+    (*env)->SetByteArrayRegion(env, text, 0, (jsize)length, (const jbyte *)utf8);
+    (*env)->CallStaticVoidMethod(env, g_compositor, g_on_surrounding, (jint)reader, (jint)field, (jint)cursor,
+                                 (jint)anchor, text);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionDescribe(env);
+        (*env)->ExceptionClear(env);
+    }
+    (*env)->DeleteLocalRef(env, text);
 }
 
 /* NULL if it could not be copied. */
@@ -94,6 +117,8 @@ JNIEXPORT jboolean JNICALL JNI_METHOD(nativeStart)(JNIEnv *env, jobject thiz, js
         g_compositor = (*env)->NewGlobalRef(env, (*env)->GetObjectClass(env, thiz));
         g_on_text_field = (*env)->GetStaticMethodID(env, g_compositor, "onTextField", "(IZIII)V");
         if (!g_on_text_field) (*env)->ExceptionClear(env);
+        g_on_surrounding = (*env)->GetStaticMethodID(env, g_compositor, "onSurrounding", "(IIII[B)V");
+        if (!g_on_surrounding) (*env)->ExceptionClear(env);
     }
     struct comp_config *config = calloc(1, sizeof(*config));
     if (!renderer || !config) {
@@ -106,7 +131,8 @@ JNIEXPORT jboolean JNICALL JNI_METHOD(nativeStart)(JNIEnv *env, jobject thiz, js
         .desktop_socket_name = copy_string(env, desktop_display), .input_socket_name = copy_string(env, input_socket),
         .renderer = renderer, .log = log_line,
         .width = width, .height = height, .scale = scale, .refresh_mhz = refresh_mhz, .ready = on_ready,
-        .text_field = g_on_text_field ? on_text_field : NULL};
+        .text_field = g_on_text_field ? on_text_field : NULL,
+        .surrounding = g_on_surrounding ? on_surrounding : NULL};
     pthread_t thread;
     pthread_attr_t attr;
     pthread_attr_init(&attr);

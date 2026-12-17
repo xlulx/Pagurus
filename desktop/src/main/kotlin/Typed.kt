@@ -29,9 +29,14 @@ sealed interface Typed {
 
 /**
  * A text field focused in a desktop app that pagurus-input [reader] reaches, with its text-input-v3 content type:
- * text then goes into it as it is composed, not typed. [id] is new each time a field gets the focus.
+ * text then goes into it as it is composed, not typed. [id] is new each time a field gets the focus. [text] is what
+ * it has around the cursor, once the app tells; never for a private one.
  */
-data class TextField(val reader: Int, val id: Int, val hint: Int, val purpose: Int) {
+data class TextField(val reader: Int, val id: Int, val hint: Int, val purpose: Int, val text: FieldText? = null) {
+    /** The same field: only its [text] may differ. */
+    fun sameAs(other: TextField?): Boolean = other != null && other.reader == reader && other.id == id
+
+
     /** A password, a PIN or text the app marks as hidden or sensitive: nothing should learn or suggest it. */
     val private: Boolean
         get() = purpose == PURPOSE_PASSWORD || purpose == PURPOSE_PIN || hint and (HINT_HIDDEN or HINT_SENSITIVE) != 0
@@ -41,6 +46,31 @@ data class TextField(val reader: Int, val id: Int, val hint: Int, val purpose: I
         const val HINT_SENSITIVE = 0x80
         const val PURPOSE_PASSWORD = 8
         const val PURPOSE_PIN = 9
+    }
+}
+
+/** A text field's text around the cursor, what is selected in the middle: before and after are around it. */
+data class FieldText(val before: String, val selected: String, val after: String) {
+    companion object {
+        /**
+         * From [utf8] with the cursor and the anchor (the selection's other end) as byte offsets into it; null unless
+         * both are at characters' starts in valid UTF-8.
+         */
+        fun parse(utf8: ByteArray, cursor: Int, anchor: Int): FieldText? {
+            val start = minOf(cursor, anchor)
+            val end = maxOf(cursor, anchor)
+            if (start < 0 || end > utf8.size) return null
+            val parts = listOf(0 to start, start to end, end to utf8.size).map { (from, to) ->
+                decode(utf8.copyOfRange(from, to)) ?: return null
+            }
+            return FieldText(parts[0], parts[1], parts[2])
+        }
+
+        private fun decode(utf8: ByteArray): String? = try {
+            Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(utf8)).toString()
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            null
+        }
     }
 }
 
@@ -83,12 +113,22 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
     private var composing = ""
     private var composingReader = 0
 
-    /** The text field focused in the desktop: what was being composed is left as it is. */
+    /** The text field focused in the desktop: what was being composed in another one is left as it is. */
     var textField: TextField? = null
         set(value) {
+            if (value?.sameAs(field) != true) composing = ""
             field = value
-            composing = ""
         }
+
+    /** What the input method sees of the focused text field: its text, with what it is composing at the cursor. */
+    val fieldText: FieldText?
+        get() = focusedField?.takeIf { !it.private }?.text?.let {
+            if (composing.isEmpty()) it else it.copy(before = it.before + composing, selected = "")
+        }
+
+    /** Where what is composed starts in [fieldText]'s, or -1. */
+    val composingStart: Int
+        get() = if (composing.isEmpty()) -1 else (fieldText?.before?.length ?: return -1) - composing.length
 
     /** The focused text field that typing goes into now. */
     val focusedField: TextField?
