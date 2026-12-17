@@ -98,15 +98,6 @@ static void bind_output(struct wl_client *c, void *data, uint32_t version, uint3
     output_send_state(r);
 }
 
-/* About 1280x720 on the output, or 720x1280 on a portrait one, in quarters, at least 1. */
-static double fitting_zoom(int width, int height) {
-    int longer = width > height ? width : height, shorter = width > height ? height : width;
-    double zoom = longer / 1280.0;
-    if (shorter / 720.0 < zoom) zoom = shorter / 720.0;
-    zoom = (int)(zoom * 4 + 0.5) / 4.0;
-    return zoom < 1 ? 1 : zoom;
-}
-
 /* Rounded up: the last row and column overhang the output rather than leave a gap. */
 static int units_of(int pixels, double unit) {
     int units = (int)(pixels / unit);
@@ -120,7 +111,7 @@ static void resize(int width, int height, int scale) {
     int unit_width = width / scale, unit_height = height / scale;
     if (g_comp.desktop_clients > 0) {
         scale = 1;
-        unit = g_comp.desktop_zoom > 0 ? g_comp.desktop_zoom : fitting_zoom(width, height);
+        unit = g_comp.desktop_zoom;
         unit_width = units_of(width, unit);
         unit_height = units_of(height, unit);
     }
@@ -198,7 +189,7 @@ void comp_redraw(void) { queue(MSG_REDRAW, 0, 0, 0, 0, 0); }
 void comp_set_desktop_zoom(double zoom) { queue(MSG_ZOOM, 0, 0, 0, zoom, 0); }
 
 static void set_desktop_zoom(double zoom) {
-    if (!(zoom >= 0 && zoom <= 8)) return;
+    if (!(zoom > 0 && zoom <= 8)) return;
     g_comp.desktop_zoom = zoom;
     resize(g_comp.width, g_comp.height, g_comp.app_scale);
 }

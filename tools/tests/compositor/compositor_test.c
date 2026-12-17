@@ -546,6 +546,23 @@ int main(int argc, char **argv) {
     WAIT_FOR(frame_done == 3);
     CHECK(frame_done == 3, "frame after the window came back: %d", frame_done);
 
+    /* A toplevel that changes its buffer scale is sent its size again (KWin sizes its buffer then); not when the
+     * scale stays. */
+    int rescale_configures = configure.count;
+    wl_surface_set_buffer_scale(surface, 3);
+    wl_surface_commit(surface);
+    WAIT_FOR(configure.count > rescale_configures);
+    CHECK(configure.count == rescale_configures + 1, "new buffer scale: %d configures",
+          configure.count - rescale_configures);
+    wl_surface_set_buffer_scale(surface, 3);
+    wl_surface_commit(surface);
+    for (int i = 0; i < 5; i++) wl_display_roundtrip(dpy);
+    CHECK(configure.count == rescale_configures + 1, "same buffer scale: %d configures",
+          configure.count - rescale_configures);
+    wl_surface_set_buffer_scale(surface, 2);
+    wl_surface_commit(surface);
+    WAIT_FOR(configure.count > rescale_configures + 1);
+
     /* A client of the desktop socket gets pixels: scale 1 while it is connected, then the app's scale again. */
     snprintf(path, sizeof(path), "%s/wayland-test-desktop", g_runtime);
     struct wl_display *nested = wl_display_connect(path);
@@ -567,17 +584,14 @@ int main(int argc, char **argv) {
         comp_pointer_motion(100, 50);
         WAIT_FOR(ptr.x == 80 && ptr.y == 40);
         CHECK(ptr.x == 80 && ptr.y == 40, "zoom: pointer at %g,%g", ptr.x, ptr.y);
-        /* 0 fits about 1280x720: on this output, its pixels. */
-        comp_set_desktop_zoom(0);
-        WAIT_FOR(configure.width == 800);
-        CHECK(out.width == 800 && configure.width == 800 && configure.height == 600, "fitting zoom: configure %dx%d",
-              configure.width, configure.height);
-        /* A portrait output fits about 720x1280. */
+        /* Turned to portrait, the zoom stays. */
+        comp_set_desktop_zoom(1.5);
         comp_resize(1080, 2400, 2);
         WAIT_FOR(configure.width == 720);
         CHECK(out.width == 720 && out.height == 1600 && configure.width == 720 && configure.height == 1600,
-              "portrait fitting zoom: output %dx%d, configure %dx%d", out.width, out.height, configure.width,
+              "portrait zoom: output %dx%d, configure %dx%d", out.width, out.height, configure.width,
               configure.height);
+        comp_set_desktop_zoom(1);
         comp_resize(800, 600, 2);
         WAIT_FOR(configure.width == 800);
         wl_display_disconnect(nested);
