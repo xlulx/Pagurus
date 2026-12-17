@@ -58,6 +58,8 @@ void comp_pointer_motion(double x, double y);
 void comp_pointer_button(uint32_t button, int pressed);
 /* In 1/120 of a wheel step, positive down and right. */
 void comp_pointer_axis(int vertical120, int horizontal120);
+/* Fingers scrolling, in output pixels, positive down and right; stop once they are lifted. */
+void comp_pointer_scroll(double dx, double dy, int stop);
 /* key: a Linux KEY_* (evdev) code. */
 void comp_key(uint32_t key, int pressed);
 

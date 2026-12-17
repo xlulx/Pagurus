@@ -119,6 +119,7 @@ COMP_HIDDEN int seat_cursor_item(struct comp_draw_item *item);
 COMP_HIDDEN void seat_pointer_motion(double x, double y);
 COMP_HIDDEN void seat_pointer_button(uint32_t button, int pressed);
 COMP_HIDDEN void seat_pointer_axis(int vertical120, int horizontal120);
+COMP_HIDDEN void seat_pointer_scroll(double dx, double dy, int stop);
 COMP_HIDDEN void seat_key(uint32_t key, int pressed);
 COMP_HIDDEN void seat_touch(enum comp_touch_action action, int id, double x, double y);
 
