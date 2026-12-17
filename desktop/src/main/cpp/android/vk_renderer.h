@@ -10,3 +10,5 @@
 const struct comp_renderer *vk_renderer_create(void (*log)(const char *message));
 /* From any thread. NULL: the window is going away; returns once it is no longer used. */
 void vk_renderer_set_window(ANativeWindow *window);
+/* From any thread: the window's size in pixels, as Android gave it (surfaceChanged). */
+void vk_renderer_set_size(int width, int height);

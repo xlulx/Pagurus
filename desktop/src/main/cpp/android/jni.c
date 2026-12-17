@@ -160,6 +160,7 @@ JNIEXPORT void JNICALL JNI_METHOD(nativeSetSurface)(JNIEnv *env, jobject thiz, j
 }
 
 JNIEXPORT void JNICALL JNI_METHOD(nativeResize)(JNIEnv *env, jobject thiz, jint width, jint height, jint scale) {
+    vk_renderer_set_size(width, height);
     comp_resize(width, height, scale);
 }
 
