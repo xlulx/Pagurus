@@ -38,12 +38,16 @@ fun desktopOrientation(mobileShell: Boolean): Int =
 /** What the menu's items do. */
 class DesktopMenuActions(
     val keyboard: () -> Unit,
+    val touch: (TouchMode) -> Unit,
     val scale: (Float?) -> Unit,
     val leave: () -> Unit,
     val shellSwitched: () -> Unit = {},
 )
 
-/** The desktop's menu, over it: the keyboard (when it can type), the scale (when a host is there) and leaving. */
+/**
+ * The desktop's menu, over it: the keyboard (when it can type), what touch is, the scale and shell (when a host is
+ * there) and leaving.
+ */
 @SuppressLint("ViewConstructor")
 class DesktopMenu(context: Context, private val actions: DesktopMenuActions) : FrameLayout(context) {
     private val panel = LinearLayout(context)
@@ -64,12 +68,22 @@ class DesktopMenu(context: Context, private val actions: DesktopMenuActions) : F
     val opened: Boolean
         get() = visibility == VISIBLE
 
-    fun open(host: DesktopHost?, keyboard: Boolean) {
+    fun open(host: DesktopHost?, keyboard: Boolean, touch: TouchMode) {
         panel.removeAllViews()
         if (keyboard) panel.addView(item(R.drawable.ic_keyboard, R.string.desktop_menu_keyboard) { close(); actions.keyboard() })
+        panel.addView(item(R.drawable.ic_touch_app, R.string.desktop_menu_touch, null))
+        panel.addView(chips(TouchMode.entries.map { context.getString(touchLabel(it)) }, TouchMode.entries.indexOf(touch)) {
+            val mode = TouchMode.entries[it]
+            if (mode != touch) actions.touch(mode)
+        })
         if (host != null) {
             panel.addView(item(R.drawable.ic_fit_screen, R.string.desktop_menu_scale, null))
-            panel.addView(scales(host))
+            val scales = host.scales
+            val labels = scales.map { it?.let(::scaleLabel) ?: context.getString(R.string.desktop_menu_scale_auto) }
+            panel.addView(chips(labels, scales.indexOf(host.scale)) {
+                val scale = scales[it]
+                if (scale != host.scale) actions.scale(scale)
+            })
             panel.addView(item(R.drawable.ic_devices, R.string.desktop_menu_shell) { close(); host.switchShell(actions.shellSwitched) })
         }
         panel.addView(item(R.drawable.ic_logout, R.string.desktop_menu_leave) { close(); actions.leave() })
@@ -104,15 +118,15 @@ class DesktopMenu(context: Context, private val actions: DesktopMenuActions) : F
         return row
     }
 
-    private fun scales(host: DesktopHost): View {
+    /** One chip for each label, [selected] marked; [pick] has the tapped one's index. */
+    private fun chips(labels: List<String>, selected: Int, pick: (Int) -> Unit): View {
         val row = LinearLayout(context)
         row.orientation = LinearLayout.HORIZONTAL
         row.setPadding(dp(16), 0, dp(16), dp(8))
-        val kept = host.scale
-        for (scale in host.scales) {
-            val selected = scale == kept
+        labels.forEachIndexed { index, label ->
+            val selected = index == selected
             row.addView(TextView(context).apply {
-                text = scale?.let(::scaleLabel) ?: context.getString(R.string.desktop_menu_scale_auto)
+                text = label
                 gravity = Gravity.CENTER
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 setTextColor(if (selected) ON_SELECTED else ON_PANEL)
@@ -120,7 +134,7 @@ class DesktopMenu(context: Context, private val actions: DesktopMenuActions) : F
                 isSelected = selected
                 setOnClickListener {
                     close()
-                    if (scale != host.scale) actions.scale(scale)
+                    pick(index)
                 }
             }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(6) })
         }
@@ -143,6 +157,12 @@ class DesktopMenu(context: Context, private val actions: DesktopMenuActions) : F
         val SELECTED = Color.rgb(0xA9, 0xDA, 0xFE)
         val ON_SELECTED = Color.rgb(0x15, 0x4E, 0x6C)
     }
+}
+
+private fun touchLabel(mode: TouchMode): Int = when (mode) {
+    TouchMode.DIRECT -> R.string.desktop_menu_touch_direct
+    TouchMode.MOUSE -> R.string.desktop_menu_touch_mouse
+    TouchMode.TOUCHPAD -> R.string.desktop_menu_touch_touchpad
 }
 
 /** 1.5 as "1.5×", 2 as "2×". */

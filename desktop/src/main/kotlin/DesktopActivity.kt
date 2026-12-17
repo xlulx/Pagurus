@@ -14,6 +14,7 @@ import android.view.RoundedCorner
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -22,8 +23,8 @@ import android.widget.TextView
 import io.github.xlulx.pagurus.runtime.DesktopBridge
 
 /**
- * The compositor's screen, full screen. Touch acts as a mouse with one button; while the keyboard is up, two fingers
- * slide the desktop under it. Back (the side swipe) opens the desktop's menu.
+ * The compositor's screen, full screen. Touch is what the menu chose for the shell ([TouchMode]); while the keyboard is
+ * up, two fingers slide the desktop under it. Back (the side swipe) opens the desktop's menu.
  */
 class DesktopActivity : Activity(), SurfaceHolder.Callback {
     private var scale = 1
@@ -31,6 +32,8 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
     private var keyboard: DesktopKeyboard? = null
     private var menu: DesktopMenu? = null
     private var leaveRequests: LeaveRequests? = null
+    private var touchModes: TouchModes? = null
+    private var touchInput: TouchInput? = null
 
     private var textFieldListener: ((TextField?) -> Unit)? = null
 
@@ -61,6 +64,15 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         view.isFocusableInTouchMode = true
         // The compositor draws the clients' cursor.
         view.pointerIcon = PointerIcon.getSystemIcon(this, PointerIcon.TYPE_NULL)
+        val touchModes = TouchModes(getSharedPreferences(PREFS, MODE_PRIVATE))
+        this.touchModes = touchModes
+        val timer = TouchTimer { millis, block ->
+            val run = Runnable(block)
+            view.postDelayed(run, millis)
+            return@TouchTimer { view.removeCallbacks(run) }
+        }
+        touchInput = TouchInput(CompositorSeat, timer, ViewConfiguration.get(this).scaledTouchSlop.toFloat())
+            .apply { mode = touchModes.get(mobileShell) }
         view.setOnTouchListener { _, event -> onPointer(event) }
         view.setOnGenericMotionListener { _, event -> onPointer(event) }
         // The desktop is drawn only where the whole screen is visible; the rest stays black.
@@ -75,7 +87,8 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         textFieldListener = listener
         Compositor.textFieldListener = listener
         keyboard.textFieldChanged(Compositor.textField)
-        val menu = DesktopMenu(this, DesktopMenuActions(keyboard = keyboard::toggle, scale = { host?.setScale(it) },
+        val menu = DesktopMenu(this, DesktopMenuActions(keyboard = keyboard::toggle, touch = ::setTouchMode,
+            scale = { host?.setScale(it) },
             leave = ::finish, shellSwitched = ::shellSwitched))
         this.menu = menu
         val leaveRequests = LeaveRequests(DesktopBridge.runtimeDir(filesDir)) {
@@ -118,6 +131,7 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         Compositor.resize(width, height, scale)
         Compositor.setSurface(holder.surface)
+        touchInput?.size(width, height)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
@@ -144,7 +158,17 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
     private fun toggleMenu(menu: DesktopMenu) = if (menu.opened) {
         menu.close()
     } else {
-        menu.open(host, keyboard = Compositor.typingReader != Compositor.NO_READER || keyboard?.shown == true)
+        menu.open(host, keyboard = Compositor.typingReader != Compositor.NO_READER || keyboard?.shown == true,
+            touch = touchInput?.mode ?: TouchMode.MOUSE)
+    }
+
+    /** Without the app's host (the screen for terminal apps) touch is as on the desktop shell. */
+    private val mobileShell: Boolean
+        get() = host?.mobileShell ?: false
+
+    private fun setTouchMode(mode: TouchMode) {
+        touchModes?.set(mobileShell, mode)
+        touchInput?.mode = mode
     }
 
     /**
@@ -218,36 +242,21 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
         return true
     }
 
-    /** The first finger only. */
-    /** While the keyboard is up, two fingers slide the desktop under it instead (the first one's press is let go). */
+    /** While the keyboard is up, two fingers slide the desktop under it instead (what the first one did is let go). */
     private fun onTouch(event: MotionEvent): Boolean {
-        if (dragging || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) return onTwoFingers(event)
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                Compositor.pointerMotion(event.x, event.y)
-                Compositor.pointerButton(DesktopInput.BTN_LEFT, true)
-            }
-            MotionEvent.ACTION_MOVE -> Compositor.pointerMotion(event.getX(0), event.getY(0))
-            MotionEvent.ACTION_UP -> {
-                Compositor.pointerMotion(event.x, event.y)
-                Compositor.pointerButton(DesktopInput.BTN_LEFT, false)
-            }
-            MotionEvent.ACTION_CANCEL -> Compositor.pointerButton(DesktopInput.BTN_LEFT, false)
-            MotionEvent.ACTION_POINTER_UP -> {}
-            else -> return false
+        val input = touchInput ?: return false
+        if (!dragging && event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && keyboard?.shown == true) {
+            input.cancel()
+            dragging = true
         }
+        if (dragging) return onTwoFingers(event)
+        input.onTouch(event)
         return true
     }
 
     private fun onTwoFingers(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                if (!dragging && keyboard?.shown == true) {
-                    dragging = true
-                    Compositor.pointerButton(DesktopInput.BTN_LEFT, false)
-                }
-                dragY = Float.NaN
-            }
+            MotionEvent.ACTION_POINTER_DOWN -> dragY = Float.NaN
             MotionEvent.ACTION_POINTER_UP -> dragY = Float.NaN
             MotionEvent.ACTION_MOVE -> {
                 val y = fingersY(event)
@@ -312,10 +321,21 @@ class DesktopActivity : Activity(), SurfaceHolder.Callback {
 
     private fun shellSwitched() {
         val host = host ?: return
-        if (!isDestroyed) requestedOrientation = desktopOrientation(host.mobileShell)
+        if (isDestroyed) return
+        requestedOrientation = desktopOrientation(host.mobileShell)
+        touchInput?.mode = touchModes?.get(host.mobileShell) ?: return
+    }
+
+    private object CompositorSeat : TouchSeat {
+        override fun motion(x: Float, y: Float) = Compositor.pointerMotion(x, y)
+        override fun button(button: Int, pressed: Boolean) = Compositor.pointerButton(button, pressed)
+        override fun scroll(dx: Float, dy: Float, stop: Boolean) = Compositor.pointerScroll(dx, dy, stop)
+        override fun touch(action: Int, id: Int, x: Float, y: Float) = Compositor.touch(action, id, x, y)
     }
 
     companion object {
+        private const val PREFS = "desktop"
+
         /** Set by the app: what the menu changes there. */
         @Volatile
         var host: DesktopHost? = null

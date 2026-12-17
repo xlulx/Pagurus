@@ -65,6 +65,16 @@ object Compositor {
         if (running) nativePointerAxis(vertical120, horizontal120)
     }
 
+    /** Fingers scrolling, in screen pixels, positive down and right; [stop] once they are lifted. */
+    fun pointerScroll(dx: Float, dy: Float, stop: Boolean) {
+        if (running) nativePointerScroll(dx, dy, stop)
+    }
+
+    /** [action]: one of [TouchSeat]'s. */
+    fun touch(action: Int, id: Int, x: Float, y: Float) {
+        if (running) nativeTouch(action, id, x, y)
+    }
+
     fun key(evdevCode: Int, pressed: Boolean) {
         if (running) nativeKey(evdevCode, pressed)
     }
@@ -148,6 +158,8 @@ object Compositor {
     private external fun nativePointerMotion(x: Float, y: Float)
     private external fun nativePointerButton(button: Int, pressed: Boolean)
     private external fun nativePointerAxis(vertical120: Int, horizontal120: Int)
+    private external fun nativePointerScroll(dx: Float, dy: Float, stop: Boolean)
+    private external fun nativeTouch(action: Int, id: Int, x: Float, y: Float)
     private external fun nativeKey(key: Int, pressed: Boolean)
     private external fun nativeTypingReader(): Int
     private external fun nativeTypeText(reader: Int, modifiers: Int, utf8: ByteArray): Boolean

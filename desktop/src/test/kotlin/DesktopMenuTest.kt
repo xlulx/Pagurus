@@ -19,7 +19,7 @@ class DesktopMenuTest {
     private val done = mutableListOf<String>()
     private val menu = DesktopMenu(
         RuntimeEnvironment.getApplication(),
-        DesktopMenuActions(keyboard = { done += "keyboard" }, scale = { done += "scale $it" }, leave = { done += "leave" },
+        DesktopMenuActions(keyboard = { done += "keyboard" }, touch = { done += "touch $it" }, scale = { done += "scale $it" }, leave = { done += "leave" },
             shellSwitched = { done += "switched" }),
     )
 
@@ -47,7 +47,7 @@ class DesktopMenuTest {
     @Test
     fun `opens and closes, also by a tap outside its panel`() {
         assertFalse(menu.opened)
-        menu.open(host, keyboard = true)
+        menu.open(host, keyboard = true, touch = TouchMode.MOUSE)
         assertTrue(menu.opened)
         menu.performClick()
         assertFalse(menu.opened)
@@ -56,20 +56,20 @@ class DesktopMenuTest {
 
     @Test
     fun `keyboard and leave close it and do what they say`() {
-        menu.open(null, keyboard = true)
+        menu.open(null, keyboard = true, touch = TouchMode.MOUSE)
         clickItem("Keyboard")
         assertFalse(menu.opened)
-        menu.open(null, keyboard = true)
+        menu.open(null, keyboard = true, touch = TouchMode.MOUSE)
         clickItem("Leave desktop")
         assertEquals(listOf("keyboard", "leave"), done)
     }
 
     @Test
     fun `scale and the shell are offered only with a host, which marks the kept scale`() {
-        menu.open(null, keyboard = true)
-        assertEquals(listOf("Keyboard", "Leave desktop"), texts().map { it.text.toString() })
-        menu.open(host, keyboard = true)
-        assertEquals(listOf("Keyboard", "Scale", "Auto", "1×", "2×", "Mobile / Desktop", "Leave desktop"),
+        menu.open(null, keyboard = true, touch = TouchMode.MOUSE)
+        assertEquals(listOf("Keyboard", "Touch", "Direct", "Mouse", "Touchpad", "Leave desktop"), texts().map { it.text.toString() })
+        menu.open(host, keyboard = true, touch = TouchMode.MOUSE)
+        assertEquals(listOf("Keyboard", "Touch", "Direct", "Mouse", "Touchpad", "Scale", "Auto", "1×", "2×", "Mobile / Desktop", "Leave desktop"),
             texts().map { it.text.toString() })
         assertTrue(text("1×").isSelected)
         assertFalse(text("2×").isSelected)
@@ -77,7 +77,7 @@ class DesktopMenuTest {
 
     @Test
     fun `switching the shell closes the menu and says when it has switched`() {
-        menu.open(host, keyboard = false)
+        menu.open(host, keyboard = false, touch = TouchMode.MOUSE)
         clickItem("Mobile / Desktop")
         assertFalse(menu.opened)
         assertEquals(listOf("shell", "switched"), done)
@@ -91,20 +91,31 @@ class DesktopMenuTest {
 
     @Test
     fun `keyboard is offered only when it can type`() {
-        menu.open(null, keyboard = false)
-        assertEquals(listOf("Leave desktop"), texts().map { it.text.toString() })
+        menu.open(null, keyboard = false, touch = TouchMode.MOUSE)
+        assertEquals(listOf("Touch", "Direct", "Mouse", "Touchpad", "Leave desktop"), texts().map { it.text.toString() })
     }
 
     @Test
     fun `a scale chip closes the menu and changes only another scale`() {
-        menu.open(host, keyboard = true)
+        menu.open(host, keyboard = true, touch = TouchMode.MOUSE)
         text("1×").performClick()
         assertFalse(menu.opened)
-        menu.open(host, keyboard = true)
+        menu.open(host, keyboard = true, touch = TouchMode.MOUSE)
         text("Auto").performClick()
-        menu.open(host, keyboard = true)
+        menu.open(host, keyboard = true, touch = TouchMode.MOUSE)
         text("2×").performClick()
         assertEquals(listOf("scale null", "scale 2.0"), done)
+    }
+
+    @Test
+    fun `touch chips mark the mode and change it`() {
+        menu.open(null, keyboard = false, touch = TouchMode.MOUSE)
+        assertTrue(text("Mouse").isSelected)
+        text("Mouse").performClick()
+        menu.open(null, keyboard = false, touch = TouchMode.MOUSE)
+        text("Touchpad").performClick()
+        assertFalse(menu.opened)
+        assertEquals(listOf("touch TOUCHPAD"), done)
     }
 
     @Test
@@ -117,7 +128,7 @@ class DesktopMenuTest {
             override val mobileShell = true
             override fun switchShell(done: () -> Unit) = Unit
         }
-        menu.open(changing, keyboard = true)
+        menu.open(changing, keyboard = true, touch = TouchMode.MOUSE)
         current = 1f
         text("2×").performClick()
         assertEquals(listOf("scale 2.0"), done)
