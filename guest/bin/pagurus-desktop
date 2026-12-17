@@ -14,7 +14,8 @@
 #   pagurus-desktop scale FACTOR|auto
 #                             keep the desktop's scale, which the app sets
 #                             (auto: one that fits about 1280x720)
-#   pagurus-desktop status    print installed or missing, and the kept scale
+#   pagurus-desktop status    print installed or missing, the kept scale and
+#                             the kept shell (mobile or desktop)
 #   pagurus-desktop shell [mobile|desktop|toggle]
 #                             keep Plasma's shell and switch the running
 #                             desktop to it
@@ -529,7 +530,7 @@ scale() {
 status() {
   local state=installed
   [[ -n $(missing_packages) ]] && state=missing
-  printf '%s %s\n' "$state" "$(cat "$kept_scale" 2>/dev/null || echo auto)"
+  printf '%s %s %s\n' "$state" "$(cat "$kept_scale" 2>/dev/null || echo auto)" "$(current_shell)"
 }
 
 install_desktop() {
