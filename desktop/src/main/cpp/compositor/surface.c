@@ -184,8 +184,7 @@ static void send_toplevel_configure(struct surface *s) {
     if (state) *state = XDG_TOPLEVEL_STATE_ACTIVATED;
     state = wl_array_add(&states, sizeof(uint32_t));
     if (state) *state = s->fullscreen ? XDG_TOPLEVEL_STATE_FULLSCREEN : XDG_TOPLEVEL_STATE_MAXIMIZED;
-    xdg_toplevel_send_configure(s->xdg_toplevel, g_comp.width / g_comp.scale, g_comp.height / g_comp.scale,
-                                &states);
+    xdg_toplevel_send_configure(s->xdg_toplevel, g_comp.unit_width, g_comp.unit_height, &states);
     wl_array_release(&states);
     xdg_surface_send_configure(s->xdg_surface, wl_display_next_serial(g_comp.display));
 }
@@ -206,7 +205,7 @@ static void set_mapped(struct surface *s, int mapped) {
         /* wlroots' Wayland backend loses the size of a configure that comes while it commits its first frame. */
         int width = s->geometry[2], height = s->geometry[3];
         if (width <= 0) surface_size(s, &width, &height);
-        if (width != g_comp.width / g_comp.scale || height != g_comp.height / g_comp.scale)
+        if (width != g_comp.unit_width || height != g_comp.unit_height)
             send_toplevel_configure(s);
     }
     comp_schedule_render();
@@ -869,10 +868,11 @@ static void add_item(struct draw_list *dl, struct surface *s, int x, int y) {
     surface_size(s, &w, &h);
     struct comp_draw_item *it = &dl->items[dl->count++];
     it->texture = s->texture;
-    it->x = x * g_comp.scale;
-    it->y = y * g_comp.scale;
-    it->width = w * g_comp.scale;
-    it->height = h * g_comp.scale;
+    it->x = comp_pixels(x);
+    it->y = comp_pixels(y);
+    /* From the far edge, so that neighbours meet without a gap. */
+    it->width = comp_pixels(x + w) - it->x;
+    it->height = comp_pixels(y + h) - it->y;
     if (s->src[2] > 0) {
         it->src_x = s->src[0] * (float)s->scale;
         it->src_y = s->src[1] * (float)s->scale;

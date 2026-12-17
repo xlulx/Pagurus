@@ -14,7 +14,8 @@ struct comp_config {
     /* NULL: "wayland-0". */
     const char *socket_name;
     /* NULL, or a second socket for nested desktops. While a client of it is connected the output scale is 1:
-     * wlroots' Wayland backend ignores the output scale, so it gets the size in pixels and scales by itself. */
+     * wlroots' Wayland backend ignores the output scale, so it gets the size in pixels and scales by itself. Or
+     * in pixels of the desktop's zoom (comp_set_desktop_zoom), which the compositor scales up. */
     const char *desktop_socket_name;
     /* NULL, or a socket for the program that types what comp_type_text and comp_type_key send into a desktop. */
     const char *input_socket_name;
@@ -39,6 +40,10 @@ int comp_run(const struct comp_config *config);
  * the compositor thread. Coordinates are output pixels. */
 void comp_stop(void);
 void comp_resize(int width, int height, int scale);
+/* While a client of the desktop socket is connected, each of its pixels is zoom output pixels: it draws fewer, and
+ * at the size it is made for, as KWin's software drawing only does at its scale 1. 0: a zoom that fits about
+ * 1280x720 on the output, in quarters. 1 at first. */
+void comp_set_desktop_zoom(double zoom);
 /* The renderer's window came or changed: draw again. */
 void comp_redraw(void);
 void comp_pointer_motion(double x, double y);

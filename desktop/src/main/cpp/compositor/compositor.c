@@ -21,7 +21,7 @@ struct comp g_comp;
 
 enum msg_type {
     MSG_STOP, MSG_RESIZE, MSG_REDRAW, MSG_MOTION, MSG_BUTTON, MSG_AXIS, MSG_KEY, MSG_TOUCH, MSG_TYPE_TEXT, MSG_TYPE_KEY,
-    MSG_FIELD_COMMIT, MSG_FIELD_COMPOSE, MSG_FIELD_KEY
+    MSG_FIELD_COMMIT, MSG_FIELD_COMPOSE, MSG_FIELD_KEY, MSG_ZOOM
 };
 
 /* Written whole by one write(2): smaller than PIPE_BUF. */
@@ -63,8 +63,15 @@ void comp_schedule_render(void) {
 
 /* ---- wl_output */
 
+int comp_pixels(double units) {
+    double pixels = units * g_comp.unit;
+    return (int)(pixels < 0 ? pixels - 0.5 : pixels + 0.5);
+}
+
 static void output_send_state(struct wl_resource *r) {
-    wl_output_send_mode(r, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED, g_comp.width, g_comp.height,
+    int zoomed = g_comp.unit != g_comp.scale;
+    wl_output_send_mode(r, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED,
+                        zoomed ? g_comp.unit_width : g_comp.width, zoomed ? g_comp.unit_height : g_comp.height,
                         g_comp.refresh_mhz);
     if (wl_resource_get_version(r) >= WL_OUTPUT_SCALE_SINCE_VERSION) wl_output_send_scale(r, g_comp.scale);
     if (wl_resource_get_version(r) >= WL_OUTPUT_DONE_SINCE_VERSION) wl_output_send_done(r);
@@ -91,14 +98,38 @@ static void bind_output(struct wl_client *c, void *data, uint32_t version, uint3
     output_send_state(r);
 }
 
+/* About 1280x720 on the output, in quarters, at least 1. */
+static double fitting_zoom(int width, int height) {
+    double zoom = width / 1280.0;
+    if (height / 720.0 < zoom) zoom = height / 720.0;
+    zoom = (int)(zoom * 4 + 0.5) / 4.0;
+    return zoom < 1 ? 1 : zoom;
+}
+
+/* Rounded up: the last row and column overhang the output rather than leave a gap. */
+static int units_of(int pixels, double unit) {
+    int units = (int)(pixels / unit);
+    return units * unit < pixels - 0.01 ? units + 1 : units;
+}
+
 static void resize(int width, int height, int scale) {
     if (width <= 0 || height <= 0 || scale <= 0) return;
     g_comp.app_scale = scale;
-    if (g_comp.desktop_clients > 0) scale = 1;
-    if (width == g_comp.width && height == g_comp.height && scale == g_comp.scale) return;
+    double unit = scale;
+    int unit_width = width / scale, unit_height = height / scale;
+    if (g_comp.desktop_clients > 0) {
+        scale = 1;
+        unit = g_comp.desktop_zoom > 0 ? g_comp.desktop_zoom : fitting_zoom(width, height);
+        unit_width = units_of(width, unit);
+        unit_height = units_of(height, unit);
+    }
+    if (width == g_comp.width && height == g_comp.height && scale == g_comp.scale && unit == g_comp.unit) return;
     g_comp.width = width;
     g_comp.height = height;
     g_comp.scale = scale;
+    g_comp.unit = unit;
+    g_comp.unit_width = unit_width;
+    g_comp.unit_height = unit_height;
     struct wl_resource *r;
     wl_resource_for_each(r, &g_comp.outputs) output_send_state(r);
     toplevels_configure();
@@ -163,6 +194,13 @@ static int queue(enum msg_type type, int32_t a, int32_t b, int32_t c, double x, 
 void comp_stop(void) { queue(MSG_STOP, 0, 0, 0, 0, 0); }
 void comp_resize(int width, int height, int scale) { queue(MSG_RESIZE, width, height, scale, 0, 0); }
 void comp_redraw(void) { queue(MSG_REDRAW, 0, 0, 0, 0, 0); }
+void comp_set_desktop_zoom(double zoom) { queue(MSG_ZOOM, 0, 0, 0, zoom, 0); }
+
+static void set_desktop_zoom(double zoom) {
+    if (!(zoom >= 0 && zoom <= 8)) return;
+    g_comp.desktop_zoom = zoom;
+    resize(g_comp.width, g_comp.height, g_comp.app_scale);
+}
 void comp_pointer_motion(double x, double y) { queue(MSG_MOTION, 0, 0, 0, x, y); }
 void comp_pointer_button(uint32_t button, int pressed) { queue(MSG_BUTTON, (int32_t)button, pressed, 0, 0, 0); }
 void comp_pointer_axis(int vertical120, int horizontal120) { queue(MSG_AXIS, vertical120, horizontal120, 0, 0, 0); }
@@ -208,6 +246,7 @@ static int on_queue(int fd, uint32_t mask, void *data) {
         case MSG_STOP: wl_display_terminate(g_comp.display); break;
         case MSG_RESIZE: resize(m.a, m.b, m.c); break;
         case MSG_REDRAW: comp_schedule_render(); break;
+        case MSG_ZOOM: set_desktop_zoom(m.x); break;
         case MSG_MOTION: seat_pointer_motion(m.x, m.y); break;
         case MSG_BUTTON: seat_pointer_button((uint32_t)m.a, m.b); break;
         case MSG_AXIS: seat_pointer_axis(m.a, m.b); break;
@@ -294,6 +333,10 @@ int comp_run(const struct comp_config *config) {
     g_comp.width = config->width > 0 ? config->width : 1280;
     g_comp.height = config->height > 0 ? config->height : 720;
     g_comp.scale = g_comp.app_scale = config->scale > 0 ? config->scale : 1;
+    g_comp.unit = g_comp.scale;
+    g_comp.unit_width = g_comp.width / g_comp.scale;
+    g_comp.unit_height = g_comp.height / g_comp.scale;
+    g_comp.desktop_zoom = 1;
     g_comp.refresh_mhz = config->refresh_mhz > 0 ? config->refresh_mhz : 60000;
     g_comp.runtime_dir = strdup(config->runtime_dir);
     wl_list_init(&g_comp.surfaces);

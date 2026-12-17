@@ -45,6 +45,14 @@ object Compositor {
         if (running) nativeResize(width, height, scale)
     }
 
+    /**
+     * How many screen pixels each of the desktop's is, while one runs: 1, or more for a desktop that cannot scale
+     * itself, which then draws fewer; null for one that fits about 1280x720.
+     */
+    fun setDesktopZoom(zoom: Float?) {
+        if (running) nativeSetDesktopZoom(zoom ?: 0f)
+    }
+
     fun pointerMotion(x: Float, y: Float) {
         if (running) nativePointerMotion(x, y)
     }
@@ -124,6 +132,7 @@ object Compositor {
     ): Boolean
     private external fun nativeSetSurface(surface: Surface?)
     private external fun nativeResize(width: Int, height: Int, scale: Int)
+    private external fun nativeSetDesktopZoom(zoom: Float)
     private external fun nativePointerMotion(x: Float, y: Float)
     private external fun nativePointerButton(button: Int, pressed: Boolean)
     private external fun nativePointerAxis(vertical120: Int, horizontal120: Int)
