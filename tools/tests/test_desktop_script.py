@@ -400,11 +400,13 @@ class DesktopScriptTest(unittest.TestCase):
                       "QT_QPA_PLATFORM=wayland GSETTINGS_BACKEND=keyfile\n", self.logged())
         self.assertTrue((self.home / ".config/plasmarc").is_file())
 
-    def session(self, runtime=None):
+    def session(self, runtime=None, data_dirs=None):
         """Like dbus-run-session: the session runs in its own, under a process of its own."""
         self.fake("plasma-mobile-envmanager", 'echo "envmanager $PLASMA_PLATFORM" >> "$LOG"')
         env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.home), "LOG": str(self.log),
                "XDG_RUNTIME_DIR": str(runtime or self.root)}
+        if data_dirs:
+            env["XDG_DATA_DIRS"] = data_dirs
         session = subprocess.Popen(["setsid", "-w", "bash", "-c", 'bash "$0" session; exit $?', str(SCRIPT)],
                                    env=env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL)
@@ -443,7 +445,7 @@ class DesktopScriptTest(unittest.TestCase):
     def test_the_session_starts_the_kept_shell_with_kwin_s_settings(self):
         self.fake("startplasma-wayland",
                   'echo "plasma $PLASMA_DEFAULT_SHELL $KWIN_WAYLAND_NO_PERMISSION_CHECKS" >> "$LOG"\n'
-                  'echo "qt quick [$QT_QUICK_BACKEND] gl $LIBGL_ALWAYS_SOFTWARE" >> "$LOG"')
+                  'echo "qt quick $QT_QUICK_BACKEND data $XDG_DATA_DIRS" >> "$LOG"')
         (self.home / ".config/pagurus").mkdir(parents=True)
         (self.home / ".config/pagurus/desktop-shell").write_text("desktop\n")
         output = self.home / ".config/kwinoutputconfig.json"
@@ -455,12 +457,43 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertIn("--key convergenceModeEnabled --notify true", self.configured())
         self.assertIn("envmanager phone:handset\n", self.logged())
         self.assertIn("plasma org.kde.plasma.desktop 1\n", self.logged())
-        # Qt Quick's software backend draws no layers, such as the mobile home screen's icons.
-        self.assertIn("qt quick [] gl 1\n", self.logged())
+        self.assertIn(f"qt quick software data {self.home}/.local/share/pagurus/desktop-data:"
+                      "/usr/local/share:/usr/share\n", self.logged())
         self.assertFalse(output.exists())
         self.assertEqual(kwinrc.read_text(), "[Wayland]\nVirtualKeyboardEnabled=true\n")
         input_method = self.home / ".local/share/pagurus/pagurus-input.desktop"
         self.assertIn(f"--file kwinrc --group Wayland --key InputMethod {input_method}", self.configured())
+
+    def test_the_session_s_home_screen_has_no_effects_software_cannot_draw(self):
+        self.fake("startplasma-wayland", "exit 0")
+        old = self.home / ".local/share/pagurus/desktop-data/plasma/plasmoids/org.kde.plasma.mobile.homescreen.folio"
+        (old / "contents/ui").mkdir(parents=True)
+        (old / "contents/ui/Gone.qml").write_text("")
+        installed = self.root / "share/plasma/plasmoids/org.kde.plasma.mobile.homescreen.folio/contents/ui"
+        (installed / "delegate").mkdir(parents=True)
+        (installed / "delegate/AbstractDelegate.qml").write_text(
+            "Item {\n    layer.enabled: root.shadow\n    layer.effect: DelegateShadow {}\n\n    Item {}\n}\n")
+        (installed / "AppDrawerGrid.qml").write_text("GridView {\n    reuseItems: true\n    layer.enabled: true\n}\n")
+        (installed / "AppDrawer.qml").write_text("""Item {
+        AppDrawerGrid {
+            id: appDrawerGrid
+            opacity: 0 // we display with the opacity gradient below
+        }
+
+        MobileShell.FlickableOpacityGradient {
+            anchors.fill: appDrawerGrid
+            flickable: appDrawerGrid
+        }
+}
+""")
+        self.assertEqual(self.ended(self.session(data_dirs=f"{self.root}/none:{self.root}/share")), 0)
+        copy = old / "contents/ui"
+        self.assertFalse((copy / "Gone.qml").exists())
+        self.assertEqual((copy / "delegate/AbstractDelegate.qml").read_text(),
+                         "Item {\n    layer.enabled: false\n\n    Item {}\n}\n")
+        self.assertEqual((copy / "AppDrawerGrid.qml").read_text(), "GridView {\n    reuseItems: true\n    clip: true\n}\n")
+        self.assertEqual((copy / "AppDrawer.qml").read_text(),
+                         "Item {\n        AppDrawerGrid {\n            id: appDrawerGrid\n        }\n\n}\n")
 
     def test_the_desktop_names_kwin_s_socket_once_the_shell_is_up(self):
         runtime = self.runtime_with_socket("wayland-0", "wayland-desktop")

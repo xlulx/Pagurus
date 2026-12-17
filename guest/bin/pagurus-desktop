@@ -33,8 +33,7 @@ PACKAGES=(
   plasma-mobile plasma-desktop kwin-wayland dbus-x11 qt6-wayland libkf6config-bin
   qml6-module-org-kde-kirigamiaddons-formcard qml6-module-org-kde-kirigamiaddons-components
   qml6-module-org-kde-kirigamiaddons-delegates
-  libkscreen-bin libegl-mesa0 libgl1-mesa-dri
-  konsole dolphin systemsettings breeze-gtk-theme breeze-cursor-theme fonts-noto-core
+  libkscreen-bin konsole dolphin systemsettings breeze-gtk-theme breeze-cursor-theme fonts-noto-core
 )
 # The desktop Pagurus installed before Plasma (labwc and LXQt), without what
 # Plasma uses too.
@@ -81,6 +80,8 @@ print(desktop > 0 && (tasks > 0 || !taskbar) ? "done" : "waiting");
 '
 WALLPAPER_VERSION=4
 BREEZE_COLORS=/usr/share/color-schemes/BreezeDark.colors
+# The mobile shell's home screen, in a data folder.
+HOME_SCREEN=plasma/plasmoids/org.kde.plasma.mobile.homescreen.folio
 # The compositor's sockets in XDG_RUNTIME_DIR: for a nested desktop, for apps.
 DESKTOP_DISPLAY=wayland-desktop
 APP_DISPLAY=wayland-0
@@ -95,6 +96,8 @@ kept_shell=$config/pagurus/desktop-shell
 kept_output_scale=$config/pagurus/desktop-output-scale
 # KWin starts the input method this names: the app's keyboard (pagurus-input).
 input_method=$data/pagurus/pagurus-input.desktop
+# Plasma's files as the session changes them, found before the installed ones.
+session_data=$data/pagurus/desktop-data
 
 die() { printf 'pagurus-desktop: %s\n' "$1" >&2; exit 1; }
 
@@ -469,10 +472,11 @@ session() {
   export XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true KDE_SESSION_VERSION=6
   export QT_QPA_PLATFORMTHEME=KDE QT_QUICK_CONTROLS_STYLE=org.kde.breeze
   export QT_ENABLE_GLYPH_CACHE_WORKAROUND=1 PLASMA_INTEGRATION_USE_PORTAL=1
-  # No GPU: KWin draws in software, and Qt Quick with OpenGL on Mesa's llvmpipe,
-  # as its software backend skips layers and effects, such as the mobile home
-  # screen's icons.
-  export KWIN_COMPOSE=Q LIBGL_ALWAYS_SOFTWARE=1
+  # No GPU: KWin and Qt Quick draw in software (OpenGL on Mesa's llvmpipe is
+  # far slower on a phone).
+  export KWIN_COMPOSE=Q QT_QUICK_BACKEND=software LIBGL_ALWAYS_SOFTWARE=1
+  software_home_screen
+  export XDG_DATA_DIRS=$session_data:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
   # KWin gives the shell its task list only once it finds the shell's program,
   # which it cannot always under proot. All programs here are the user's alike.
   export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1
@@ -514,6 +518,26 @@ session() {
   exit "$status"
 }
 
+
+# Qt Quick's software backend draws no layer effects or masks, and leaves out
+# what has one: the mobile home screen's icons, and its app drawer (shown only
+# through a fading mask). The session takes a copy of the installed home screen
+# without them; a layer that only clips becomes a clip.
+software_home_screen() {
+  local dir dirs copy=$session_data/$HOME_SCREEN
+  rm -rf "$copy"
+  IFS=: read -r -a dirs <<<"${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  for dir in "${dirs[@]}"; do
+    [[ -d $dir/$HOME_SCREEN ]] || continue
+    mkdir -p "$(dirname "$copy")" && cp -r "$dir/$HOME_SCREEN" "$copy" || return 0
+    find "$copy" -name '*.qml' -exec sed -E -i '/layer\.enabled:/{N
+s/layer\.enabled:[^\n]*\n[[:space:]]*layer\.effect:[^\n]*/layer.enabled: false/;t
+s/layer\.enabled:[^\n]*/clip: true/}' {} +
+    sed -i -e '/opacity: 0 \/\/ we display with the opacity gradient below/d' \
+      -e '/MobileShell\.FlickableOpacityGradient {/,/}/d' "$copy/contents/ui/AppDrawer.qml"
+    return 0
+  done
+}
 
 reset() {
   local file
