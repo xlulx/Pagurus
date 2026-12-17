@@ -161,6 +161,18 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertIn("--key menuFont ", self.configured())
         self.assertEqual(settings.read_text(), "[Settings]\ngtk-font-name=Noto Sans 11\n")
 
+    def test_setup_tries_the_look_again_after_a_failure(self):
+        self.fake("plasma-apply-colorscheme", 'echo "$*" >> "$LOG.colors"; exit 1')
+        self.run_script("setup")
+        self.assertFalse((self.home / ".config/pagurus/desktop-look").exists())
+        self.run_script("setup")
+        self.assertEqual(self.colors(), "PagurusDark\nPagurusDark\n")
+
+    def test_reset_sets_the_look_again(self):
+        self.run_script("setup")
+        self.run_script("reset")
+        self.assertEqual(self.colors(), "PagurusDark offscreen\nPagurusDark offscreen\n")
+
     def test_setup_keeps_the_user_s_colors(self):
         self.read("ColorScheme", "Mine")
         self.read("name", "mine")

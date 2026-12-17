@@ -51,14 +51,15 @@ SHELL_FIFO=pagurus-desktop.shell
 # Run by the shell: Pagurus' wallpaper, and on the taskbar apps this desktop
 # has (Plasma first pins some it does not), where they are still Plasma's
 # own (not written yet, or its defaults); "done" once it found them. Once for
-# each panel and desktop, where Plasma's defaults still are: a panel tall
-# enough for fingers, Pagurus' icon on the launcher, the date in numbers, and
-# room for the desktop icons' names.
+# each panel and desktop, where Plasma's defaults still are: the panel's
+# height for the larger font, Pagurus' icon on the launcher, the date in
+# numbers, and room for the desktop icons' names.
 FIRST_LOOK='
 for (const panel of panels()) {
   panel.currentConfigGroup = ["Pagurus"];
   if (panel.type !== "org.kde.panel" || panel.readConfig("look", "") !== "") continue;
-  panel.height = Math.max(panel.height, 2 * Math.ceil(gridUnit * 2.5 / 2));
+  // The default height with the earlier font (Noto Sans 10) becomes the default for this one.
+  if (panel.height === 44) panel.height = 2 * Math.floor(gridUnit * 2.5 / 2);
   for (const widget of panel.widgets("org.kde.plasma.kickoff")) {
     widget.currentConfigGroup = ["General"];
     if (["", "start-here-kde-symbolic"].includes(String(widget.readConfig("icon", "")))) {
@@ -538,29 +539,30 @@ EOF
 # one still is: what the user chose stays.
 apply_look() {
   [[ $(cat "$kept_look" 2>/dev/null) == "$LOOK_VERSION" ]] && return
-  local scheme key file app desktop=$HOME/Desktop
+  local scheme key file app desktop=$HOME/Desktop failed=0
   scheme=$(kreadconfig6 --file kdeglobals --group General --key ColorScheme)
   if [[ -z $scheme || $scheme == BreezeDark ]]; then
-    QT_QPA_PLATFORM=offscreen plasma-apply-colorscheme PagurusDark >/dev/null 2>&1
+    QT_QPA_PLATFORM=offscreen plasma-apply-colorscheme PagurusDark >/dev/null 2>&1 || failed=1
   fi
-  [[ $(kreadconfig6 --file plasmarc --group Theme --key name) == breeze-dark ]] &&
-    kwriteconfig6 --file plasmarc --group Theme --key name default
+  if [[ $(kreadconfig6 --file plasmarc --group Theme --key name) == breeze-dark ]]; then
+    kwriteconfig6 --file plasmarc --group Theme --key name default || failed=1
+  fi
   for key in font menuFont toolBarFont; do
     [[ -n $(kreadconfig6 --file kdeglobals --group General --key "$key") ]] ||
-      kwriteconfig6 --file kdeglobals --group General --key "$key" "$LOOK_FONT"
+      kwriteconfig6 --file kdeglobals --group General --key "$key" "$LOOK_FONT" || failed=1
   done
   for file in "$config/gtk-3.0/settings.ini" "$config/gtk-4.0/settings.ini" "$config/glib-2.0/settings/keyfile"; do
-    [[ -f $file ]] && sed -i -e 's/^gtk-font-name=Noto Sans 10$/gtk-font-name=Noto Sans 11/' \
-      -e "s/^font-name='Noto Sans 10'$/font-name='Noto Sans 11'/" "$file"
+    [[ ! -f $file ]] || sed -i -e 's/^gtk-font-name=Noto Sans 10$/gtk-font-name=Noto Sans 11/' \
+      -e "s/^font-name='Noto Sans 10'$/font-name='Noto Sans 11'/" "$file" || failed=1
   done
   # Plasma starts only launchers that may run.
-  mkdir -p "$desktop"
+  mkdir -p "$desktop" || failed=1
   for app in org.kde.dolphin org.kde.konsole systemsettings; do
     [[ -e $desktop/$app.desktop || ! -r /usr/share/applications/$app.desktop ]] ||
-      install -m 755 "/usr/share/applications/$app.desktop" "$desktop/$app.desktop"
+      install -m 755 "/usr/share/applications/$app.desktop" "$desktop/$app.desktop" || failed=1
   done
   [[ -e $desktop/pagurus.desktop ]] || {
-    cat >"$desktop/pagurus.desktop" <<'EOF'
+    cat >"$desktop/pagurus.desktop" <<'EOF' || failed=1
 [Desktop Entry]
 Type=Application
 Name=Back to Pagurus
@@ -568,9 +570,10 @@ Comment=Leave the desktop for the app; it keeps running
 Icon=pagurus
 Exec=pagurus-desktop leave
 EOF
-    chmod 755 "$desktop/pagurus.desktop"
+    chmod 755 "$desktop/pagurus.desktop" || failed=1
   }
-  keep "$kept_look" "$LOOK_VERSION"
+  # What failed is tried again on the next start.
+  ((failed)) || keep "$kept_look" "$LOOK_VERSION"
 }
 
 current_shell() {
@@ -798,6 +801,7 @@ reset() {
   for file in "${SETTINGS[@]}"; do
     [[ -e $config/$file ]] && mv -f "$config/$file" "$config/$file.bak"
   done
+  rm -f "$kept_look"
   setup
   echo "The desktop's settings are Pagurus' defaults again; the old ones are in *.bak files. They apply the next time the desktop starts."
 }
