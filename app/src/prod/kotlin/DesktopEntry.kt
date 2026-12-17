@@ -9,6 +9,8 @@ object DesktopEntry {
 
     fun startCompositor(context: Context): Boolean = false
 
+    fun zoom(zoom: Float?) = Unit
+
     fun show(context: Context) = Unit
 
     fun runtimeDir(context: Context): File? = null

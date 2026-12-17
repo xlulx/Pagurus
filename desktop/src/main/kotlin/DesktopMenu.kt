@@ -13,7 +13,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** What the desktop's menu changes in the app: the scale. */
+/** What the desktop's menu changes in the app: the scale and Plasma's shell. */
 interface DesktopHost {
     /** null is Auto: one that fits the screen. */
     val scales: List<Float?>
@@ -22,6 +22,13 @@ interface DesktopHost {
     val scale: Float?
 
     fun setScale(scale: Float?)
+
+    /** From the mobile shell to the desktop one, or back. */
+    fun switchShell()
+
+    /** While the desktop runs but its shell is not up yet: a loading screen covers its black screen. */
+    val starting: Boolean
+        get() = false
 }
 
 /** What the menu's items do. */
@@ -54,6 +61,7 @@ class DesktopMenu(context: Context, private val actions: DesktopMenuActions) : F
         if (host != null) {
             panel.addView(item(R.drawable.ic_fit_screen, R.string.desktop_menu_scale, null))
             panel.addView(scales(host))
+            panel.addView(item(R.drawable.ic_devices, R.string.desktop_menu_shell) { close(); host.switchShell() })
         }
         panel.addView(item(R.drawable.ic_logout, R.string.desktop_menu_leave) { close(); actions.leave() })
         visibility = VISIBLE

@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -119,6 +120,9 @@ class DesktopSession {
         }
     }
 
+    /** Whether it runs but has not said yet that its shell is up, with [ready] (DesktopBridge.READY). */
+    fun shellStarting(ready: File): Boolean = _run.value == DesktopRun.RUNNING && !ready.exists()
+
     /** Asks it to stop; [run] says when it has. */
     @Synchronized
     fun stop() {
@@ -199,7 +203,8 @@ internal fun desktopScaleArgument(scale: Float?): String =
  * The Desktop tab. Whether the desktop runs comes from [session] alone; Linux says whether it is installed.
  * [command] runs `pagurus-desktop` with arguments, [startInstall] starts `pagurus-desktop install --yes --progress`,
  * [launch] starts `pagurus-desktop run`, [prepare] starts the
- * compositor it draws on and [show] puts it on screen.
+ * compositor it draws on, [zoom] sets the scale there (KWin draws at scale 1, see Compositor.setDesktopZoom) and
+ * [show] puts it on screen.
  */
 class DesktopController(
     private val scope: CoroutineScope,
@@ -208,6 +213,7 @@ class DesktopController(
     private val launch: () -> Process,
     private val prepare: () -> Boolean,
     private val show: () -> Unit,
+    private val zoom: (Float?) -> Unit = {},
     private val messages: DesktopMessages,
     private val session: DesktopSession = DesktopSession.shared,
     private val io: CoroutineDispatcher = Dispatchers.IO,
@@ -286,6 +292,7 @@ class DesktopController(
             state = state.copy(message = messages.failed)
             return
         }
+        zoom(chosenScale)
         if (session.stops != stops) return
         if (standalone) {
             state = state.copy(message = null)
@@ -360,13 +367,12 @@ class DesktopController(
 
     private suspend fun applyScale(scale: Float?) {
         val before = revision
-        val now = if (session.run.value == DesktopRun.RUNNING) listOf("--now") else emptyList()
-        val result = execute(listOf("scale") + now + desktopScaleArgument(scale))
+        val result = execute(listOf("scale", desktopScaleArgument(scale)))
         if (revision != before) return
         if (result.exit == 0) {
             state = state.copy(scale = scale, message = null)
+            zoom(scale)
         } else {
-            // Saving can succeed even when applying the scale to labwc fails.
             readStatus()
             if (revision == before) state = state.copy(message = result.output.trim().ifEmpty { messages.scaleFailed })
         }
@@ -378,6 +384,15 @@ class DesktopController(
         throw e
     } catch (e: Exception) {
         DesktopCommandResult(null, e.message.orEmpty())
+    }
+
+    /** Plasma's shell, mobile or desktop, switched over on the running desktop. */
+    fun switchShell() = work {
+        val before = revision
+        val result = execute(listOf("shell", "toggle"))
+        if (revision == before && result.exit != 0) {
+            state = state.copy(message = result.output.trim().ifEmpty { null })
+        }
     }
 
     fun reset() = work {
@@ -476,6 +491,7 @@ class DesktopController(
                 launch = { linux.environment.start(listOf(DESKTOP_SCRIPT, "run"), desktop = true) },
                 prepare = { DesktopEntry.startCompositor(context) },
                 show = { DesktopEntry.show(context) },
+                zoom = DesktopEntry::zoom,
                 messages = DesktopMessages(
                     failed = context.getString(R.string.desktop_start_failed),
                     stopped = context.getString(R.string.desktop_ended),
