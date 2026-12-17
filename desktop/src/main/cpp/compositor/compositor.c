@@ -147,6 +147,10 @@ static void desktop_client_destroyed(struct wl_listener *listener, void *data) {
         wl_event_loop_add_idle(wl_display_get_event_loop(g_comp.display), restore_scale, NULL);
 }
 
+int comp_is_desktop_client(struct wl_client *client) {
+    return wl_client_get_destroy_listener(client, desktop_client_destroyed) != NULL;
+}
+
 static int on_desktop_connect(int fd, uint32_t mask, void *data) {
     int client_fd = accept4(fd, NULL, NULL, SOCK_CLOEXEC);
     if (client_fd < 0) return 0;

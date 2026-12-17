@@ -278,11 +278,15 @@ int seat_cursor_item(struct comp_draw_item *item) {
     if (!g_pointer_seen || !g_pointer_focus || !g_cursor || !g_cursor->has_content || !g_cursor->texture) return 0;
     int w, h;
     surface_size(g_cursor, &w, &h);
+    /* KWin's nested cursor, hotspot included, is in the pixels of its output's scale, but at buffer scale 1. */
+    double scale = 1;
+    if (g_cursor->scale == 1 && g_pointer_focus->scale > 1 && comp_is_desktop_client(client_of(g_cursor)))
+        scale = g_pointer_focus->scale;
     item->texture = g_cursor->texture;
-    item->x = comp_pixels(g_pointer_x - g_cursor_x);
-    item->y = comp_pixels(g_pointer_y - g_cursor_y);
-    item->width = comp_pixels(w);
-    item->height = comp_pixels(h);
+    item->x = comp_pixels(g_pointer_x - g_cursor_x / scale);
+    item->y = comp_pixels(g_pointer_y - g_cursor_y / scale);
+    item->width = comp_pixels(w / scale);
+    item->height = comp_pixels(h / scale);
     item->src_x = item->src_y = 0;
     item->src_width = (float)g_cursor->buffer_width;
     item->src_height = (float)g_cursor->buffer_height;
