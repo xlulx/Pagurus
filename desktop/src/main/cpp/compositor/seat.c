@@ -279,10 +279,10 @@ int seat_cursor_item(struct comp_draw_item *item) {
     int w, h;
     surface_size(g_cursor, &w, &h);
     item->texture = g_cursor->texture;
-    item->x = (int)((g_pointer_x - g_cursor_x) * g_comp.scale);
-    item->y = (int)((g_pointer_y - g_cursor_y) * g_comp.scale);
-    item->width = w * g_comp.scale;
-    item->height = h * g_comp.scale;
+    item->x = comp_pixels(g_pointer_x - g_cursor_x);
+    item->y = comp_pixels(g_pointer_y - g_cursor_y);
+    item->width = comp_pixels(w);
+    item->height = comp_pixels(h);
     item->src_x = item->src_y = 0;
     item->src_width = (float)g_cursor->buffer_width;
     item->src_height = (float)g_cursor->buffer_height;
@@ -290,8 +290,8 @@ int seat_cursor_item(struct comp_draw_item *item) {
 }
 
 void seat_pointer_motion(double x, double y) {
-    g_pointer_x = x / g_comp.scale;
-    g_pointer_y = y / g_comp.scale;
+    g_pointer_x = x / g_comp.unit;
+    g_pointer_y = y / g_comp.unit;
     g_pointer_seen = 1;
     struct surface *target = g_pointer_grab;
     if (target) {
@@ -416,7 +416,7 @@ static void touch_frame(struct wl_client *client) {
 }
 
 void seat_touch(enum comp_touch_action action, int id, double x, double y) {
-    double ux = x / g_comp.scale, uy = y / g_comp.scale, sx, sy;
+    double ux = x / g_comp.unit, uy = y / g_comp.unit, sx, sy;
     struct wl_resource *r;
     uint32_t t = comp_now_ms();
     if (action == COMP_TOUCH_CANCEL) {

@@ -16,6 +16,9 @@ object DesktopBridge {
     /** For pagurus-input, which types what the app's on-screen keyboard sends into the desktop. */
     const val INPUT_SOCKET = "pagurus-input"
 
+    /** Named by pagurus-desktop in the runtime folder once its shell is up, until it ends. */
+    const val READY = "pagurus-desktop.display"
+
     fun runtimeDir(filesDir: File): File = File(filesDir, "desktop/run")
 
     fun binds(runtimeDir: File?): List<String> = listOfNotNull(runtimeDir?.let { "${it.path}:$GUEST_RUNTIME_DIR" })

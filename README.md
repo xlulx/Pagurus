@@ -20,8 +20,8 @@ build: Pagurus runs Debian inside Android.
 | **Device control** | Off by default (Android 11+): pair with wireless debugging once, and the agent can run adb commands on the device, with a permission card like its other tools. See the [threat model](docs/threat-model.md). |
 | **Layout** | Chat and terminal side by side on tablets, as tabs on phones; light and dark themes. |
 
-Planned: file browser, code editor, a GPU-accelerated Wayland desktop (LXQt
-or KDE, desktop and mobile modes), and more speed.
+Planned: file browser, code editor, a Wayland desktop (KDE Plasma, with
+its mobile and desktop shells), and more speed.
 
 The app sends nothing anywhere by itself. When you use an agent, your
 conversations go to its provider; see the [privacy policy](PRIVACY.md).

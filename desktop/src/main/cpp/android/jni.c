@@ -137,6 +137,10 @@ JNIEXPORT void JNICALL JNI_METHOD(nativeResize)(JNIEnv *env, jobject thiz, jint 
     comp_resize(width, height, scale);
 }
 
+JNIEXPORT void JNICALL JNI_METHOD(nativeSetDesktopZoom)(JNIEnv *env, jobject thiz, jfloat zoom) {
+    comp_set_desktop_zoom(zoom);
+}
+
 JNIEXPORT void JNICALL JNI_METHOD(nativePointerMotion)(JNIEnv *env, jobject thiz, jfloat x, jfloat y) {
     comp_pointer_motion(x, y);
 }

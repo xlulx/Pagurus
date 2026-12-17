@@ -554,6 +554,24 @@ int main(int argc, char **argv) {
         WAIT_FOR(out.scale == 1 && configure.width == 800);
         CHECK(out.scale == 1 && configure.width == 800 && configure.height == 600,
               "desktop client: scale %d, configure %dx%d", out.scale, configure.width, configure.height);
+        /* Or the desktop's zoom: fewer pixels, drawn larger, and input in them. */
+        int zoom_drawn = draws();
+        comp_set_desktop_zoom(1.25);
+        WAIT_FOR(configure.width == 640 && draws() > zoom_drawn);
+        pthread_mutex_lock(&g_lock);
+        CHECK(out.width == 640 && out.height == 480 && out.scale == 1 && configure.width == 640 &&
+                  configure.height == 480 && g_last_items[0].width == 250 && g_last_items[0].height == 125,
+              "zoom: output %dx%d scale %d, configure %dx%d, drawn %dx%d", out.width, out.height, out.scale,
+              configure.width, configure.height, g_last_items[0].width, g_last_items[0].height);
+        pthread_mutex_unlock(&g_lock);
+        comp_pointer_motion(100, 50);
+        WAIT_FOR(ptr.x == 80 && ptr.y == 40);
+        CHECK(ptr.x == 80 && ptr.y == 40, "zoom: pointer at %g,%g", ptr.x, ptr.y);
+        /* 0 fits about 1280x720: on this output, its pixels. */
+        comp_set_desktop_zoom(0);
+        WAIT_FOR(configure.width == 800);
+        CHECK(out.width == 800 && configure.width == 800 && configure.height == 600, "fitting zoom: configure %dx%d",
+              configure.width, configure.height);
         wl_display_disconnect(nested);
         WAIT_FOR(out.scale == 2 && configure.width == 400);
         CHECK(out.scale == 2 && configure.width == 400 && configure.height == 300,

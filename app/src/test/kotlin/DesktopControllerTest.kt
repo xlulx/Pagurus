@@ -20,6 +20,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.PipedInputStream
@@ -41,6 +42,8 @@ class DesktopControllerTest {
     private var process = FakeProcess()
     private val session = DesktopSession()
     private var installs = 0
+    private var shellFails = false
+    private val zooms = mutableListOf<Float?>()
 
     private fun controller(launch: () -> Process = { process }) = DesktopController(
         scope = CoroutineScope(Dispatchers.Unconfined),
@@ -49,6 +52,7 @@ class DesktopControllerTest {
             when (args.first()) {
                 "status" -> DesktopCommandResult(statusExit, "$status\n").also { reading() }
                 "reset" -> DesktopCommandResult(0, "Defaults again.\n")
+                "shell" -> if (shellFails) DesktopCommandResult(1, "the desktop did not answer\n") else DesktopCommandResult(0, "desktop\n")
                 "scale" -> if (args.last() == "3") DesktopCommandResult(null, "") else DesktopCommandResult(0, "")
                 else -> DesktopCommandResult(0, "")
             }
@@ -57,6 +61,7 @@ class DesktopControllerTest {
         launch = { launches++; launch() },
         prepare = { preparing(); prepared },
         show = { shows++ },
+        zoom = { zooms += it },
         messages = DesktopMessages(
             failed = "could not start",
             stopped = "stopped",
@@ -80,6 +85,29 @@ class DesktopControllerTest {
         assertEquals("auto", desktopScaleArgument(null))
         assertEquals("1", desktopScaleArgument(1f))
         assertEquals("1.5", desktopScaleArgument(1.5f))
+    }
+
+    @Test
+    fun `the screen is zoomed to the scale on opening and when it is chosen`() {
+        status = "installed 1.5"
+        val desktop = controller()
+        desktop.refresh()
+        desktop.open()
+        desktop.scale(null)
+        desktop.scale(2f)
+        desktop.scale(3f)
+        assertEquals(listOf(1.5f, null, 2f), zooms)
+    }
+
+    @Test
+    fun `switching the shell runs in Linux and says why it failed`() {
+        val desktop = controller()
+        desktop.switchShell()
+        assertEquals(listOf(listOf("shell", "toggle")), commands.filter { it.first() == "shell" })
+        assertEquals(null, desktop.state.message)
+        shellFails = true
+        desktop.switchShell()
+        assertEquals("the desktop did not answer", desktop.state.message)
     }
 
     @Test
@@ -115,7 +143,7 @@ class DesktopControllerTest {
     }
 
     @Test
-    fun `the compositor can open without launching labwc`() {
+    fun `the compositor can open without launching the desktop`() {
         val desktop = controller()
         desktop.actions.openCompositor()
         assertEquals(listOf(0, 1, 0), listOf(launches, shows, starts))
@@ -197,6 +225,20 @@ class DesktopControllerTest {
     }
 
     @Test
+    fun `the shell is starting while it runs and has not said it is up`() {
+        val ready = File.createTempFile("ready", null).apply { delete() }
+        assertFalse(session.shellStarting(ready))
+        controller().open()
+        assertTrue(session.shellStarting(ready))
+        ready.writeText("wayland-1\n")
+        assertFalse(session.shellStarting(ready))
+        ready.delete()
+        process.exit(0)
+        waitUntil { session.run.value == DesktopRun.STOPPED }
+        assertFalse(session.shellStarting(ready))
+    }
+
+    @Test
     fun `whether it runs comes from the session, for every screen`() {
         controller().open()
         // A screen made again, as after a rotation.
@@ -253,14 +295,14 @@ class DesktopControllerTest {
     }
 
     @Test
-    fun `scale and reset run in Linux, now while it runs`() {
+    fun `scale and reset run in Linux`() {
         val desktop = controller()
         desktop.scale(1.5f)
         assertEquals(1.5f, desktop.state.scale)
         desktop.open()
         desktop.scale(null)
         desktop.reset()
-        assertEquals(listOf(listOf("scale", "1.5"), listOf("scale", "--now", "auto"), listOf("reset")), commands)
+        assertEquals(listOf(listOf("scale", "1.5"), listOf("scale", "auto"), listOf("reset")), commands)
         assertEquals("Defaults again.", desktop.state.message)
         process.exit(0)
     }
@@ -319,7 +361,7 @@ class DesktopControllerTest {
     fun `reads install progress`() {
         assertEquals(42, desktopInstallProgress("progress 42\n"))
         assertEquals(100, desktopInstallProgress("progress 250"))
-        assertNull(desktopInstallProgress("Unpacking labwc"))
+        assertNull(desktopInstallProgress("Unpacking kwin-wayland"))
         assertNull(desktopInstallProgress("progress"))
     }
 

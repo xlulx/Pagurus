@@ -68,6 +68,10 @@ struct comp {
     char *runtime_dir;
     /* scale is what clients get: 1 while desktop_clients > 0, else app_scale. */
     int width, height, scale, app_scale, refresh_mhz;
+    /* Output pixels per surface unit: scale, or the desktop's zoom while desktop_clients > 0; the output in surface
+     * units. desktop_zoom: as comp_set_desktop_zoom asked. */
+    double unit, desktop_zoom;
+    int unit_width, unit_height;
     int desktop_clients;
     struct wl_list surfaces;
     /* Mapped and unmapped toplevels, bottom first. */
@@ -81,11 +85,13 @@ COMP_HIDDEN extern struct comp g_comp;
 COMP_HIDDEN void comp_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 COMP_HIDDEN uint32_t comp_now_ms(void);
 COMP_HIDDEN void comp_schedule_render(void);
+/* Surface units of the output in its pixels, rounded. */
+COMP_HIDDEN int comp_pixels(double units);
 
 /* surface.c */
 COMP_HIDDEN void surface_globals_init(struct wl_display *display);
 COMP_HIDDEN struct surface *surface_from_resource(struct wl_resource *resource);
-/* Size in surface units (output pixels / scale). */
+/* Size in surface units (output pixels / unit). */
 COMP_HIDDEN void surface_size(const struct surface *s, int *width, int *height);
 /* The topmost surface with content at x, y (surface units of the output), or NULL; *sx, *sy: there in it. */
 COMP_HIDDEN struct surface *surface_at(double x, double y, double *sx, double *sy);

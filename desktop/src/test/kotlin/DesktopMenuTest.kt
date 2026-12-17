@@ -25,6 +25,9 @@ class DesktopMenuTest {
         override val scales = listOf(null, 1f, 2f)
         override val scale: Float? = 1f
         override fun setScale(scale: Float?) = Unit
+        override fun switchShell() {
+            done += "shell"
+        }
     }
 
     private fun texts(view: View = menu): List<TextView> = when (view) {
@@ -58,13 +61,22 @@ class DesktopMenuTest {
     }
 
     @Test
-    fun `scale is offered only with a host and marks the kept one`() {
+    fun `scale and the shell are offered only with a host, which marks the kept scale`() {
         menu.open(null, keyboard = true)
         assertEquals(listOf("Keyboard", "Leave desktop"), texts().map { it.text.toString() })
         menu.open(host, keyboard = true)
-        assertEquals(listOf("Keyboard", "Scale", "Auto", "1×", "2×", "Leave desktop"), texts().map { it.text.toString() })
+        assertEquals(listOf("Keyboard", "Scale", "Auto", "1×", "2×", "Mobile / Desktop", "Leave desktop"),
+            texts().map { it.text.toString() })
         assertTrue(text("1×").isSelected)
         assertFalse(text("2×").isSelected)
+    }
+
+    @Test
+    fun `switching the shell closes the menu`() {
+        menu.open(host, keyboard = false)
+        clickItem("Mobile / Desktop")
+        assertFalse(menu.opened)
+        assertEquals(listOf("shell"), done)
     }
 
     @Test
@@ -92,6 +104,7 @@ class DesktopMenuTest {
             override val scales = listOf(null, 1f, 2f)
             override val scale get() = current
             override fun setScale(scale: Float?) = Unit
+            override fun switchShell() = Unit
         }
         menu.open(changing, keyboard = true)
         current = 1f
