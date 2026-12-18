@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -89,6 +91,42 @@ class AgentSetupTest {
         val signIn = AgentSetup(shell).signIn(onUrl = {})
         signIn.cancel()
         assertTrue(signIn.await() != 0)
+    }
+
+    private fun stoppable(body: String, home: File): Process =
+        ProcessBuilder(ClaudeCode.stoppable(body)).redirectErrorStream(true).apply { environment()["HOME"] = home.path }.start()
+
+    @Test
+    fun `an install that is not stopped ends with its own exit code`() {
+        val home = Files.createTempDirectory("home").toFile()
+        try {
+            val process = stoppable("echo done; exit 3", home)
+            assertEquals("done", process.inputStream.bufferedReader().readLine())
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+            assertEquals(3, process.exitValue())
+        } finally {
+            home.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `closing its input stops the install and deletes only what it downloaded`() {
+        val home = Files.createTempDirectory("home").toFile()
+        try {
+            val downloads = File(home, ClaudeCode.DOWNLOADS_DIR).apply { mkdirs() }
+            val earlier = File(downloads, "earlier").apply { writeText("kept") }
+            earlier.setLastModified(1_000)
+            // The pause: a file written in the same clock tick as the start would not be newer than it.
+            val process = stoppable("sleep 0.2; echo part > \"${'$'}HOME/${ClaudeCode.DOWNLOADS_DIR}/new\"; echo started; sleep 30", home)
+            val output = process.inputStream.bufferedReader()
+            assertEquals("started", output.readLine())
+            process.outputStream.close()
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS))
+            assertEquals(0, process.exitValue())
+            assertEquals(listOf("earlier"), downloads.list()?.toList())
+        } finally {
+            home.deleteRecursively()
+        }
     }
 
     @Test

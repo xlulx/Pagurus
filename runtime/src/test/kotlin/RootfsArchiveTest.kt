@@ -35,6 +35,14 @@ class RootfsArchiveTest {
     }
 
     @Test
+    fun `progress says how much of the archive has been read, all of it at the end`() {
+        val archive = TestArchive().dir("./etc").file("./etc/hostname", "pagurus\n").bytes()
+        val reports = mutableListOf<Pair<Int, Long>>()
+        RootfsArchive.extract(archive.inputStream(), File(tmp.root, "rootfs"), { count, read -> reports += count to read })
+        assertEquals(2 to archive.size.toLong(), reports.last())
+    }
+
+    @Test
     fun `set-user-ID and set-group-ID bits are kept through chmod`() {
         val calls = mutableListOf<Pair<String, Int>>()
         val dest = File(tmp.root, "rootfs")

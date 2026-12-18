@@ -14,10 +14,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import io.github.xlulx.pagurus.DesktopEntry
 import io.github.xlulx.pagurus.runtime.DiskUsage
+import io.github.xlulx.pagurus.runtime.Downloader
 import io.github.xlulx.pagurus.runtime.FastPathStatus
 import io.github.xlulx.pagurus.runtime.HomeBackup
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
 import io.github.xlulx.pagurus.runtime.LinuxGate
+import io.github.xlulx.pagurus.runtime.RootfsArchive
 import io.github.xlulx.pagurus.storage.HomeDocumentsProvider
 import io.github.xlulx.pagurus.terminal.TerminalTabs
 import kotlinx.coroutines.CoroutineScope
@@ -37,7 +39,8 @@ sealed interface Busy {
     data object Checking : Busy
     data class Downloading(val done: Long, val total: Long) : Busy
     data object Copying : Busy
-    data class Unpacking(val files: Int) : Busy
+    /** [read] of the archive's [total] bytes; [total] 0 when not known. */
+    data class Unpacking(val files: Int, val read: Long = 0, val total: Long = 0) : Busy
     data object Running : Busy
     data object Removing : Busy
     data object Cleaning : Busy
@@ -57,7 +60,23 @@ data class LinuxActions(
     val update: () -> Unit = {},
     val backUp: () -> Unit = {},
     val restore: () -> Unit = {},
+    val stopInstall: () -> Unit = {},
 )
+
+/** One figure for an install from the network: the download, then the unpacking. Null when no install runs. */
+fun linuxInstallPercent(busy: Busy?): Int? = when (busy) {
+    Busy.Checking, Busy.Copying -> 0
+    is Busy.Downloading -> share(busy.done, busy.total, 0, DOWNLOAD_SHARE)
+    is Busy.Unpacking -> share(busy.read, busy.total, DOWNLOAD_SHARE, 100)
+    else -> null
+}
+
+/** The download's part of the bar; the unpacking takes less on most connections. */
+private const val DOWNLOAD_SHARE = 70
+
+/** 100 only once Linux is there: until then it can still fail. */
+private fun share(done: Long, total: Long, from: Int, to: Int): Int =
+    if (total <= 0) from else (from + done.coerceIn(0, total) * (to - from) / total).toInt().coerceAtMost(99)
 
 data class LinuxUiState(
     val installedVersion: String? = null,
@@ -68,6 +87,8 @@ data class LinuxUiState(
     val busy: Busy? = null,
     val output: String = "",
     val backupOutput: String = "",
+    /** Asked to stop: it stops at the next step it reports. */
+    val stopping: Boolean = false,
 )
 
 class LinuxController(
@@ -164,8 +185,8 @@ class LinuxController(
         state = state.copy(busy = Busy.Downloading(0, rootfs.size))
         val installed = environment.downloadAndInstall(
             rootfs,
-            download = { done, total -> state = state.copy(busy = Busy.Downloading(done, total)) },
-            unpack = { count -> state = state.copy(busy = Busy.Unpacking(count)) },
+            download = downloading,
+            unpack = unpacking(rootfs.size),
             beforeReplace = ::maintain,
         )
         "Updated to rootfs ${installed.version} (${installed.sha256.take(12)}…)"
@@ -176,8 +197,8 @@ class LinuxController(
         state = state.copy(busy = Busy.Downloading(0, rootfs.size))
         val installed = environment.downloadAndInstall(
             rootfs,
-            download = { done, total -> state = state.copy(busy = Busy.Downloading(done, total)) },
-            unpack = { count -> state = state.copy(busy = Busy.Unpacking(count)) },
+            download = downloading,
+            unpack = unpacking(rootfs.size),
             beforeReplace = ::maintain,
         )
         "Reset to rootfs ${installed.version} (${installed.sha256.take(12)}…)"
@@ -190,7 +211,7 @@ class LinuxController(
 
     val actions: LinuxActions
         get() = LinuxActions(
-            ::install, ::installFromFile, ::runTest, ::reset, ::remove, ::cleanUp, ::update, ::backUp, ::restore,
+            ::install, ::installFromFile, ::runTest, ::reset, ::remove, ::cleanUp, ::update, ::backUp, ::restore, ::stopInstall,
         )
 
     fun backUp() = pickBackupTarget(HomeBackup.fileName(LocalDate.now()))
@@ -218,8 +239,8 @@ class LinuxController(
         state = state.copy(busy = Busy.Downloading(0, rootfs.size))
         val installed = environment.downloadAndInstall(
             rootfs,
-            download = { done, total -> state = state.copy(busy = Busy.Downloading(done, total)) },
-            unpack = { count -> state = state.copy(busy = Busy.Unpacking(count)) },
+            download = downloading,
+            unpack = unpacking(rootfs.size),
             beforeReplace = ::maintain,
         )
         "Installed rootfs ${installed.version} (${installed.sha256.take(12)}…)"
@@ -227,13 +248,34 @@ class LinuxController(
 
     fun installFromFile() = pickArchive()
 
+    /** Checked as the download and the unpacking report progress: both leave the old rootfs as it was. */
+    @Volatile private var stopping = false
+
+    private class Stopped : IOException("stopped")
+
+    fun stopInstall() {
+        if (linuxInstallPercent(state.busy) == null) return
+        stopping = true
+        state = state.copy(stopping = true)
+    }
+
+    private val downloading = Downloader.Progress { done, total ->
+        if (stopping) throw Stopped()
+        state = state.copy(busy = Busy.Downloading(done, total))
+    }
+
+    private fun unpacking(total: Long) = RootfsArchive.Progress { count, read ->
+        if (stopping) throw Stopped()
+        state = state.copy(busy = Busy.Unpacking(count, read, total))
+    }
+
     internal fun installFromDocument(uri: Uri) = work(Busy.Checking) {
         val expected = environment.rootfsComponent()
         state = state.copy(busy = Busy.Copying)
         val installed = environment.installFromDocument(
             uri,
             expected,
-            progress = { count -> state = state.copy(busy = Busy.Unpacking(count)) },
+            progress = unpacking(expected.size),
             beforeReplace = ::maintain,
         )
         "Installed rootfs ${installed.version} (${installed.sha256.take(12)}…)"
@@ -273,6 +315,7 @@ class LinuxController(
 
     private fun work(step: Busy, backup: Boolean = false, block: suspend () -> String) {
         if (state.busy != null) return
+        stopping = false
         state = state.copy(busy = step)
         scope.launch {
             val output = try {
@@ -286,12 +329,15 @@ class LinuxController(
                         desktopBlock = null
                     }
                 }
+            } catch (e: Stopped) {
+                "Stopped."
             } catch (e: Exception) {
                 "Failed: ${e.message ?: e.javaClass.simpleName}"
             }
             val version = environment.installer.installed()?.version
             state = state.copy(
                 busy = null,
+                stopping = false,
                 output = if (backup) state.output else output,
                 backupOutput = if (backup) output else state.backupOutput,
                 installedVersion = version,

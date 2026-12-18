@@ -18,7 +18,7 @@ build: Pagurus runs Debian inside Android.
 | **Terminal** | Tabs, hardware keyboard shortcuts, copy and paste; sessions keep running in the background, and with the screen off when notifications are allowed: the notification shows what runs (close terminals you no longer need, since an open one keeps the CPU awake). |
 | **Agents** | Claude Code, installed inside Linux and signed in with your Claude account (Pro or Max), in a chat screen: streaming replies, tool calls with their output or diff, a permission card before changes, attached files. Each conversation has its own folder; several can work at once. More agents later. |
 | **Device control** | Off by default (Android 11+): pair with wireless debugging once, and the agent can run adb commands on the device, with a permission card like its other tools. See the [threat model](docs/threat-model.md). |
-| **Layout** | Chat and terminal side by side on tablets, as tabs on phones; light and dark themes. |
+| **Layout** | One place at a time, by swipe or tab: the tabs at the bottom on phones, at the top on tablets; light and dark themes. |
 
 Planned: file browser, code editor, a Wayland desktop (KDE Plasma, with
 its mobile and desktop shells), and more speed.

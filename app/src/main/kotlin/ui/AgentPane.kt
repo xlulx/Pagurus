@@ -3,17 +3,8 @@ package io.github.xlulx.pagurus.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -38,8 +29,8 @@ import io.github.xlulx.pagurus.ui.theme.PagurusTheme
 
 /** No-ops by default, for previews. */
 data class AgentActions(
-    val installLinux: () -> Unit = {},
     val installAgent: () -> Unit = {},
+    val stopInstall: () -> Unit = {},
     val signIn: () -> Unit = {},
     val reopenSignInPage: () -> Unit = {},
     val submitCode: (String) -> Unit = {},
@@ -83,13 +74,17 @@ fun AgentRoute(linux: LinuxController, agent: AgentController, modifier: Modifie
         )
         return
     }
+    if (linux.state.installedVersion == null) {
+        LaunchPage(modifier) {
+            InstallLinux(stringResource(R.string.nav_chat), linux.state, linux.actions, it, stringResource(R.string.agent_needs_linux))
+        }
+        return
+    }
     AgentPane(
-        linuxInstalled = linux.state.installedVersion != null,
-        linuxBusy = linux.state.busy != null,
         agent = agent.state,
         actions = AgentActions(
-            installLinux = linux::install,
             installAgent = agent::install,
+            stopInstall = agent::stopInstall,
             signIn = agent::signIn,
             reopenSignInPage = agent::reopenSignInPage,
             submitCode = agent::submitCode,
@@ -99,63 +94,63 @@ fun AgentRoute(linux: LinuxController, agent: AgentController, modifier: Modifie
     )
 }
 
+/** The agent's setup, once Linux is there: install, then sign in. */
 @Composable
-fun AgentPane(
-    linuxInstalled: Boolean,
-    linuxBusy: Boolean,
-    agent: AgentUiState,
-    actions: AgentActions,
-    modifier: Modifier = Modifier,
-) {
-    Box(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), contentAlignment = Alignment.Center) {
-        Card(Modifier.widthIn(max = 520.dp).fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                val status = agent.status
-                when {
-                    !linuxInstalled -> Step(
-                        title = stringResource(R.string.agent_needs_linux_title),
-                        body = stringResource(R.string.agent_needs_linux),
-                    ) {
-                        Button(onClick = actions.installLinux, enabled = !linuxBusy) { Text(stringResource(R.string.env_install)) }
-                    }
-                    agent.busy == AgentBusy.SIGNING_IN -> SigningIn(agent, actions)
-                    status == null -> Text(stringResource(R.string.agent_checking), style = MaterialTheme.typography.bodyMedium)
-                    !status.installed -> Step(
-                        title = stringResource(R.string.agent_install_title),
-                        body = stringResource(R.string.agent_install_body),
-                    ) {
-                        Text(stringResource(R.string.agent_privacy), style = MaterialTheme.typography.bodySmall)
-                        Button(onClick = actions.installAgent, enabled = agent.busy == null) { Text(stringResource(R.string.agent_install)) }
-                    }
-                    !status.signedIn -> Step(
-                        title = stringResource(R.string.agent_sign_in_title),
-                        body = stringResource(R.string.agent_sign_in_body),
-                    ) {
-                        Button(onClick = actions.signIn, enabled = agent.busy == null) { Text(stringResource(R.string.agent_sign_in)) }
-                    }
-                    // Ready: AgentRoute shows the chat instead.
-                    else -> Text(stringResource(R.string.agent_checking), style = MaterialTheme.typography.bodyMedium)
+fun AgentPane(agent: AgentUiState, actions: AgentActions, modifier: Modifier = Modifier) {
+    LaunchPage(modifier) { width ->
+        val status = agent.status
+        val installing = agent.busy == AgentBusy.INSTALLING
+        val signingIn = agent.busy == AgentBusy.SIGNING_IN
+        val button = when {
+            status == null || signingIn -> null
+            !status.installed -> LaunchButton(stringResource(R.string.agent_install), R.drawable.ic_download, actions.installAgent, agent.busy == null)
+            !status.signedIn -> LaunchButton(stringResource(R.string.agent_sign_in), R.drawable.ic_smart_toy, actions.signIn, agent.busy == null)
+            else -> null
+        }
+        val percent = agentInstallPercent(agent)
+        LaunchPanel(
+            title = stringResource(R.string.nav_chat),
+            button = button,
+            modifier = width,
+            progress = if (installing) {
+                LaunchProgress(
+                    percent?.let { stringResource(R.string.install_progress, it) } ?: stringResource(R.string.agent_installing),
+                    percent ?: 0,
+                    R.drawable.ic_download,
+                )
+            } else {
+                null
+            },
+            stop = if (installing) LaunchStop(stringResource(R.string.install_stop), actions.stopInstall) else null,
+        ) {
+            val muted = MaterialTheme.colorScheme.onSurfaceVariant
+            when {
+                signingIn -> SigningIn(agent, actions)
+                status == null -> Text(stringResource(R.string.agent_checking), style = MaterialTheme.typography.bodyMedium, color = muted)
+                !status.installed -> {
+                    Text(stringResource(R.string.agent_install_body), style = MaterialTheme.typography.bodyMedium, color = muted)
+                    Text(stringResource(R.string.agent_privacy), style = MaterialTheme.typography.bodySmall, color = muted)
                 }
-                agent.busy?.takeIf { it != AgentBusy.SIGNING_IN }?.let {
-                    Text(busyText(it), style = MaterialTheme.typography.bodyMedium)
-                }
-                agent.downloaded?.takeIf { agent.busy == AgentBusy.INSTALLING }?.let { bytes ->
-                    Text(stringResource(R.string.agent_downloaded, bytes / (1024 * 1024)), style = MaterialTheme.typography.bodySmall)
-                }
-                agent.lastLine?.takeIf { agent.busy != null }?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-                agent.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                !status.signedIn -> Text(stringResource(R.string.agent_sign_in_body), style = MaterialTheme.typography.bodyMedium, color = muted)
+                // Ready: AgentRoute shows the chat instead.
+                else -> Text(stringResource(R.string.agent_checking), style = MaterialTheme.typography.bodyMedium, color = muted)
             }
+            agent.busy?.takeIf { it != AgentBusy.SIGNING_IN && it != AgentBusy.INSTALLING }?.let {
+                Text(busyText(it), style = MaterialTheme.typography.bodyMedium)
+            }
+            agent.lastLine?.takeIf { agent.busy != null }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            agent.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }
 
-@Composable
-private fun Step(title: String, body: String, actions: @Composable () -> Unit) {
-    Text(title, style = MaterialTheme.typography.titleMedium)
-    Text(body, style = MaterialTheme.typography.bodyMedium)
-    actions()
+/** Null while the installer's size is not known: then the bar shows no figure. */
+internal fun agentInstallPercent(agent: AgentUiState): Int? {
+    val total = agent.downloadTotal?.takeIf { it > 0 } ?: return null
+    // The installer still checks and places it once downloaded: 100 only once it is done.
+    return ((agent.downloaded ?: 0) * 100 / total).toInt().coerceIn(0, 99)
 }
 
 @Composable
@@ -200,8 +195,6 @@ internal fun busyText(busy: AgentBusy): String = when (busy) {
 private fun AgentPaneSignInPreview() {
     PagurusTheme {
         AgentPane(
-            linuxInstalled = true,
-            linuxBusy = false,
             agent = AgentUiState(AgentStatus(true, "2.1.333 (Claude Code)"), AgentBusy.SIGNING_IN, signInUrl = "https://claude.ai/oauth/authorize"),
             actions = AgentActions(),
         )
