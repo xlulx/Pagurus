@@ -5,6 +5,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The agent's sign-in stays out of backups, which may end up in shared storage or a cloud. A restore deletes nothing,
@@ -23,7 +24,8 @@ object HomeBackup {
     /** Each reads the copy whole, before anything is extracted: tar can stop before gzip checks the stream's end. */
     val CHECK_COMMANDS = listOf(
         listOf("/bin/sh", "-c", "exec gzip --test"),
-        listOf("/bin/sh", "-c", "exec tar --list --gzip --file=- >/dev/null"),
+        // Each entry on a line of its own, with its size: what the backup takes once extracted.
+        listOf("/bin/sh", "-c", "exec tar --list --verbose --numeric-owner --gzip --file=-"),
     )
 
     val RESTORE_COMMAND = listOf(
@@ -44,7 +46,8 @@ object HomeBackup {
     }
 
     /**
-     * [copy] is outside Linux and removed afterwards; it stops growing while [free] space is below [SPACE_KEPT].
+     * [copy] is outside Linux and removed afterwards; it stops growing while [free] space is below [SPACE_KEPT], and
+     * so does the extraction. A backup that would take more than [capacity] once extracted is not extracted at all.
      * [start] runs a command in Linux; [ready] is called once the copy has passed its checks, before it is extracted.
      * Returns the bytes read.
      */
@@ -53,6 +56,7 @@ object HomeBackup {
         copy: File,
         start: (List<String>) -> Process,
         free: () -> Long = { copy.absoluteFile.parentFile!!.usableSpace },
+        capacity: () -> Long = { copy.absoluteFile.parentFile!!.totalSpace },
         ready: () -> Unit = {},
         checking: (Long) -> Unit = {},
         progress: (Long) -> Unit = {},
@@ -67,17 +71,50 @@ object HomeBackup {
         } catch (e: SourceException) {
             throw e.cause
         }
-        for (command in CHECK_COMMANDS) copy.inputStream().use { feed(start(command), it) }
+        val (test, list) = CHECK_COMMANDS
+        copy.inputStream().use { feed(start(test), it) }
+        var extracted = 0L
+        copy.inputStream().use { feed(start(list), it, onLine = { line -> extracted += onDisk(line) }) }
+        if (extracted > capacity()) throw IOException("The backup would take more space than the device has.")
         ready()
-        copy.inputStream().use { feed(start(RESTORE_COMMAND), it, progress) }
+        copy.inputStream().use { feed(start(RESTORE_COMMAND), it, progress, free = free) }
         read
     } finally {
         copy.delete()
     }
 
-    internal fun feed(process: Process, input: InputStream, progress: (Long) -> Unit = {}): Long {
+    /** At least a block per entry of a `tar --list --verbose --numeric-owner` [line], and its size in whole blocks. */
+    internal fun onDisk(line: String): Long {
+        val size = LISTED_SIZE.find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0
+        return maxOf(1, (size + BLOCK - 1) / BLOCK) * BLOCK
+    }
+
+    /**
+     * Feeds [input] to [process]. [onLine] hears its output line by line. While [free] space is below [SPACE_KEPT],
+     * the process is stopped.
+     */
+    internal fun feed(
+        process: Process,
+        input: InputStream,
+        progress: (Long) -> Unit = {},
+        onLine: ((String) -> Unit)? = null,
+        free: (() -> Long)? = null,
+    ): Long {
         val errors = Drain(process.errorStream, "restore-errors")
-        val output = Drain(process.inputStream, "restore-output")
+        val output = Drain(process.inputStream, "restore-output", onLine)
+        val full = AtomicBoolean(false)
+        val watch = free?.let {
+            Thread({
+                while (process.isAlive) {
+                    if (it() < SPACE_KEPT) {
+                        full.set(true)
+                        process.destroy()
+                        break
+                    }
+                    Thread.sleep(FREE_CHECK_MILLIS)
+                }
+            }, "restore-space").apply { isDaemon = true; start() }
+        }
         val bytes = try {
             process.outputStream.use { copy(input, it, progress) }
         } catch (e: SourceException) {
@@ -90,7 +127,13 @@ object HomeBackup {
             // tar stopped reading; its exit code and messages say why.
             -1L
         }
+        process.waitFor()
+        watch?.join()
         output.join(JOIN_MILLIS)
+        if (full.get()) {
+            throw IOException("Not enough free space: the home is partly restored. Free some space and restore the backup again.")
+        }
+        if (onLine != null && !output.whole) throw IOException("The backup's list of files could not be read.")
         finish(process, errors, okExits = setOf(0))
         return bytes
     }
@@ -122,9 +165,38 @@ object HomeBackup {
         }
     }
 
-    private class Drain(stream: InputStream, name: String) {
+    /**
+     * Keeps the end of what [stream] says, or gives the start of each of its lines to [onLine]: a line can be as long
+     * as a file's name in the backup.
+     */
+    private class Drain(stream: InputStream, name: String, onLine: ((String) -> Unit)? = null) {
         private val kept = StringBuilder()
+
+        /** Whether all of it was read. */
+        @Volatile var whole = false
+            private set
+
         private val thread = Thread({
+            if (onLine != null) {
+                try {
+                    stream.bufferedReader().use { reader ->
+                        val line = StringBuilder()
+                        while (true) {
+                            val c = reader.read()
+                            if (c < 0 || c == '\n'.code) {
+                                if (line.isNotEmpty()) onLine(line.toString())
+                                line.setLength(0)
+                                if (c < 0) break
+                            } else if (line.length < MAX_LINE_START) {
+                                line.append(c.toChar())
+                            }
+                        }
+                    }
+                    whole = true
+                } catch (e: IOException) {
+                }
+                return@Thread
+            }
             stream.bufferedReader().use { reader ->
                 val buffer = CharArray(4096)
                 while (true) {
@@ -143,6 +215,10 @@ object HomeBackup {
     }
 
     private const val MAX_KEPT = 4096
-    private const val SPACE_KEPT = 64L shl 20
+    private const val MAX_LINE_START = 256
+    private const val SPACE_KEPT = SpaceKept.BYTES
+    private const val BLOCK = 4096L
+    private const val FREE_CHECK_MILLIS = 100L
+    private val LISTED_SIZE = Regex("""^\S+\s+\S+\s+(\d+)\s""")
     private const val JOIN_MILLIS = 10_000L
 }

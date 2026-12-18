@@ -276,6 +276,7 @@ class LinuxController(
             uri,
             expected,
             progress = unpacking(expected.size),
+            copying = { if (stopping) throw Stopped() },
             beforeReplace = ::maintain,
         )
         "Installed rootfs ${installed.version} (${installed.sha256.take(12)}…)"

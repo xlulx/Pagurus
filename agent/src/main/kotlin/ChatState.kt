@@ -115,6 +115,8 @@ data class ChatState(
         return next.updateTool(request.toolUseId) { it.copy(state = ToolState.DENIED) }
     }
 
+    internal fun noted(text: String): ChatState = add(ChatItem.Notice(key(), text, isError = false))
+
     internal fun toolDenied(toolUseId: String): ChatState = updateTool(toolUseId) { it.copy(state = ToolState.DENIED) }
 
     internal fun closed(id: String, model: String?, effort: String? = null, permissionMode: PermissionMode? = null): ChatState =

@@ -306,6 +306,60 @@ class HomeBackupTest {
     }
 
     @Test
+    fun `a backup that would take more than the device has once extracted is not extracted`() {
+        val home = tmp.newFolder("home")
+        File(home, "zeros").writeBytes(ByteArray(8 shl 20))
+        val archive = backUp(home)
+        assertTrue(archive.size < 1 shl 20)
+        var ready = false
+        try {
+            HomeBackup.restore(ByteArrayInputStream(archive), copy, { started += it; start(it, home) },
+                capacity = { 4L shl 20 }, ready = { ready = true })
+            fail()
+        } catch (e: IOException) {
+            assertEquals("The backup would take more space than the device has.", e.message)
+        }
+        assertFalse(ready)
+        assertFalse(HomeBackup.RESTORE_COMMAND in started)
+    }
+
+    @Test
+    fun `an extraction is stopped once the space the device needs to keep free runs out`() {
+        val endless = ProcessBuilder("/bin/sh", "-c", "cat >/dev/null; exec sleep 60").start()
+        val started = System.nanoTime()
+        try {
+            HomeBackup.feed(endless, ByteArrayInputStream(ByteArray(10)), free = { 0 })
+            fail()
+        } catch (e: IOException) {
+            assertEquals("Not enough free space: the home is partly restored. Free some space and restore the backup again.", e.message)
+        }
+        assertFalse(endless.isAlive)
+        assertTrue(System.nanoTime() - started < 10_000_000_000)
+    }
+
+    @Test
+    fun `a listing is read line by line, however long a line is, and all of it`() {
+        val lister = ProcessBuilder(
+            "/bin/sh", "-c",
+            "cat >/dev/null; printf '%s' '-rw-r--r-- 0/0 5000 2026-12-18 10:00 '; head -c 1048576 /dev/zero | tr '\\0' x; printf '\\nb\\n'",
+        ).start()
+        val lines = mutableListOf<String>()
+        HomeBackup.feed(lister, ByteArrayInputStream(ByteArray(0)), onLine = { lines += it })
+        assertEquals(2, lines.size)
+        assertTrue(lines[0].length <= 256)
+        assertEquals(8192, HomeBackup.onDisk(lines[0]))
+        assertEquals("b", lines[1])
+    }
+
+    @Test
+    fun `an entry takes its size in whole blocks, and at least one`() {
+        assertEquals(4096, HomeBackup.onDisk("-rw-r--r-- 0/0               0 2026-12-18 10:00 empty"))
+        assertEquals(8192, HomeBackup.onDisk("-rw-r--r-- 1000/1000      4097 2026-12-18 10:00 a b.txt"))
+        assertEquals(4096, HomeBackup.onDisk("drwxr-xr-x 0/0               0 2026-12-18 10:00 dir/"))
+        assertEquals(4096, HomeBackup.onDisk("crw-r--r-- 0/0             1,3 2026-12-18 10:00 null"))
+    }
+
+    @Test
     fun `only a copy that passed its checks is made ready for, and nothing is ready for one that did not`() {
         val home = tmp.newFolder("home")
         val archive = backUp(home.also { write(File(it, "notes"), "x") })

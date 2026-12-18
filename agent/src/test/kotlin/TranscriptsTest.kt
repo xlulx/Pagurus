@@ -96,6 +96,37 @@ class TranscriptsTest {
         )
     }
 
+    @Test(timeout = 20_000)
+    fun `a long conversation shows its last lines, with the mode set before them`() {
+        val total = 100_000
+        fun user(i: Int) = JSONObject().put("type", "user").put("uuid", "$i")
+            .put("message", JSONObject().put("role", "user").put("content", "message $i")).toString()
+        val lines = sequence {
+            yield(JSONObject(user(-1)).put("permissionMode", "plan").toString())
+            for (i in 0 until total) yield(user(i))
+        }
+        val shown = shown(Transcripts.read(lines, "long"))
+        assertEquals("notice: ${Transcripts.EARLIER_NOT_SHOWN} false", shown.first())
+        assertEquals(Transcripts.MAX_LINES + 1, shown.size)
+        assertEquals("user: message ${total - Transcripts.MAX_LINES}", shown[1])
+        assertEquals("user: message ${total - 1}", shown.last())
+        assertEquals(PermissionMode.PLAN, Transcripts.read(lines, "long").permissionMode)
+    }
+
+    @Test
+    fun `tasks made before the lines shown are kept, and updated after them`() {
+        val lines = Fixtures.file("tasks.transcript.jsonl").readLines().filter { it.isNotBlank() }
+        val whole = Transcripts.read(lines.asSequence(), "tasks")
+        assertTrue(whole.tasks.isNotEmpty())
+        val created = lines.indexOfLast { it.contains("created") } + 1
+        val filler = List(Transcripts.MAX_LINES) {
+            JSONObject().put("type", "system").put("uuid", "f$it").toString()
+        }
+        val cut = Transcripts.read((lines.take(created) + filler + lines.drop(created)).asSequence(), "tasks")
+        assertEquals("notice: ${Transcripts.EARLIER_NOT_SHOWN} false", shown(cut).first())
+        assertEquals(whole.tasks, cut.tasks)
+    }
+
     @Test
     fun `a title set by the user wins over one Claude Code made`() {
         val id = install("hello", listOf("""{"type":"ai-title","aiTitle":"Saying hello","sessionId":"x"}"""))

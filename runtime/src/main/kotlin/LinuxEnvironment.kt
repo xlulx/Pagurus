@@ -152,16 +152,33 @@ class LinuxEnvironment(
     /** Not while an install runs. */
     fun cleanUp() = leftovers.forEach { FileTrees.deleteRecursively(it) }
 
+    /**
+     * [copying] hears the bytes copied so far, and is called while the document's provider is slow to give more: it
+     * may throw to stop. A provider that gives nothing for a while fails the install.
+     */
     fun installFromDocument(
         uri: Uri,
         expected: Component,
         progress: RootfsArchive.Progress? = null,
+        copying: (Long) -> Unit = {},
         beforeReplace: () -> Unit,
     ): RootfsInstaller.Installed {
         val copy = File(context.cacheDir, expected.fileName)
         try {
-            val input = context.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
-            input.use { src -> copy.outputStream().use { src.copyTo(it, 1 shl 16) } }
+            var copied = 0L
+            val opening = CancellationSignal()
+            val input = StalledInput(PROVIDER_IDLE_MS, cancelOpen = opening::cancel, waiting = { copying(copied) }) {
+                context.contentResolver.openAssetFileDescriptor(uri, "r", opening)?.createInputStream()
+                    ?: throw IOException("cannot open $uri")
+            }
+            input.use { src ->
+                copy.outputStream().use {
+                    SpaceKept.copy(src, it, free = { copy.absoluteFile.parentFile!!.usableSpace }) { bytes ->
+                        copied = bytes
+                        copying(bytes)
+                    }
+                }
+            }
             return installer.install(copy, expected.sha256, expected.version, progress, beforeReplace)
         } finally {
             copy.delete()
@@ -192,7 +209,7 @@ class LinuxEnvironment(
         progress: (Long) -> Unit,
     ): Long {
         val opening = CancellationSignal()
-        val input = StalledInput(RESTORE_IDLE_MS, cancelOpen = opening::cancel) {
+        val input = StalledInput(PROVIDER_IDLE_MS, "The backup", cancelOpen = opening::cancel) {
             inLinux(uri)?.inputStream()
                 ?: context.contentResolver.openAssetFileDescriptor(uri, "r", opening)?.createInputStream()
                 ?: throw IOException("cannot open $uri")
@@ -363,7 +380,8 @@ class LinuxEnvironment(
     }
 
     companion object {
-        private const val RESTORE_IDLE_MS = 60_000L
+        // How long a document's provider may give nothing before reading it fails.
+        private const val PROVIDER_IDLE_MS = 60_000L
 
         fun baseDir(context: Context): File = File(context.filesDir, "linux")
 

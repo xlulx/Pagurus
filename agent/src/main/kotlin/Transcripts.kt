@@ -77,6 +77,8 @@ internal object Transcripts {
         return SessionSummary(file.name.removeSuffix(".jsonl"), title.take(MAX_TITLE), file.lastModified())
     }
 
+    private fun modeOf(json: JSONObject): PermissionMode? = json.optStringOrNull("permissionMode")?.let(PermissionMode::fromName)
+
     private fun firstLine(text: String): String? = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
 
     fun load(directory: File, id: String): ChatState? {
@@ -103,36 +105,66 @@ internal object Transcripts {
         return true
     }
 
+    /**
+     * The conversation's last [MAX_LINES] lines: going through every line of a long one would take long. The mode is
+     * the last one set in any line, and the tasks are those all of them leave.
+     */
     fun read(lines: Sequence<String>, id: String): ChatState {
-        var state = ChatState()
-        var model: String? = null
-        var effort: String? = null
+        val kept = ArrayDeque<String>()
+        var cut = false
         var mode: PermissionMode? = null
+        // Of the lines not shown, only their tasks, and the task tools still waiting for a result.
+        var earlier = ChatState()
         for (line in lines) {
-            val json = line.json() ?: continue
-            json.optStringOrNull("permissionMode")?.let(PermissionMode::fromName)?.let { mode = it }
-            if (json.optBoolean("isSidechain") || json.optBoolean("isMeta") || json.optBoolean("isCompactSummary")) continue
-            when (json.optString("type")) {
-                "user" -> {
-                    val prompt = userPrompt(json)
-                    state = when {
-                        prompt != null -> state.userSent(prompt)
-                        else -> when (val event = AgentEvent.parse(line)) {
-                            is AgentEvent.ToolResult ->
-                                (if (event.output.startsWith(AgentInput.DENIED)) state.toolDenied(event.toolUseId) else state).reduce(event)
-                            is AgentEvent.UserText -> if (event.text.contains(COMMAND_TAG)) state else state.reduce(event)
-                            else -> state
-                        }
-                    }
-                }
-                "assistant" -> {
-                    json.optJSONObject("message")?.optStringOrNull("model")?.let { model = it }
-                    json.optStringOrNull("effort")?.let { effort = it }
-                    state = state.reduce(AgentEvent.parse(line))
-                }
+            kept.addLast(line)
+            if (kept.size <= MAX_LINES) continue
+            val dropped = kept.removeFirst()
+            cut = true
+            if (dropped.contains("\"permissionMode\"")) dropped.json()?.let(::modeOf)?.let { mode = it }
+            val waiting = earlier.items.any { it is ChatItem.ToolCall && dropped.contains(it.toolUseId) }
+            if (!waiting && TASK_TOOLS.none(dropped::contains)) continue
+            val json = dropped.json() ?: continue
+            earlier = earlier.withLine(json, dropped).let { state ->
+                state.copy(items = state.items.filter { it is ChatItem.ToolCall && it.name in TASK_TOOLS && it.state == ToolState.RUNNING }
+                    .takeLast(MAX_WAITING_TASK_TOOLS))
             }
         }
+        var state = if (cut) ChatState(tasks = earlier.tasks).noted(EARLIER_NOT_SHOWN) else ChatState()
+        var model: String? = null
+        var effort: String? = null
+        for (line in kept) {
+            val json = line.json() ?: continue
+            modeOf(json)?.let { mode = it }
+            if (json.optString("type") == "assistant" && !hidden(json)) {
+                json.optJSONObject("message")?.optStringOrNull("model")?.let { model = it }
+                json.optStringOrNull("effort")?.let { effort = it }
+            }
+            state = state.withLine(json, line)
+        }
         return state.closed(id, model, effort, mode)
+    }
+
+    private fun hidden(json: JSONObject): Boolean =
+        json.optBoolean("isSidechain") || json.optBoolean("isMeta") || json.optBoolean("isCompactSummary")
+
+    private fun ChatState.withLine(json: JSONObject, line: String): ChatState {
+        if (hidden(json)) return this
+        return when (json.optString("type")) {
+            "user" -> {
+                val prompt = userPrompt(json)
+                when {
+                    prompt != null -> userSent(prompt)
+                    else -> when (val event = AgentEvent.parse(line)) {
+                        is AgentEvent.ToolResult ->
+                            (if (event.output.startsWith(AgentInput.DENIED)) toolDenied(event.toolUseId) else this).reduce(event)
+                        is AgentEvent.UserText -> if (event.text.contains(COMMAND_TAG)) this else reduce(event)
+                        else -> this
+                    }
+                }
+            }
+            "assistant" -> reduce(AgentEvent.parse(line))
+            else -> this
+        }
     }
 
     /** Tool results, notices and command output are user lines too. */
@@ -160,6 +192,10 @@ internal object Transcripts {
 
     private const val FOLDERS = "agents"
     private const val MAX_TITLE = 120
+    const val MAX_LINES = 5000
+    private const val MAX_WAITING_TASK_TOOLS = 100
+    private val TASK_TOOLS = listOf("TaskCreate", "TaskUpdate", "TodoWrite")
+    const val EARLIER_NOT_SHOWN = "Earlier messages of this conversation are not shown here."
     private const val COMMAND_TAG = "<command-"
     private const val LOCAL_COMMAND_TAG = "<local-command-"
     private val NOT_ALPHANUMERIC = Regex("[^A-Za-z0-9]")
