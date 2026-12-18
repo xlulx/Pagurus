@@ -306,6 +306,46 @@ class HomeBackupTest {
     }
 
     @Test
+    fun `a backup that would take more than the device has once extracted is not extracted`() {
+        val home = tmp.newFolder("home")
+        File(home, "zeros").writeBytes(ByteArray(8 shl 20))
+        val archive = backUp(home)
+        assertTrue(archive.size < 1 shl 20)
+        var ready = false
+        try {
+            HomeBackup.restore(ByteArrayInputStream(archive), copy, { started += it; start(it, home) },
+                capacity = { 4L shl 20 }, ready = { ready = true })
+            fail()
+        } catch (e: IOException) {
+            assertEquals("The backup would take more space than the device has.", e.message)
+        }
+        assertFalse(ready)
+        assertFalse(HomeBackup.RESTORE_COMMAND in started)
+    }
+
+    @Test
+    fun `an extraction is stopped once the space the device needs to keep free runs out`() {
+        val endless = ProcessBuilder("/bin/sh", "-c", "cat >/dev/null; sleep 60").start()
+        val started = System.nanoTime()
+        try {
+            HomeBackup.feed(endless, ByteArrayInputStream(ByteArray(10)), free = { 0 })
+            fail()
+        } catch (e: IOException) {
+            assertEquals("Not enough free space to restore the backup.", e.message)
+        }
+        assertFalse(endless.isAlive)
+        assertTrue(System.nanoTime() - started < 10_000_000_000)
+    }
+
+    @Test
+    fun `an entry takes its size in whole blocks, and at least one`() {
+        assertEquals(4096, HomeBackup.onDisk("-rw-r--r-- 0/0               0 2026-12-18 10:00 empty"))
+        assertEquals(8192, HomeBackup.onDisk("-rw-r--r-- 1000/1000      4097 2026-12-18 10:00 a b.txt"))
+        assertEquals(4096, HomeBackup.onDisk("drwxr-xr-x 0/0               0 2026-12-18 10:00 dir/"))
+        assertEquals(4096, HomeBackup.onDisk("crw-r--r-- 0/0             1,3 2026-12-18 10:00 null"))
+    }
+
+    @Test
     fun `only a copy that passed its checks is made ready for, and nothing is ready for one that did not`() {
         val home = tmp.newFolder("home")
         val archive = backUp(home.also { write(File(it, "notes"), "x") })
