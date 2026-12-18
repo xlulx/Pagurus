@@ -38,6 +38,12 @@ class HomeTree(private val rootfs: File, val home: String) {
 
     fun file(id: String): File = resolved(id)
 
+    /** Whether something, a broken link too, is at [id]. */
+    fun has(id: String): Boolean {
+        val file = resolve(names(id) ?: return false, followLast = false) ?: return false
+        return exists(file)
+    }
+
     fun isChild(parentId: String, id: String): Boolean =
         names(parentId) != null && names(id) != null && id.startsWith("$parentId/")
 
@@ -89,11 +95,16 @@ class HomeTree(private val rootfs: File, val home: String) {
         if (!dir.isDirectory) throw FileNotFoundException("$targetParentId is not a folder")
         val to = File(dir, name)
         if (exists(to)) throw FileAlreadyExistsException("$targetParentId/$name")
-        // Nothing has that name, so its record is left from something gone without it.
-        Files.deleteIfExists(metaFile(to).toPath())
-        Files.move(from.toPath(), to.toPath())
         val meta = metaFile(from)
-        if (exists(meta)) Files.move(meta.toPath(), metaFile(to).toPath())
+        val record = metaFile(to)
+        if (record.name.toByteArray().size > MAX_NAME_BYTES) {
+            if (exists(meta)) throw IOException("$name is too long to keep the owner and mode of ${from.name}")
+        } else {
+            // Nothing has that name, so its record is left from something gone without it.
+            Files.deleteIfExists(record.toPath())
+        }
+        Files.move(from.toPath(), to.toPath())
+        if (exists(meta)) Files.move(meta.toPath(), record.toPath())
         return "$targetParentId/$name"
     }
 

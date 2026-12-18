@@ -179,6 +179,19 @@ class HomeTreeTest {
         assertEquals("meta", File(home, "dir/.proot-meta-file.b").readText())
     }
 
+    @Test
+    fun `takes a name too long for a fake-root record only when it has none to keep`() {
+        val long = "x".repeat(250)
+        write(File(home, "a"), "a")
+        write(File(home, "b"), "b")
+        write(File(home, ".proot-meta-file.b"), "meta")
+
+        assertEquals("/home/pagurus/$long", tree.rename("/home/pagurus/a", long))
+        assertThrows(IOException::class.java) { tree.rename("/home/pagurus/b", "y".repeat(250)) }
+        assertEquals("b", File(home, "b").readText())
+        assertEquals("meta", File(home, ".proot-meta-file.b").readText())
+    }
+
     @Test(expected = FileAlreadyExistsException::class)
     fun `rename never replaces`() {
         write(File(home, "a"), "a")
