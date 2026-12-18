@@ -29,6 +29,7 @@ import org.robolectric.Shadows.shadowOf
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.nio.file.FileAlreadyExistsException
 
 @RunWith(RobolectricTestRunner::class)
 class HomeDocumentsProviderTest {
@@ -148,8 +149,7 @@ class HomeDocumentsProviderTest {
         provider.revoke = { revoked += it }
 
         provider.renameDocument(folder, "lib")
-        // Android gives the caller the renamed document from the old one's grant, then revokes that.
-        assertEquals(listOf(below, treeBelow), revoked)
+        assertEquals(listOf(document(folder), tree(folder), below, treeBelow), revoked)
 
         revoked.clear()
         provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "src")
@@ -160,7 +160,7 @@ class HomeDocumentsProviderTest {
         val moved = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "src")
         val elsewhere = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "new")
         // As other apps move it: Android gives the caller the moved document from the old one's grant after
-        // moveDocument returns, so that grant goes only after the call.
+        // moveDocument returns, so that grant goes only after the call. A rename goes the same way.
         provider.call(
             "android:moveDocument",
             null,
@@ -176,6 +176,28 @@ class HomeDocumentsProviderTest {
         revoked.clear()
         provider.deleteDocument(target)
         assertEquals(listOf(document(target), tree(target)), revoked)
+    }
+
+    @Test
+    fun `grants go with what a change that failed half way took away, and only that`() {
+        install(user = true)
+        val authority = HomeDocumentsProvider.authority(context)
+        fun document(id: String) = DocumentsContract.buildDocumentUri(authority, id)
+        val folder = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "src")
+        val kept = provider.createDocument(folder, "text/plain", "notes")
+        provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "taken")
+        // A fake-root record that cannot go, once the folder has.
+        File(base, "rootfs/home/pagurus/.proot-meta-file.src/stuck").apply { parentFile!!.mkdirs() }.writeText("")
+        provider.persistedGrants = { listOf(document(kept)) }
+        val revoked = mutableListOf<Uri>()
+        provider.revoke = { revoked += it }
+
+        assertThrows(FileAlreadyExistsException::class.java) { provider.renameDocument(folder, "taken") }
+        assertEquals(emptyList<Uri>(), revoked)
+
+        assertThrows(IOException::class.java) { provider.deleteDocument(folder) }
+        assertFalse(File(base, "rootfs/home/pagurus/src").exists())
+        assertEquals(listOf(document(folder), DocumentsContract.buildTreeDocumentUri(authority, folder), document(kept)), revoked)
     }
 
     @Test

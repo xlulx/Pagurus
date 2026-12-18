@@ -88,44 +88,57 @@ class HomeDocumentsProvider : DocumentsProvider() {
     }
 
     override fun renameDocument(documentId: String, displayName: String): String =
-        inLinux { it.rename(documentId, displayName) }.also {
-            goneBelow(documentId)
-            changed(parentOf(documentId))
-        }
+        changing(documentId) { inLinux { it.rename(documentId, displayName) } }.also { changed(parentOf(documentId)) }
 
     override fun moveDocument(documentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String =
-        inLinux { it.move(documentId, targetParentDocumentId) }.also {
-            val pending = afterCall.get()
-            if (pending != null) pending.add(documentId) else revokeOwn(documentId)
-            goneBelow(documentId)
+        changing(documentId) { inLinux { it.move(documentId, targetParentDocumentId) } }.also {
             changed(sourceParentDocumentId)
             changed(targetParentDocumentId)
         }
 
     override fun deleteDocument(documentId: String) {
-        inLinux { it.delete(documentId) }
-        revokeOwn(documentId)
-        goneBelow(documentId)
+        changing(documentId) { inLinux { it.delete(documentId) } }
         changed(parentOf(documentId))
     }
 
     /*
      * Documents are named by their paths, so a grant that outlives its document reaches whatever comes to be there
-     * next. After a rename or delete Android revokes the document's own grants; after a move it gives the caller the
-     * new document with what the old one's grant allows, once moveDocument returns, and keeps the old grant: that goes
-     * after the call. Grants of what was below are found among the persisted ones.
+     * next. After a change, finished or not, the grants of what is no longer there go: a document's own after the call,
+     * as Android first gives the caller a moved or renamed document with what the old one's grant allows; those of what
+     * was below it now, found among the persisted ones.
      */
+
+    private fun <T> changing(id: String, change: () -> T): T = try {
+        change()
+    } finally {
+        forget(id)
+    }
+
+    private fun forget(id: String) {
+        val below = grantedBelow(persistedGrants(), authority(requireContext()), id)
+        val (gone, goneBelow) = try {
+            inLinux { tree -> !tree.has(id) to below.filter { (_, granted) -> !tree.has(granted) } }
+        } catch (_: FileNotFoundException) {
+            // Linux files are being replaced, so nothing was changed here.
+            return
+        }
+        if (gone) {
+            val pending = afterCall.get()
+            if (pending != null) pending.add(id) else revokeOwn(id)
+        }
+        goneBelow.forEach { (uri, _) -> revoke(uri) }
+    }
 
     private val afterCall = ThreadLocal<MutableList<String>>()
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
-        val moved = mutableListOf<String>()
-        afterCall.set(moved)
+        val gone = mutableListOf<String>()
+        afterCall.set(gone)
         try {
             return super.call(method, arg, extras)
         } finally {
             afterCall.remove()
-            moved.forEach(::revokeOwn)
+            gone.forEach(::revokeOwn)
         }
     }
 
@@ -133,10 +146,6 @@ class HomeDocumentsProvider : DocumentsProvider() {
         val authority = authority(requireContext())
         revoke(DocumentsContract.buildDocumentUri(authority, id))
         revoke(DocumentsContract.buildTreeDocumentUri(authority, id))
-    }
-
-    private fun goneBelow(id: String) {
-        for (uri in grantedBelow(persistedGrants(), authority(requireContext()), id)) revoke(uri)
     }
 
     internal var persistedGrants: () -> List<Uri> = {
@@ -212,13 +221,14 @@ class HomeDocumentsProvider : DocumentsProvider() {
 
         private const val ALL_ACCESS = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
-        /** Of [uris], those of [authority]'s documents or trees below [id]. */
-        private fun grantedBelow(uris: List<Uri>, authority: String, id: String): List<Uri> = uris.filter { uri ->
-            val granted = runCatching {
-                if (DocumentsContract.isTreeUri(uri)) DocumentsContract.getTreeDocumentId(uri) else DocumentsContract.getDocumentId(uri)
-            }.getOrNull()
-            uri.authority == authority && granted != null && granted.startsWith("$id/")
-        }
+        /** Of [uris], those of [authority]'s documents or trees below [id], with the document each grants. */
+        private fun grantedBelow(uris: List<Uri>, authority: String, id: String): List<Pair<Uri, String>> =
+            uris.filter { it.authority == authority }.mapNotNull { uri ->
+                val granted = runCatching {
+                    if (DocumentsContract.isTreeUri(uri)) DocumentsContract.getTreeDocumentId(uri) else DocumentsContract.getDocumentId(uri)
+                }.getOrNull()
+                if (granted != null && granted.startsWith("$id/")) uri to granted else null
+            }
 
         /** The file behind one of these documents, for maintenance, which the provider itself refuses; else null. */
         fun fileOf(context: Context, uri: Uri): File? {
