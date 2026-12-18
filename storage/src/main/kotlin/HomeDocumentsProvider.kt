@@ -2,6 +2,7 @@ package io.github.xlulx.pagurus.storage
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
@@ -88,30 +89,54 @@ class HomeDocumentsProvider : DocumentsProvider() {
 
     override fun renameDocument(documentId: String, displayName: String): String =
         inLinux { it.rename(documentId, displayName) }.also {
-            gone(documentId)
+            goneBelow(documentId)
             changed(parentOf(documentId))
         }
 
     override fun moveDocument(documentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String =
-        inLinux { it.move(documentId, targetParentDocumentId) }.also {
-            gone(documentId)
+        inLinux { it.move(documentId, targetParentDocumentId) }.also { moved ->
+            handOver(documentId, moved)
+            goneBelow(documentId)
             changed(sourceParentDocumentId)
             changed(targetParentDocumentId)
         }
 
     override fun deleteDocument(documentId: String) {
         inLinux { it.delete(documentId) }
-        gone(documentId)
+        revokeOwn(documentId)
+        goneBelow(documentId)
         changed(parentOf(documentId))
     }
 
-    /**
-     * Documents are named by their paths, so what other apps were given of [id] and below would be whatever comes to
-     * be there next: those grants go. Android revokes only a renamed or deleted document's own, nothing after a move,
-     * and its grants of what was below are found among the persisted ones.
+    /*
+     * Documents are named by their paths, so a grant that outlives its document reaches whatever comes to be there
+     * next. After a rename or delete Android revokes the document's own grants; after a move it only gives the caller
+     * the new document, with what the old one's grant allows, and keeps the old grant. Grants of what was below are
+     * found among the persisted ones.
      */
-    private fun gone(id: String) {
-        revokeDocumentPermission(id)
+
+    /** Gives the caller [to] as Android would after this returns, which then finds nothing left to give. */
+    private fun handOver(from: String, to: String) {
+        val context = requireContext()
+        val authority = authority(context)
+        val old = DocumentsContract.buildDocumentUri(authority, from)
+        val access = listOf(Intent.FLAG_GRANT_READ_URI_PERMISSION, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            .filter { context.checkCallingOrSelfUriPermission(old, it) == PackageManager.PERMISSION_GRANTED }
+            .fold(0) { all, flag -> all or flag }
+        val caller = callingPackage
+        if (access != 0 && caller != null) {
+            context.grantUriPermission(caller, DocumentsContract.buildDocumentUri(authority, to), access)
+        }
+        revokeOwn(from)
+    }
+
+    private fun revokeOwn(id: String) {
+        val authority = authority(requireContext())
+        revoke(DocumentsContract.buildDocumentUri(authority, id))
+        revoke(DocumentsContract.buildTreeDocumentUri(authority, id))
+    }
+
+    private fun goneBelow(id: String) {
         for (uri in grantedBelow(persistedGrants(), authority(requireContext()), id)) revoke(uri)
     }
 

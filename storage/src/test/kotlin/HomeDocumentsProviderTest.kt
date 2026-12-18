@@ -125,29 +125,39 @@ class HomeDocumentsProviderTest {
     }
 
     @Test
-    fun `grants go with what was below a document that moved or went away`() {
+    fun `grants go with a document that moved or went away, and with what was below it`() {
         install(user = true)
+        val authority = HomeDocumentsProvider.authority(context)
+        fun document(id: String) = DocumentsContract.buildDocumentUri(authority, id)
+        fun tree(id: String) = DocumentsContract.buildTreeDocumentUri(authority, id)
         val folder = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "src")
         val target = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "old")
-        val authority = HomeDocumentsProvider.authority(context)
-        val below = DocumentsContract.buildDocumentUri(authority, "/home/pagurus/src/notes.txt")
-        val tree = DocumentsContract.buildTreeDocumentUri(authority, "/home/pagurus/src/app")
-        val granted = listOf(
-            below,
-            tree,
-            DocumentsContract.buildDocumentUri(authority, "/home/pagurus/src"),
-            DocumentsContract.buildDocumentUri(authority, "/home/pagurus/srcs/notes.txt"),
-            DocumentsContract.buildTreeDocumentUri(authority, "/home/pagurus"),
-            DocumentsContract.buildDocumentUri("other.documents", "/home/pagurus/src/notes.txt"),
-        )
-
+        val below = document("/home/pagurus/src/notes.txt")
+        val treeBelow = tree("/home/pagurus/src/app")
+        provider.persistedGrants = {
+            listOf(
+                below,
+                treeBelow,
+                document("/home/pagurus/srcs/notes.txt"),
+                tree("/home/pagurus"),
+                DocumentsContract.buildDocumentUri("other.documents", "/home/pagurus/src/notes.txt"),
+            )
+        }
         val revoked = mutableListOf<Uri>()
-        provider.persistedGrants = { granted }
         provider.revoke = { revoked += it }
 
-        provider.moveDocument(folder, "/home/pagurus", target)
+        provider.renameDocument(folder, "lib")
+        // Android gives the caller the renamed document from the old one's grant, then revokes that.
+        assertEquals(listOf(below, treeBelow), revoked)
 
-        assertEquals(listOf(below, tree), revoked)
+        revoked.clear()
+        provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "src")
+        provider.moveDocument(folder, "/home/pagurus", target)
+        assertEquals(listOf(document(folder), tree(folder), below, treeBelow), revoked)
+
+        revoked.clear()
+        provider.deleteDocument(target)
+        assertEquals(listOf(document(target), tree(target)), revoked)
     }
 
     @Test
