@@ -8,14 +8,17 @@ import java.util.concurrent.TimeUnit
 /**
  * Opens and reads [open]'s stream on a thread of its own, and fails a read that waits more than [idleMs] for it.
  * Closing it closes the source, which on Android ends a read blocked on it, and calls [cancelOpen] for an open still
- * waiting; a provider that ignores that keeps the thread until it answers.
+ * waiting; a provider that ignores that keeps the thread until it answers. [what] names the source in the failure;
+ * [waiting] is called at least every [WAIT_SLICE_MS] while a read waits, and may throw to stop it.
  */
 class StalledInput(
     private val idleMs: Long,
+    private val what: String = "The file",
     private val cancelOpen: () -> Unit = {},
+    private val waiting: () -> Unit = {},
     open: () -> InputStream,
 ) : InputStream() {
-    class StalledException(seconds: Long) : IOException("The backup stopped arriving for $seconds s.")
+    class StalledException(what: String, seconds: Long) : IOException("$what stopped arriving for $seconds s.")
 
     private sealed interface Chunk {
         class Data(val bytes: ByteArray, val size: Int) : Chunk
@@ -49,7 +52,7 @@ class StalledInput(
             } catch (e: Throwable) {
                 put(Chunk.Failed(e))
             }
-        }, "restore-source").apply { isDaemon = true; start() }
+        }, "stalled-input-source").apply { isDaemon = true; start() }
     }
 
     /** Gives up once nobody reads any more. */
@@ -79,7 +82,15 @@ class StalledInput(
 
     private fun next(): Chunk.Data? {
         if (ended) return null
-        return when (val chunk = chunks.poll(idleMs, TimeUnit.MILLISECONDS) ?: throw StalledException(idleMs / 1000)) {
+        val deadline = System.nanoTime() + idleMs * 1_000_000
+        var chunk: Chunk? = null
+        while (chunk == null) {
+            waiting()
+            val left = (deadline - System.nanoTime()) / 1_000_000
+            if (left <= 0) throw StalledException(what, idleMs / 1000)
+            chunk = chunks.poll(minOf(left, WAIT_SLICE_MS), TimeUnit.MILLISECONDS)
+        }
+        return when (chunk) {
             is Chunk.Data -> chunk.also { current = it; offset = 0 }
             is Chunk.Failed -> throw chunk.error as? IOException ?: IOException(chunk.error)
             Chunk.End -> null.also { ended = true }
@@ -93,5 +104,9 @@ class StalledInput(
             source?.close()
         } catch (e: IOException) {
         }
+    }
+
+    companion object {
+        const val WAIT_SLICE_MS = 100L
     }
 }

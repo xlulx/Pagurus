@@ -40,6 +40,26 @@ class StalledInputTest {
     }
 
     @Test
+    fun `a read waiting for the source can be stopped well before it would fail`() {
+        val never = CountDownLatch(1)
+        val stalled = object : InputStream() {
+            override fun read(): Int = error("unused")
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                never.await()
+                return -1
+            }
+        }
+        var waits = 0
+        val started = System.nanoTime()
+        StalledInput(60_000, waiting = { if (++waits == 3) throw IOException("stopped") }) { stalled }.use { input ->
+            val e = assertThrows(IOException::class.java) { input.read() }
+            assertEquals("stopped", e.message)
+        }
+        assertTrue(System.nanoTime() - started < 5_000_000_000)
+        never.countDown()
+    }
+
+    @Test
     fun `closing it closes a source that stopped giving, and cancels one still opening`() {
         val never = CountDownLatch(1)
         val closed = CountDownLatch(1)
