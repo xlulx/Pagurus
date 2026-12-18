@@ -5,6 +5,29 @@ open a pull request that sets `pagurus.version` in `gradle.properties`, adds
 its section here and has the `release` label; merging it builds and publishes
 the signed APK.
 
+## 0.6.0 — 2026-12-18
+
+A KDE Plasma desktop inside Linux, a layout for tablets, and installs that show their progress.
+
+**This is still an alpha.** Expect rough edges, and back up anything important in the Linux environment.
+
+### What's new
+
+- **Desktop** — KDE Plasma runs inside Linux. Install it from the Desktop tab (about 500 MB to download, 2 GB on disk); it comes with Dolphin, Konsole, Kate, Gwenview, Okular and Ark. The desktop shell and Plasma Mobile switch in one tap, with apps kept open. It is drawn without the GPU for now, so heavy apps are slow.
+- **Typing and touch on the desktop** — Android's keyboard types into Linux apps, with its suggestions outside password fields. Touch works directly or as a touchpad: tap to click, long press to drag, two fingers to scroll, pinch to zoom.
+- **Tablets** — one place at a time, as on phones, with the tabs at the top; the desktop is sized like Android's own text.
+- **Installs** — installing Linux, the agent or the desktop shows one percentage and a Stop button.
+- **Diagnostics** — Settings shows the CPU time of the app and of Linux, and how long the phone was kept awake.
+- **Look** — blue-tinted surfaces, a glow and faint waves; the places are in the order Terminal, Desktop, Agent, Settings; terminal tabs are bigger.
+
+### Fixes
+
+- Updates, resets and restores stop terminals, chats and the desktop first, and roll back if they fail.
+- A home backup is restored only once all of it has been read.
+- DNS servers that refuse the check or need a zone are kept.
+- A chat message stays in the conversation it was written in, and nothing unsent is lost.
+- Device commands run only under the permission they were approved with.
+
 ## 0.5.1 — 2026-12-11
 
 Faster commands in the Linux environment, and fixes for hard links and DNS.
