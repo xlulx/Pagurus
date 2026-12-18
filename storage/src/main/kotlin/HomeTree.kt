@@ -89,6 +89,8 @@ class HomeTree(private val rootfs: File, val home: String) {
         if (!dir.isDirectory) throw FileNotFoundException("$targetParentId is not a folder")
         val to = File(dir, name)
         if (exists(to)) throw FileAlreadyExistsException("$targetParentId/$name")
+        // Nothing has that name, so its record is left from something gone without it.
+        Files.deleteIfExists(metaFile(to).toPath())
         Files.move(from.toPath(), to.toPath())
         val meta = metaFile(from)
         if (exists(meta)) Files.move(meta.toPath(), metaFile(to).toPath())

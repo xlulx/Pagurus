@@ -164,6 +164,21 @@ class HomeTreeTest {
         assertTrue(Files.isSymbolicLink(File(home, "l").toPath()))
     }
 
+    @Test
+    fun `a moved entry never takes a fake-root record left at its new name`() {
+        write(File(home, "a"), "a")
+        write(File(home, "b"), "b")
+        write(File(home, ".proot-meta-file.b"), "meta")
+        write(File(home, "dir/.proot-meta-file.a"), "stale")
+        write(File(home, "dir/.proot-meta-file.b"), "stale")
+
+        tree.move("/home/pagurus/a", "/home/pagurus/dir")
+        tree.move("/home/pagurus/b", "/home/pagurus/dir")
+
+        assertFalse(File(home, "dir/.proot-meta-file.a").exists())
+        assertEquals("meta", File(home, "dir/.proot-meta-file.b").readText())
+    }
+
     @Test(expected = FileAlreadyExistsException::class)
     fun `rename never replaces`() {
         write(File(home, "a"), "a")
