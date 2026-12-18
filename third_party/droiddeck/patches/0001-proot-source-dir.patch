@@ -7,7 +7,7 @@ uses it instead of downloading the tarball; the commit is checked in place
 of the tarball hash. Without it, nothing changes.
 
 diff --git a/tools/proot/build.sh b/tools/proot/build.sh
-index 6285d18..df318be 100755
+index 6285d18..bfa4fbd 100755
 --- a/tools/proot/build.sh
 +++ b/tools/proot/build.sh
 @@ -36,7 +36,19 @@ fetch() {
@@ -19,12 +19,12 @@ index 6285d18..df318be 100755
 +# hosts that can reach GitHub over git but not its archive downloads. The
 +# checkout's commit is checked instead of the tarball's hash.
 +if [[ -n ${PROOT_SOURCE_DIR:-} ]]; then
-+  if [[ $(git -C "$PROOT_SOURCE_DIR" rev-parse HEAD) != "$PROOT_COMMIT" ]]; then
++  if [[ $(git -C "$PROOT_SOURCE_DIR" --no-replace-objects rev-parse HEAD) != "$PROOT_COMMIT" ]]; then
 +    echo "PROOT_SOURCE_DIR is not at $PROOT_COMMIT" >&2
 +    exit 1
 +  fi
 +  mkdir -p "$WORK/proot"
-+  git -C "$PROOT_SOURCE_DIR" archive --format=tar "$PROOT_COMMIT" | tar -xf - -C "$WORK/proot"
++  git -C "$PROOT_SOURCE_DIR" --no-replace-objects archive --format=tar "$PROOT_COMMIT" | tar -xf - -C "$WORK/proot"
 +else
 +  fetch proot.tar.gz "https://github.com/termux/proot/archive/${PROOT_COMMIT}.tar.gz" "$PROOT_SHA256"
 +fi
