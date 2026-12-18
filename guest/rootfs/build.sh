@@ -14,21 +14,27 @@
 # binfmt_misc for arm64 (arch-test arm64 says "ok"). Run as root.
 set -euo pipefail
 
-out=$(realpath -m "${1:?usage: build.sh OUTDIR VERSION}")
+# Hooks below put the version and paths in single-quoted shell words.
+plain_path() {
+  if [[ $1 == *\'* || $1 == *$'\n'* ]]; then
+    echo "Paths may not have quotes or line breaks: $1" >&2
+    exit 1
+  fi
+}
+# Before the command substitutions, which drop trailing line breaks.
+plain_path "${1:?usage: build.sh OUTDIR VERSION}"
+plain_path "$0"
+plain_path "$PWD"
+out=$(realpath -m "$1")
 version=${2:?usage: build.sh OUTDIR VERSION}
 here=$(cd "$(dirname "$0")" && pwd)
-
-# Hooks below put these in single-quoted shell words.
+# And after, for what symlinks resolved to.
+plain_path "$out"
+plain_path "$here"
 if ! [[ $version =~ ^[0-9A-Za-z][0-9A-Za-z.+~_-]*$ ]]; then
   echo "VERSION may only have letters, digits and . + ~ _ - (got: $version)" >&2
   exit 1
 fi
-for path in "$out" "$here"; do
-  if [[ $path == *\'* || $path == *$'\n'* ]]; then
-    echo "Paths may not have quotes or line breaks: $path" >&2
-    exit 1
-  fi
-done
 
 suite=trixie
 mirror=https://deb.debian.org/debian

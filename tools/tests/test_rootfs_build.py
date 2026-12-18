@@ -30,18 +30,27 @@ class RootfsBuildInputTest(unittest.TestCase):
         self.assertFalse((self.root / "out").exists())
 
     def test_rejects_an_output_path_with_a_quote_or_line_break(self):
-        for name in ["it's", "two\nlines"]:
+        for name in ["it's", "two\nlines", "trailing\n"]:
             with self.subTest(name=name):
                 result = self.build(SCRIPT, self.root / name, "7")
                 self.assertEqual(1, result.returncode)
                 self.assertIn("Paths may not have", result.stderr)
                 self.assertFalse((self.root / name).exists())
 
-    def test_rejects_a_checkout_path_with_a_quote(self):
-        here = self.root / "it's" / "rootfs"
-        here.mkdir(parents=True)
-        shutil.copy(SCRIPT, here / "build.sh")
-        result = self.build(here / "build.sh", self.root / "out", "7")
+    def test_rejects_a_checkout_path_with_a_quote_or_line_break(self):
+        for name in ["it's", "trailing\n"]:
+            with self.subTest(name=name):
+                here = self.root / name
+                here.mkdir()
+                shutil.copy(SCRIPT, here / "build.sh")
+                result = self.build(here / "build.sh", self.root / "out", "7")
+                self.assertEqual(1, result.returncode)
+                self.assertIn("Paths may not have", result.stderr)
+
+    def test_rejects_an_output_path_that_resolves_to_one_with_a_quote(self):
+        (self.root / "it's").mkdir()
+        (self.root / "link").symlink_to(self.root / "it's")
+        result = self.build(SCRIPT, self.root / "link" / "out", "7")
         self.assertEqual(1, result.returncode)
         self.assertIn("Paths may not have", result.stderr)
 
