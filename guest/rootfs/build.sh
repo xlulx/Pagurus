@@ -18,6 +18,18 @@ out=$(realpath -m "${1:?usage: build.sh OUTDIR VERSION}")
 version=${2:?usage: build.sh OUTDIR VERSION}
 here=$(cd "$(dirname "$0")" && pwd)
 
+# Hooks below put these in single-quoted shell words.
+if ! [[ $version =~ ^[0-9A-Za-z][0-9A-Za-z.+~_-]*$ ]]; then
+  echo "VERSION may only have letters, digits and . + ~ _ - (got: $version)" >&2
+  exit 1
+fi
+for path in "$out" "$here"; do
+  if [[ $path == *\'* || $path == *$'\n'* ]]; then
+    echo "Paths may not have quotes or line breaks: $path" >&2
+    exit 1
+  fi
+done
+
 suite=trixie
 mirror=https://deb.debian.org/debian
 security=https://security.debian.org/debian-security
