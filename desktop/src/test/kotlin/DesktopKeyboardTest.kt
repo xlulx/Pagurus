@@ -57,6 +57,21 @@ class DesktopKeyboardTest {
     }
 
     @Test
+    fun `a field that turns private is started anew, without suggestions or learning`() {
+        keyboard.show()
+        keyboard.textFieldChanged(field)
+        val old = connect()
+        keyboard.textFieldChanged(field.copy(purpose = 8))
+        edit(old)
+        assertEquals(emptyList<Typed>(), typed)
+        val info = EditorInfo()
+        connect(info).commitText("x", 1)
+        assertTrue(info.inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+        assertTrue(info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+        assertEquals(listOf(Typed.Commit("x", 1)), typed)
+    }
+
+    @Test
     fun `the input method reads the field's text around the cursor, and only that field's`() {
         keyboard.show()
         keyboard.textFieldChanged(field.copy(text = FieldText("merhaba ", "dü", "nya")))

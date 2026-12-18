@@ -332,6 +332,13 @@ class SoftTypingTest {
     }
 
     @Test
+    fun `a field that turns private or back is another field, new text is not`() {
+        assertTrue(field.sameAs(field.copy(text = FieldText("a", "", ""))))
+        assertFalse(field.sameAs(field.copy(purpose = 8)))
+        assertFalse(field.copy(hint = 0x80).sameAs(field))
+    }
+
+    @Test
     fun `passwords, PINs and hidden or sensitive text are private`() {
         assertFalse(TextField(1, 1, 0, 0).private)
         assertTrue(TextField(1, 1, 0, 8).private)

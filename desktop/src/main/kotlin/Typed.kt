@@ -33,8 +33,12 @@ sealed interface Typed {
  * it has around the cursor, once the app tells; never for a private one.
  */
 data class TextField(val reader: Int, val id: Int, val hint: Int, val purpose: Int, val text: FieldText? = null) {
-    /** The same field: only its [text] may differ. */
-    fun sameAs(other: TextField?): Boolean = other != null && other.reader == reader && other.id == id
+    /**
+     * The same field: only its [text] may differ. One that turns [private] is another: the input method starts anew
+     * for it, not to suggest or learn what goes into it.
+     */
+    fun sameAs(other: TextField?): Boolean =
+        other != null && other.reader == reader && other.id == id && other.private == private
 
 
     /** A password, a PIN or text the app marks as hidden or sensitive: nothing should learn or suggest it. */
