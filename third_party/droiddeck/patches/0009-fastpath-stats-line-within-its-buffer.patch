@@ -1,0 +1,17 @@
+Fast path: the statistics line stays within its buffer
+
+snprintf returns the length the whole line would have, so a long program
+name made the statistics line write bytes from beyond its 160-byte buffer
+to stderr. The line is cut to the buffer instead, as the "off" line is.
+
+--- a/tools/proot/fastpath/fastpath.c
++++ b/tools/proot/fastpath/fastpath.c
+@@ -103,6 +103,8 @@
+   int n = snprintf(line, sizeof line, "fastpath[%d] %s: %lu fast, %lu to proot%s\n", getpid(),
+                    program_invocation_short_name, hits, misses,
+                    __atomic_load_n(&fp_on, __ATOMIC_RELAXED) ? "" : ", then off: proot refused a trampoline call");
++  if (n <= 0) return;
++  if (n > (int)sizeof line - 1) n = sizeof line - 1;
+   if (write(stats_fd, line, n) < 0) {}
+ }
+ 

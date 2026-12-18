@@ -36,6 +36,9 @@ patches/ (applied to src/):
   --link2symlink the fast path library puts its libc scan cache in place
   through proot (its rename was left to proot and ignored, so every process
   scanned libc again and left a temporary file in /tmp).
+- 0009-fastpath-stats-line-within-its-buffer.patch: the statistics line is
+  cut to its buffer (a long program name made it write bytes from beyond
+  it).
 
 proot-patches/ (applied to termux/proot after tools/proot/patches/):
 

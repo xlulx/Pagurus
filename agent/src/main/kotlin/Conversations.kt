@@ -105,9 +105,8 @@ class Conversations(
             defaults.copy(
                 model = history.model ?: defaults.model,
                 effort = history.effort ?: defaults.effort,
-                // Claude Code refuses bypass mode as root.
-                permissionMode = history.permissionMode?.takeIf { it != PermissionMode.BYPASS || defaults.bypassAllowed }
-                    ?: defaults.permissionMode,
+                // Bypass mode only as chosen here: a transcript is a file other programs can write.
+                permissionMode = history.permissionMode?.takeIf { it != PermissionMode.BYPASS } ?: defaults.permissionMode,
             ),
         )
         chat.open(history)

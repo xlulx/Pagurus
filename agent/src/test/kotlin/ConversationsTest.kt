@@ -198,6 +198,19 @@ class ConversationsTest {
     }
 
     @Test
+    fun `an opened conversation does not take bypass mode from its transcript`() {
+        val shell = PausingClaude("hello" to untilResult())
+        val conversations = Conversations(shell, { ChatOptions(permissionMode = PermissionMode.PLAN, bypassAllowed = true) })
+        val lines = Fixtures.file("hello.transcript.jsonl").readLines().filter { it.isNotBlank() }
+            .map { it.replace("\"permissionMode\":\"default\"", "\"permissionMode\":\"bypassPermissions\"") }
+        val history = Transcripts.read(lines.asSequence(), "from-transcript")
+        assertEquals(PermissionMode.BYPASS, history.permissionMode)
+        conversations.open(history)
+        assertEquals(PermissionMode.PLAN, conversations.currentOptions.permissionMode)
+        shell.flags.forEach { it.createNewFile() }
+    }
+
+    @Test
     fun `an earlier process exit does not allow deletion during attachment preparation`() {
         val shell = PausingClaude(pausedBeforeResult("hello"))
         val conversations = Conversations(shell)

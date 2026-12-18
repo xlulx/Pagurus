@@ -84,6 +84,19 @@ class TranscriptsTest {
     }
 
     @Test
+    fun `a first message of nameless attachments is titled by its text, and spoils no other conversation`() {
+        val message = "Attached files:\n/"
+        val line = JSONObject().put("type", "user").put("uuid", "1")
+            .put("message", JSONObject().put("role", "user").put("content", message)).toString()
+        File(dir, "11111111-1111-1111-1111-111111111111.jsonl").writeText(line + "\n")
+        install("hello")
+        assertEquals(
+            listOf("Attached files:", "Reply with exactly the word: hello"),
+            Transcripts.list(dir).map { it.title }.sorted(),
+        )
+    }
+
+    @Test
     fun `a title set by the user wins over one Claude Code made`() {
         val id = install("hello", listOf("""{"type":"ai-title","aiTitle":"Saying hello","sessionId":"x"}"""))
         assertEquals("Saying hello", Transcripts.list(dir).single().title)

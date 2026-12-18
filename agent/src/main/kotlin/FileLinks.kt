@@ -1,6 +1,7 @@
 package io.github.xlulx.pagurus.agent
 
 import java.io.File
+import java.io.IOException
 import java.net.URLDecoder
 
 object FileLinks {
@@ -9,11 +10,22 @@ object FileLinks {
         return LINK.findAll(prose).mapNotNull { guestPath(it.groupValues[1]) }.distinct().toList()
     }
 
+    /** Whether [target] means a file in the Linux environment, a valid one or not: no other app should get it. */
+    fun isGuestTarget(target: String): Boolean {
+        val path = target.trim().removeSurrounding("<", ">")
+        return path.startsWith("file://") || path.startsWith("/") && !path.startsWith("//")
+    }
+
     fun guestPath(target: String): String? {
-        var path = target.trim().removeSurrounding("<", ">")
-        if (path.startsWith("file://")) path = path.removePrefix("file://")
+        val path = target.trim().removeSurrounding("<", ">").removePrefix("file://")
         if (!path.startsWith("/") || path.startsWith("//")) return null
-        path = runCatching { URLDecoder.decode(path.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return null
+        val decoded = runCatching { URLDecoder.decode(path.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return null
+        return normalized(decoded)
+    }
+
+    /** [path] without `.`, `..` and empty parts; null for the root, or for a path no file can have. */
+    private fun normalized(path: String): String? {
+        if ('\u0000' in path) return null
         val parts = ArrayDeque<String>()
         for (part in path.split('/')) {
             when (part) {
@@ -27,13 +39,17 @@ object FileLinks {
 
     /**
      * Symbolic links are followed only while they stay in [rootfs]: guest links hold guest paths, which on the host
-     * lead elsewhere.
+     * lead elsewhere. [guestPath] is one [paths] or [guestPath] gave: it is not decoded again.
      */
     fun hostFile(rootfs: File, guestPath: String): File? {
-        val path = guestPath(guestPath) ?: return null
-        val root = rootfs.canonicalFile
-        val file = File(root, path.removePrefix("/")).canonicalFile
-        return file.takeIf { it.path.startsWith(root.path + File.separator) && it.isFile }
+        val path = guestPath.takeIf { it.startsWith("/") }?.let(::normalized) ?: return null
+        return try {
+            val root = rootfs.canonicalFile
+            val file = File(root, path.removePrefix("/")).canonicalFile
+            file.takeIf { it.path.startsWith(root.path + File.separator) && it.isFile }
+        } catch (e: IOException) {
+            null
+        }
     }
 
     private val FENCE = Regex("(?s)```.*?(```|$)|~~~.*?(~~~|$)")
