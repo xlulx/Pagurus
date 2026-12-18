@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Tests for the input checks of guest/rootfs/build.sh, which stop before anything is built."""
-import shutil
+"""Tests for guest/rootfs/build.sh, run with stand-ins for the programs it runs."""
+import os
 import subprocess
 import tempfile
 import unittest
@@ -9,50 +9,73 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 SCRIPT = ROOT / "guest" / "rootfs" / "build.sh"
 
+# Runs mmdebstrap's shell hooks as it would, against a stand-in chroot, and records its arguments.
+MMDEBSTRAP = r'''
+printf '%s\n' "$@" > "$LOG.args"
+take=
+for arg; do
+  [ -n "$take" ] && { : > "$arg"; take=; }
+  [ "$arg" = trixie ] && take=1
+  case $arg in
+    --customize-hook=sync-in*|--customize-hook=copy-in*) ;;
+    --customize-hook=*) sh -c "${arg#--customize-hook=}" hook "$TARGET" || exit 1 ;;
+  esac
+done
+'''
 
-class RootfsBuildInputTest(unittest.TestCase):
+FAKES = {
+    "uname": "echo aarch64",
+    "curl": 'while [ $# -gt 0 ]; do [ "$1" = -o ] && : > "$2"; shift; done',
+    "sha256sum": 'case " $* " in *" -c "*) cat > /dev/null ;; *) for f; do echo "0  $f"; done ;; esac',
+    "dpkg-deb": 'mkdir -p "$3/usr/share/keyrings" && : > "$3/usr/share/keyrings/debian-archive-keyring.pgp"',
+    "gpg": "true",
+    "xz": 'cat "$4"',
+    "mmdebstrap": MMDEBSTRAP,
+    "chroot": 'shift; if [ "$1" = dpkg-query ]; then echo "base-files 13"; else echo "$*" >> "$LOG.chroot"; fi',
+}
+
+
+class RootfsBuildTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        for name, body in FAKES.items():
+            fake = self.bin / name
+            fake.write_text("#!/bin/sh\n" + body + "\n")
+            fake.chmod(0o755)
+        (self.root / "target" / "tmp").mkdir(parents=True)
+        self.log = self.root / "log"
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def build(self, script, out, version):
-        return subprocess.run(["bash", str(script), str(out), version], capture_output=True, text=True, timeout=30)
+    def build(self, out, version):
+        env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", LOG=str(self.log),
+                   TARGET=str(self.root / "target"))
+        return subprocess.run(["bash", str(SCRIPT), str(out), version], cwd=self.root, env=env,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_builds_into_any_output_path_without_putting_it_in_hooks(self):
+        out = self.root / "it's $(touch pwned) \"out\"\n"
+        result = self.build(out, "7")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("base-files 13\n", (out / "pagurus-rootfs-7.packages.txt").read_text())
+        self.assertTrue((out / "pagurus-rootfs-7.tar.xz").exists())
+        self.assertIn("pagurus-rootfs-7.tar.xz", (out / "pagurus-rootfs-7.tar.xz.sha256").read_text())
+        self.assertNotIn("it's", self.log.with_suffix(".args").read_text())
+        self.assertEqual("/bin/sh /tmp/setup.sh 7\n", self.log.with_suffix(".chroot").read_text())
+        self.assertFalse((self.root / "pwned").exists())
 
     def test_rejects_a_version_that_is_not_a_plain_word(self):
         for version in ["1'; touch pwned; '", "1 2", "-1", "1/2", "1$(id)"]:
             with self.subTest(version=version):
-                result = self.build(SCRIPT, self.root / "out", version)
+                result = self.build(self.root / "out", version)
                 self.assertEqual(1, result.returncode)
                 self.assertIn("VERSION may only have", result.stderr)
         self.assertFalse((self.root / "out").exists())
-
-    def test_rejects_an_output_path_with_a_quote_or_line_break(self):
-        for name in ["it's", "two\nlines", "trailing\n"]:
-            with self.subTest(name=name):
-                result = self.build(SCRIPT, self.root / name, "7")
-                self.assertEqual(1, result.returncode)
-                self.assertIn("Paths may not have", result.stderr)
-                self.assertFalse((self.root / name).exists())
-
-    def test_rejects_a_checkout_path_with_a_quote_or_line_break(self):
-        for name in ["it's", "trailing\n"]:
-            with self.subTest(name=name):
-                here = self.root / name
-                here.mkdir()
-                shutil.copy(SCRIPT, here / "build.sh")
-                result = self.build(here / "build.sh", self.root / "out", "7")
-                self.assertEqual(1, result.returncode)
-                self.assertIn("Paths may not have", result.stderr)
-
-    def test_rejects_an_output_path_that_resolves_to_one_with_a_quote(self):
-        (self.root / "it's").mkdir()
-        (self.root / "link").symlink_to(self.root / "it's")
-        result = self.build(SCRIPT, self.root / "link" / "out", "7")
-        self.assertEqual(1, result.returncode)
-        self.assertIn("Paths may not have", result.stderr)
 
 
 if __name__ == "__main__":

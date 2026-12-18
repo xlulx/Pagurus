@@ -14,23 +14,11 @@
 # binfmt_misc for arm64 (arch-test arm64 says "ok"). Run as root.
 set -euo pipefail
 
-# Hooks below put the version and paths in single-quoted shell words.
-plain_path() {
-  if [[ $1 == *\'* || $1 == *$'\n'* ]]; then
-    echo "Paths may not have quotes or line breaks: $1" >&2
-    exit 1
-  fi
-}
-# Before the command substitutions, which drop trailing line breaks.
-plain_path "${1:?usage: build.sh OUTDIR VERSION}"
-plain_path "$0"
-plain_path "$PWD"
-out=$(realpath -m "$1")
+out=${1:?usage: build.sh OUTDIR VERSION}
 version=${2:?usage: build.sh OUTDIR VERSION}
-here=$(cd "$(dirname "$0")" && pwd)
-# And after, for what symlinks resolved to.
-plain_path "$out"
-plain_path "$here"
+here=$(dirname -- "$0")
+
+# The version also names files and is passed to setup.sh in a hook.
 if ! [[ $version =~ ^[0-9A-Za-z][0-9A-Za-z.+~_-]*$ ]]; then
   echo "VERSION may only have letters, digits and . + ~ _ - (got: $version)" >&2
   exit 1
@@ -50,10 +38,11 @@ if [[ $(uname -m) != aarch64 ]] && ! arch-test arm64 >/dev/null 2>&1; then
   exit 1
 fi
 
-work=$(mktemp -d)
+# Hooks are shell words: they name only files in here, a path of plain characters.
+work=$(mktemp -d /tmp/pagurus-rootfs.XXXXXXXXXX)
 mkdir -m 700 "$work/gnupg"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$out"
+mkdir -p -- "$out"
 
 curl -fsSL --retry 5 --retry-all-errors -o "$work/$keyring_deb" "$mirror/pool/main/d/debian-archive-keyring/$keyring_deb"
 echo "$keyring_sha256  $work/$keyring_deb" | sha256sum -c - >/dev/null
@@ -68,7 +57,9 @@ chmod 0755 "$work"
 chmod 0644 "$work/debian-archive-keyring.gpg"
 keyring_args=(--keyring="$work/debian-archive-keyring.gpg")
 
-packages=$(grep -v -E '^\s*(#|$)' "$here/packages.txt" | tr '\n' ',' | sed 's/,$//')
+cp -a -- "$here/overlay" "$work/overlay"
+cp -- "$here/setup.sh" "$work/setup.sh"
+packages=$(grep -v -E '^\s*(#|$)' -- "$here/packages.txt" | tr '\n' ',' | sed 's/,$//')
 name=pagurus-rootfs-$version
 tar=$work/$name.tar
 
@@ -78,16 +69,17 @@ mmdebstrap \
   --components=main \
   --include="$packages" \
   "${keyring_args[@]}" \
-  --customize-hook="sync-in '$here/overlay' /" \
-  --customize-hook="copy-in '$here/setup.sh' /tmp" \
-  --customize-hook='chroot "$1" /bin/sh /tmp/setup.sh '"'$version'" \
+  --customize-hook="sync-in $work/overlay /" \
+  --customize-hook="copy-in $work/setup.sh /tmp" \
+  --customize-hook="chroot \"\$1\" /bin/sh /tmp/setup.sh '$version'" \
   --customize-hook='rm -f "$1/tmp/setup.sh"' \
-  --customize-hook="chroot \"\$1\" dpkg-query -W -f '\${Package} \${Version}\n' > '$out/$name.packages.txt'" \
+  --customize-hook="chroot \"\$1\" dpkg-query -W -f '\${Package} \${Version}\n' > $work/packages.txt" \
   "$suite" "$tar" \
   "deb $mirror $suite main" \
   "deb $mirror $suite-updates main" \
   "deb $security $suite-security main"
 
+cp -- "$work/packages.txt" "$out/$name.packages.txt"
 xz -T0 -9 -c "$tar" > "$out/$name.tar.xz"
-(cd "$out" && sha256sum "$name.tar.xz" > "$name.tar.xz.sha256")
-ls -l "$out"
+(cd -- "$out" && sha256sum "$name.tar.xz" > "$name.tar.xz.sha256")
+ls -l -- "$out"
