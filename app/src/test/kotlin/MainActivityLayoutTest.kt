@@ -34,7 +34,7 @@ class MainActivityLayoutTest {
         return compose.onNode(matcher and SemanticsMatcher("node $id") { it.id == id })
     }
 
-    private val places = listOfNotNull("Terminal", "Desktop".takeIf { DesktopEntry.available }, "Agent", "Settings")
+    private val places = listOf("Terminal", "Desktop", "Agent", "Settings")
 
     private fun `one place at a time, by tab or by swipe`(top: Boolean) {
         barTab("Terminal", top).assertIsSelected()
