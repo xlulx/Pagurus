@@ -1,6 +1,7 @@
 package io.github.xlulx.pagurus.agent
 
 import java.io.File
+import java.io.IOException
 import java.net.URLDecoder
 
 object FileLinks {
@@ -14,6 +15,12 @@ object FileLinks {
         if (path.startsWith("file://")) path = path.removePrefix("file://")
         if (!path.startsWith("/") || path.startsWith("//")) return null
         path = runCatching { URLDecoder.decode(path.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return null
+        return normalized(path)
+    }
+
+    /** [path] without `.`, `..` and empty parts; null for the root, or for a path no file can have. */
+    private fun normalized(path: String): String? {
+        if ('\u0000' in path) return null
         val parts = ArrayDeque<String>()
         for (part in path.split('/')) {
             when (part) {
@@ -27,13 +34,17 @@ object FileLinks {
 
     /**
      * Symbolic links are followed only while they stay in [rootfs]: guest links hold guest paths, which on the host
-     * lead elsewhere.
+     * lead elsewhere. [guestPath] is one [paths] or [guestPath] gave: it is not decoded again.
      */
     fun hostFile(rootfs: File, guestPath: String): File? {
-        val path = guestPath(guestPath) ?: return null
-        val root = rootfs.canonicalFile
-        val file = File(root, path.removePrefix("/")).canonicalFile
-        return file.takeIf { it.path.startsWith(root.path + File.separator) && it.isFile }
+        val path = guestPath.takeIf { it.startsWith("/") }?.let(::normalized) ?: return null
+        return try {
+            val root = rootfs.canonicalFile
+            val file = File(root, path.removePrefix("/")).canonicalFile
+            file.takeIf { it.path.startsWith(root.path + File.separator) && it.isFile }
+        } catch (e: IOException) {
+            null
+        }
     }
 
     private val FENCE = Regex("(?s)```.*?(```|$)|~~~.*?(~~~|$)")

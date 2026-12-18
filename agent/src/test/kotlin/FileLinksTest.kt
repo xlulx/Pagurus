@@ -45,6 +45,7 @@ class FileLinksTest {
         assertEquals("/a+b", FileLinks.guestPath("/a+b"))
         assertNull(FileLinks.guestPath("/"))
         assertNull(FileLinks.guestPath("mailto:me"))
+        assertNull(FileLinks.guestPath("/a%00b"))
     }
 
     @Test
@@ -65,5 +66,15 @@ class FileLinksTest {
         assertNull(FileLinks.hostFile(rootfs, "/home/pagurus"))
         assertNull(FileLinks.hostFile(rootfs, "/home/pagurus/missing.txt"))
         assertNull(FileLinks.hostFile(rootfs, "/../secret.txt"))
+        assertNull(FileLinks.hostFile(rootfs, "/home/pagurus/report.txt\u0000"))
+    }
+
+    @Test
+    fun `a file is found by the path a link gave, not decoded again`() {
+        val rootfs = File(dir, "rootfs")
+        val file = File(rootfs, "home/pagurus/100%25 done.txt").apply { parentFile!!.mkdirs(); writeText("hi") }
+        val path = FileLinks.paths("[it](</home/pagurus/100%2525 done.txt>)").single()
+        assertEquals("/home/pagurus/100%25 done.txt", path)
+        assertEquals(file.canonicalFile, FileLinks.hostFile(rootfs, path))
     }
 }
