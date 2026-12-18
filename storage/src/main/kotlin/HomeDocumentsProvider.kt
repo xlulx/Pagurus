@@ -1,6 +1,7 @@
 package io.github.xlulx.pagurus.storage
 
 import android.content.Context
+import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
@@ -86,18 +87,38 @@ class HomeDocumentsProvider : DocumentsProvider() {
     }
 
     override fun renameDocument(documentId: String, displayName: String): String =
-        inLinux { it.rename(documentId, displayName) }.also { changed(parentOf(documentId)) }
+        inLinux { it.rename(documentId, displayName) }.also {
+            gone(documentId)
+            changed(parentOf(documentId))
+        }
 
     override fun moveDocument(documentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String =
         inLinux { it.move(documentId, targetParentDocumentId) }.also {
+            gone(documentId)
             changed(sourceParentDocumentId)
             changed(targetParentDocumentId)
         }
 
     override fun deleteDocument(documentId: String) {
         inLinux { it.delete(documentId) }
+        gone(documentId)
         changed(parentOf(documentId))
     }
+
+    /**
+     * Documents are named by their paths, so what other apps were given of [id] and below would be whatever comes to
+     * be there next: those grants go. Android revokes only a renamed or deleted document's own, nothing after a move,
+     * and its grants of what was below are found among the persisted ones.
+     */
+    private fun gone(id: String) {
+        revokeDocumentPermission(id)
+        for (uri in grantedBelow(persistedGrants(), authority(requireContext()), id)) revoke(uri)
+    }
+
+    internal var persistedGrants: () -> List<Uri> = {
+        requireContext().contentResolver.outgoingPersistedUriPermissions.map { it.uri }
+    }
+    internal var revoke: (Uri) -> Unit = { requireContext().revokeUriPermission(it, ALL_ACCESS) }
 
     override fun removeDocument(documentId: String, parentDocumentId: String) = deleteDocument(documentId)
 
@@ -164,6 +185,16 @@ class HomeDocumentsProvider : DocumentsProvider() {
         )
 
         fun authority(context: Context) = "${context.packageName}.documents"
+
+        private const val ALL_ACCESS = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+
+        /** Of [uris], those of [authority]'s documents or trees below [id]. */
+        private fun grantedBelow(uris: List<Uri>, authority: String, id: String): List<Uri> = uris.filter { uri ->
+            val granted = runCatching {
+                if (DocumentsContract.isTreeUri(uri)) DocumentsContract.getTreeDocumentId(uri) else DocumentsContract.getDocumentId(uri)
+            }.getOrNull()
+            uri.authority == authority && granted != null && granted.startsWith("$id/")
+        }
 
         /** The file behind one of these documents, for maintenance, which the provider itself refuses; else null. */
         fun fileOf(context: Context, uri: Uri): File? {

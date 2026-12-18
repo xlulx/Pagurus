@@ -3,6 +3,7 @@ package io.github.xlulx.pagurus.storage
 import android.Manifest
 import android.content.Context
 import android.content.pm.ProviderInfo
+import android.net.Uri
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
@@ -42,6 +43,7 @@ class HomeDocumentsProviderTest {
                     writePermission = Manifest.permission.MANAGE_DOCUMENTS
                 },
             ).get()
+            .apply { persistedGrants = { emptyList() } }
     }
     private val base by lazy { LinuxEnvironment.baseDir(context) }
 
@@ -120,6 +122,32 @@ class HomeDocumentsProviderTest {
         provider.deleteDocument(file)
         assertFalse(File(base, "rootfs/home/pagurus/src/notes.txt").exists())
         assertTrue(provider.isChildDocument("/home/pagurus", script))
+    }
+
+    @Test
+    fun `grants go with what was below a document that moved or went away`() {
+        install(user = true)
+        val folder = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "src")
+        val target = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "old")
+        val authority = HomeDocumentsProvider.authority(context)
+        val below = DocumentsContract.buildDocumentUri(authority, "/home/pagurus/src/notes.txt")
+        val tree = DocumentsContract.buildTreeDocumentUri(authority, "/home/pagurus/src/app")
+        val granted = listOf(
+            below,
+            tree,
+            DocumentsContract.buildDocumentUri(authority, "/home/pagurus/src"),
+            DocumentsContract.buildDocumentUri(authority, "/home/pagurus/srcs/notes.txt"),
+            DocumentsContract.buildTreeDocumentUri(authority, "/home/pagurus"),
+            DocumentsContract.buildDocumentUri("other.documents", "/home/pagurus/src/notes.txt"),
+        )
+
+        val revoked = mutableListOf<Uri>()
+        provider.persistedGrants = { granted }
+        provider.revoke = { revoked += it }
+
+        provider.moveDocument(folder, "/home/pagurus", target)
+
+        assertEquals(listOf(below, tree), revoked)
     }
 
     @Test
