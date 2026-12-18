@@ -145,7 +145,7 @@ private fun PagurusApp(settings: AppSettings) {
     CompositionLocalProvider(LocalTablet provides tablet) {
         Box(Modifier.fillMaxSize()) {
             Backdrop(waves = if (tablet) BackdropWaves.TABLET else BackdropWaves.PHONE)
-            val pages = Destination.entries.filter { it != Destination.DESKTOP || DesktopEntry.available }
+            val pages = Destination.entries
             val pager = rememberPagerState(pages.indexOf(destination).coerceAtLeast(0)) { pages.size }
             val scope = rememberCoroutineScope()
             LaunchedEffect(pager.settledPage) { destination = pages[pager.settledPage] }

@@ -15,10 +15,8 @@ import io.github.xlulx.pagurus.ui.DesktopController
 import io.github.xlulx.pagurus.ui.desktopAutoZoom
 import java.io.File
 
-/** The experimental desktop, in this build. */
+/** The Linux desktop: the compositor, the screen it draws on and how big Plasma is on it. */
 object DesktopEntry {
-    val available = true
-
     /**
      * The desktop draws on it, so it starts first, at the size DesktopActivity will likely have: the screen as it is
      * for the mobile shell, which turns with the phone, and landscape for the desktop one. The activity resizes it.

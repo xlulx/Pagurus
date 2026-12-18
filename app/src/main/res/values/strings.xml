@@ -89,7 +89,7 @@
     <string name="settings_material_you_hint">Use the wallpaper\'s colours instead of Pagurus blue.</string>
     <string name="settings_material_you_unavailable">Needs Android 12 or later.</string>
     <string name="nav_desktop">Desktop</string>
-    <string name="desktop_not_installed">KDE Plasma for Linux apps, as a phone or a computer desktop (experimental). About 500 MB to download, 2 GB on disk.</string>
+    <string name="desktop_not_installed">KDE Plasma for Linux apps, as a phone or a computer desktop. About 500 MB to download, 2 GB on disk.</string>
     <string name="desktop_stopped">Ready. Not running.</string>
     <string name="desktop_running">Running.</string>
     <string name="desktop_install">Install desktop</string>
