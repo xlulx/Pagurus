@@ -483,7 +483,7 @@ static const struct wl_subsurface_interface subsurface_impl = {
 
 static void subsurface_resource_destroy(struct wl_resource *r) {
     struct surface *s = wl_resource_get_user_data(r);
-    if (!s) return;
+    if (!s || s->subsurface != r) return;
     detach_from_parent(s);
     s->subsurface = NULL;
     s->role = ROLE_NONE;
@@ -501,6 +501,10 @@ static void subcompositor_get_subsurface(struct wl_client *c, struct wl_resource
                                          struct wl_resource *surface, struct wl_resource *parent) {
     struct surface *s = wl_resource_get_user_data(surface);
     struct surface *p = wl_resource_get_user_data(parent);
+    if (s->subsurface) {
+        wl_resource_post_error(r, WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE, "surface already has a wl_subsurface");
+        return;
+    }
     if (s->role != ROLE_NONE && s->role != ROLE_SUBSURFACE) {
         wl_resource_post_error(r, WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE, "surface has another role");
         return;
@@ -699,7 +703,7 @@ static const struct xdg_toplevel_interface xdg_toplevel_impl = {
 
 static void xdg_toplevel_resource_destroy(struct wl_resource *r) {
     struct surface *s = wl_resource_get_user_data(r);
-    if (!s) return;
+    if (!s || s->xdg_toplevel != r) return;
     set_mapped(s, 0);
     seat_surface_gone(s);
     wl_list_remove(&s->toplevel_link);
@@ -712,6 +716,10 @@ static void xdg_surface_destroy_req(struct wl_client *c, struct wl_resource *r) 
 
 static void xdg_surface_get_toplevel(struct wl_client *c, struct wl_resource *r, uint32_t id) {
     struct surface *s = wl_resource_get_user_data(r);
+    if (s && s->xdg_toplevel) {
+        wl_resource_post_error(r, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED, "surface already has an xdg_toplevel");
+        return;
+    }
     if (s && s->role != ROLE_NONE && s->role != ROLE_TOPLEVEL) {
         wl_resource_post_error(r, XDG_WM_BASE_ERROR_ROLE, "surface has another role");
         return;
