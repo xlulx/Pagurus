@@ -263,9 +263,13 @@ class DesktopController(
         reset = ::reset,
     )
 
-    private enum class Work { IDLE, BUSY, REFRESH_PENDING }
+    /** [CHECKING]: a known status read again, as on coming back to the tab; nothing waits for it, so it is not busy. */
+    private enum class Work { IDLE, CHECKING, BUSY, REFRESH_PENDING }
 
     private var workState = Work.IDLE
+
+    /** Asked for during [Work.CHECKING]: it follows the check. */
+    private var queued: (suspend () -> Unit)? = null
     private var pendingScale: PendingScale? = null
     private var chosen: PendingScale? = null
     private var installation: DesktopStatus? = null
@@ -290,7 +294,11 @@ class DesktopController(
 
     fun refresh() {
         // Asked for while other work runs, as on coming back to the tab: it follows that work.
-        if (workState == Work.IDLE) work { readStatus() } else workState = Work.REFRESH_PENDING
+        when (workState) {
+            Work.IDLE -> work(quiet = installation != null) { readStatus() }
+            Work.CHECKING -> Unit
+            else -> workState = Work.REFRESH_PENDING
+        }
     }
 
     /** While Linux files change: what was read may be gone, so nothing is offered until it is read again. */
@@ -483,13 +491,19 @@ class DesktopController(
         val run = session.run.value
         state = state.copy(
             status = if (run == DesktopRun.STOPPED) installation else DesktopStatus.RUNNING,
-            busy = workState != Work.IDLE || run == DesktopRun.STOPPING,
+            busy = (workState != Work.IDLE && workState != Work.CHECKING) || run == DesktopRun.STOPPING,
         )
     }
 
-    private fun work(block: suspend () -> Unit) {
+    private fun work(quiet: Boolean = false, block: suspend () -> Unit) {
+        if (workState == Work.CHECKING && !quiet) {
+            queued = block
+            workState = Work.BUSY
+            publish()
+            return
+        }
         if (workState != Work.IDLE) return
-        workState = Work.BUSY
+        workState = if (quiet) Work.CHECKING else Work.BUSY
         publish()
         scope.launch {
             try {
@@ -506,6 +520,7 @@ class DesktopController(
                 }
             } finally {
                 workState = Work.IDLE
+                queued = null
                 pendingScale = null
                 chosen = null
                 publish()
@@ -514,6 +529,10 @@ class DesktopController(
     }
 
     private fun followingWork(): (suspend () -> Unit)? {
+        queued?.let {
+            queued = null
+            return it
+        }
         if (workState == Work.REFRESH_PENDING) {
             workState = Work.BUSY
             return ::readStatus

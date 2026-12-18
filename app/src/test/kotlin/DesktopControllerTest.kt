@@ -374,6 +374,24 @@ class DesktopControllerTest {
     }
 
     @Test
+    fun `a known status is read again without disabling anything, and an open asked for meanwhile follows`() {
+        val desktop = controller()
+        reading = { assertTrue(desktop.state.busy) }
+        desktop.refresh()
+        assertEquals(DesktopStatus.INSTALLED, desktop.state.status)
+        var busyWhileChecking: Boolean? = null
+        reading = {
+            busyWhileChecking = desktop.state.busy
+            desktop.open()
+        }
+        desktop.refresh()
+        assertEquals(false, busyWhileChecking)
+        assertEquals(listOf(listOf("status"), listOf("status")), commands.take(2))
+        waitUntil { shows == 1 }
+        assertEquals(1, launches)
+    }
+
+    @Test
     fun `scale and reset run in Linux`() {
         val desktop = controller()
         desktop.scale(1.5f)
