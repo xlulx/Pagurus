@@ -134,6 +134,13 @@ class DesktopControllerTest {
     }
 
     @Test
+    fun `on a tablet auto zoom is Android's own size for both shells`() {
+        // 1176 x 785 dp: fitting 1280x720 would give 1.5.
+        assertEquals(1.75f, desktopAutoZoom(mobileShell = false, density = 1.7f, widthPx = 2000, heightPx = 1335))
+        assertEquals(1.75f, desktopAutoZoom(mobileShell = true, density = 1.7f, widthPx = 1335, heightPx = 2000))
+    }
+
+    @Test
     fun `KWin draws at the whole scale at or above the zoom`() {
         assertEquals(listOf(1, 2, 2, 3, 3), listOf(1f, 1.5f, 2f, 2.75f, 3f).map(::desktopOutputScale))
     }
@@ -377,7 +384,8 @@ class DesktopControllerTest {
         assertEquals(
             listOf(
                 listOf("scale", "1.5"), listOf("output-scale", "2"), listOf("output-scale", "2"),
-                listOf("scale", "auto"), listOf("output-scale", "3"), listOf("reset"),
+                // Auto: the desktop shell's own zoom, the shell it starts with.
+                listOf("scale", "auto"), listOf("output-scale", "2"), listOf("reset"),
             ),
             commands,
         )

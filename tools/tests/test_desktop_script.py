@@ -241,11 +241,12 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertTrue((config / "glib-2.0/settings/keyfile.bak").is_file())
 
     def test_the_shell_is_kept_and_toggled(self):
-        for shell in ["desktop", "mobile", "desktop"]:
+        # The desktop shell until another is chosen.
+        for shell in ["mobile", "desktop", "mobile"]:
             result = self.run_script("shell", "toggle")
             self.assertEqual((result.returncode, result.stdout), (0, shell + "\n"), result.stderr)
-        self.assertEqual((self.home / ".config/pagurus/desktop-shell").read_text(), "desktop\n")
-        self.assertEqual(self.run_script("status").stdout, "installed auto desktop\n")
+        self.assertEqual((self.home / ".config/pagurus/desktop-shell").read_text(), "mobile\n")
+        self.assertEqual(self.run_script("status").stdout, "installed auto mobile\n")
         self.assertNotEqual(self.run_script("shell", "tablet").returncode, 0)
 
     def running_desktop(self):
@@ -296,12 +297,12 @@ class DesktopScriptTest(unittest.TestCase):
     def test_a_given_scale_is_kept(self):
         result = self.run_script("scale", "2")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.run_script("status").stdout, "installed 2 mobile\n")
+        self.assertEqual(self.run_script("status").stdout, "installed 2 desktop\n")
 
     def test_auto_forgets_the_kept_scale(self):
         self.run_script("scale", "2")
         self.assertEqual(self.run_script("scale", "auto").returncode, 0)
-        self.assertEqual(self.run_script("status").stdout, "installed auto mobile\n")
+        self.assertEqual(self.run_script("status").stdout, "installed auto desktop\n")
 
     def test_a_scale_is_a_number(self):
         result = self.run_script("scale", "big")
@@ -319,12 +320,12 @@ class DesktopScriptTest(unittest.TestCase):
         self.assertEqual(self.run_script("scale", "1.5").returncode, 0)
         self.fake("mv", "exit 1")
         self.assertNotEqual(self.run_script("scale", "2").returncode, 0)
-        self.assertEqual(self.run_script("status").stdout, "installed 1.5 mobile\n")
+        self.assertEqual(self.run_script("status").stdout, "installed 1.5 desktop\n")
 
     def test_status(self):
-        self.assertEqual(self.run_script("status").stdout, "installed auto mobile\n")
+        self.assertEqual(self.run_script("status").stdout, "installed auto desktop\n")
         self.fake("dpkg-query", '[[ ${@: -1} == kwin-wayland ]] || printf installed')
-        self.assertEqual(self.run_script("status").stdout, "missing auto mobile\n")
+        self.assertEqual(self.run_script("status").stdout, "missing auto desktop\n")
 
     def test_install_does_not_start(self):
         self.fake_packages()
@@ -364,7 +365,7 @@ class DesktopScriptTest(unittest.TestCase):
         result = self.run_script("install", "--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.logged(), "")
-        self.assertEqual(self.run_script("status").stdout, "installed auto mobile\n")
+        self.assertEqual(self.run_script("status").stdout, "installed auto desktop\n")
 
     def test_install_with_progress_asks_first_without_yes(self):
         self.fake_packages()
@@ -617,7 +618,7 @@ echo "named $(cat "{ready}")" >> "$LOG\"""")
         started = [line for line in self.logged().splitlines() if not line.startswith("envmanager")]
         # KWin takes its kept scale before the shell draws.
         self.assertEqual(started, ["kscreen-doctor output.WL-0.scale.3 on wayland-1",
-                                   "plasmashell -p org.kde.plasma.mobileshell on wayland-1", "first look",
+                                   "plasmashell -p org.kde.plasma.desktop on wayland-1", "first look",
                                    "named wayland-1"])
         self.assertFalse(ready.exists())
 

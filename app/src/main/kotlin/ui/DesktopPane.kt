@@ -20,7 +20,7 @@ data class DesktopUiState(
     /** While it installs, 0 to 100. */
     val installProgress: Int? = null,
     /** Plasma's mobile shell, rather than its desktop one. */
-    val mobileShell: Boolean = true,
+    val mobileShell: Boolean = false,
     /** Started, its screen opens once its shell is up. */
     val loading: Boolean = false,
 )

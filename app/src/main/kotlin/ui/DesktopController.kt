@@ -204,13 +204,14 @@ internal fun parseDesktopShell(word: String): Boolean? =
     }
 
 /**
- * The desktop's zoom when none is chosen: Android's own size ([density], pixels per dp) for the mobile shell, and about
- * 1280x720 on the landscape screen for the desktop one; in quarters, at least 1.
+ * The desktop's zoom when none is chosen: Android's own size ([density], pixels per dp) for the mobile shell and on a
+ * tablet, and about 1280x720 on a phone's landscape screen for the desktop one; in quarters, at least 1.
  */
 internal fun desktopAutoZoom(mobileShell: Boolean, density: Float, widthPx: Int, heightPx: Int): Float {
     val longer = maxOf(widthPx, heightPx)
     val shorter = minOf(widthPx, heightPx)
-    val zoom = if (mobileShell) density else minOf(longer / 1280f, shorter / 720f)
+    val tablet = shorter / density >= TABLET_MIN_SHORTER_SIDE.value
+    val zoom = if (mobileShell || tablet) density else minOf(longer / 1280f, shorter / 720f)
     return maxOf(1f, (zoom * 4).roundToInt() / 4f)
 }
 

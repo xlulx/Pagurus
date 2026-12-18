@@ -619,7 +619,8 @@ apply_look() {
 current_shell() {
   local shell
   shell=$(cat "$kept_shell" 2>/dev/null)
-  [[ $shell == desktop ]] && echo desktop || echo mobile
+  # Plasma Mobile is still experimental: the desktop shell unless the mobile one was chosen.
+  [[ $shell == mobile ]] && echo mobile || echo desktop
 }
 
 shell_env() {
