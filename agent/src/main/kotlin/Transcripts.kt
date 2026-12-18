@@ -77,6 +77,8 @@ internal object Transcripts {
         return SessionSummary(file.name.removeSuffix(".jsonl"), title.take(MAX_TITLE), file.lastModified())
     }
 
+    private fun modeOf(json: JSONObject): PermissionMode? = json.optStringOrNull("permissionMode")?.let(PermissionMode::fromName)
+
     private fun firstLine(text: String): String? = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
 
     fun load(directory: File, id: String): ChatState? {
@@ -103,14 +105,27 @@ internal object Transcripts {
         return true
     }
 
+    /**
+     * The conversation's last [MAX_LINES] lines: going through every line of a long one would take long. The mode is
+     * the last one set in any of them.
+     */
     fun read(lines: Sequence<String>, id: String): ChatState {
-        var state = ChatState()
-        var model: String? = null
-        var effort: String? = null
+        val kept = ArrayDeque<String>()
+        var cut = false
         var mode: PermissionMode? = null
         for (line in lines) {
+            kept.addLast(line)
+            if (kept.size <= MAX_LINES) continue
+            val dropped = kept.removeFirst()
+            cut = true
+            if (dropped.contains("\"permissionMode\"")) dropped.json()?.let(::modeOf)?.let { mode = it }
+        }
+        var state = if (cut) ChatState().noted(EARLIER_NOT_SHOWN) else ChatState()
+        var model: String? = null
+        var effort: String? = null
+        for (line in kept) {
             val json = line.json() ?: continue
-            json.optStringOrNull("permissionMode")?.let(PermissionMode::fromName)?.let { mode = it }
+            modeOf(json)?.let { mode = it }
             if (json.optBoolean("isSidechain") || json.optBoolean("isMeta") || json.optBoolean("isCompactSummary")) continue
             when (json.optString("type")) {
                 "user" -> {
@@ -160,6 +175,8 @@ internal object Transcripts {
 
     private const val FOLDERS = "agents"
     private const val MAX_TITLE = 120
+    const val MAX_LINES = 5000
+    const val EARLIER_NOT_SHOWN = "Earlier messages of this conversation are not shown here."
     private const val COMMAND_TAG = "<command-"
     private const val LOCAL_COMMAND_TAG = "<local-command-"
     private val NOT_ALPHANUMERIC = Regex("[^A-Za-z0-9]")
