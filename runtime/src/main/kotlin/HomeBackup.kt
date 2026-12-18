@@ -127,10 +127,13 @@ object HomeBackup {
             // tar stopped reading; its exit code and messages say why.
             -1L
         }
-        output.join(JOIN_MILLIS)
         process.waitFor()
         watch?.join()
-        if (full.get()) throw IOException("Not enough free space to restore the backup.")
+        output.join(JOIN_MILLIS)
+        if (full.get()) {
+            throw IOException("Not enough free space: the home is partly restored. Free some space and restore the backup again.")
+        }
+        if (onLine != null && !output.whole) throw IOException("The backup's list of files could not be read.")
         finish(process, errors, okExits = setOf(0))
         return bytes
     }
@@ -162,12 +165,36 @@ object HomeBackup {
         }
     }
 
-    /** Keeps the end of what [stream] says, or gives each line to [onLine]. */
+    /**
+     * Keeps the end of what [stream] says, or gives the start of each of its lines to [onLine]: a line can be as long
+     * as a file's name in the backup.
+     */
     private class Drain(stream: InputStream, name: String, onLine: ((String) -> Unit)? = null) {
         private val kept = StringBuilder()
+
+        /** Whether all of it was read. */
+        @Volatile var whole = false
+            private set
+
         private val thread = Thread({
             if (onLine != null) {
-                stream.bufferedReader().useLines { lines -> lines.forEach(onLine) }
+                try {
+                    stream.bufferedReader().use { reader ->
+                        val line = StringBuilder()
+                        while (true) {
+                            val c = reader.read()
+                            if (c < 0 || c == '\n'.code) {
+                                if (line.isNotEmpty()) onLine(line.toString())
+                                line.setLength(0)
+                                if (c < 0) break
+                            } else if (line.length < MAX_LINE_START) {
+                                line.append(c.toChar())
+                            }
+                        }
+                    }
+                    whole = true
+                } catch (e: IOException) {
+                }
                 return@Thread
             }
             stream.bufferedReader().use { reader ->
@@ -188,6 +215,7 @@ object HomeBackup {
     }
 
     private const val MAX_KEPT = 4096
+    private const val MAX_LINE_START = 256
     private const val SPACE_KEPT = SpaceKept.BYTES
     private const val BLOCK = 4096L
     private const val FREE_CHECK_MILLIS = 100L

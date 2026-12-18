@@ -325,16 +325,30 @@ class HomeBackupTest {
 
     @Test
     fun `an extraction is stopped once the space the device needs to keep free runs out`() {
-        val endless = ProcessBuilder("/bin/sh", "-c", "cat >/dev/null; sleep 60").start()
+        val endless = ProcessBuilder("/bin/sh", "-c", "cat >/dev/null; exec sleep 60").start()
         val started = System.nanoTime()
         try {
             HomeBackup.feed(endless, ByteArrayInputStream(ByteArray(10)), free = { 0 })
             fail()
         } catch (e: IOException) {
-            assertEquals("Not enough free space to restore the backup.", e.message)
+            assertEquals("Not enough free space: the home is partly restored. Free some space and restore the backup again.", e.message)
         }
         assertFalse(endless.isAlive)
         assertTrue(System.nanoTime() - started < 10_000_000_000)
+    }
+
+    @Test
+    fun `a listing is read line by line, however long a line is, and all of it`() {
+        val lister = ProcessBuilder(
+            "/bin/sh", "-c",
+            "cat >/dev/null; printf '%s' '-rw-r--r-- 0/0 5000 2026-12-18 10:00 '; head -c 1048576 /dev/zero | tr '\\0' x; printf '\\nb\\n'",
+        ).start()
+        val lines = mutableListOf<String>()
+        HomeBackup.feed(lister, ByteArrayInputStream(ByteArray(0)), onLine = { lines += it })
+        assertEquals(2, lines.size)
+        assertTrue(lines[0].length <= 256)
+        assertEquals(8192, HomeBackup.onDisk(lines[0]))
+        assertEquals("b", lines[1])
     }
 
     @Test
