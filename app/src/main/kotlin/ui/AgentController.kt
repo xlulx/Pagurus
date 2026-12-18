@@ -129,7 +129,7 @@ class AgentController(
         scope.launch(Dispatchers.IO) { runCatching { session.submitCode(code) } }
     }
 
-    private var cancelled = false
+    @Volatile private var cancelled = false
 
     fun cancelSignIn() {
         cancelled = true
