@@ -9,6 +9,7 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
 import android.provider.OpenableColumns
 import android.widget.Toast
 import android.os.Handler
@@ -35,6 +36,8 @@ import io.github.xlulx.pagurus.agent.Preparation
 import io.github.xlulx.pagurus.agent.SessionSummary
 import io.github.xlulx.pagurus.agent.UsageWindow
 import io.github.xlulx.pagurus.runtime.GuestUser
+import io.github.xlulx.pagurus.runtime.SpaceKept
+import io.github.xlulx.pagurus.runtime.StalledInput
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -236,8 +239,14 @@ class ChatController private constructor(private val context: Context) {
         val staged = File(context.cacheDir, "$STAGING_DIR/${UUID.randomUUID()}")
         try {
             staged.parentFile?.mkdirs()
-            val input = context.contentResolver.openInputStream(file.uri) ?: throw IOException("cannot be read")
-            input.use { source -> staged.outputStream().use { source.copyTo(it) } }
+            val opening = CancellationSignal()
+            val input = StalledInput(PROVIDER_IDLE_MS, cancelOpen = opening::cancel) {
+                context.contentResolver.openAssetFileDescriptor(file.uri, "r", opening)?.createInputStream()
+                    ?: throw IOException("cannot be read")
+            }
+            input.use { source ->
+                staged.outputStream().use { SpaceKept.copy(source, it, free = { context.cacheDir.usableSpace }) }
+            }
             return Staged(file, staged)
         } catch (e: Exception) {
             staged.delete()
@@ -467,6 +476,8 @@ class ChatController private constructor(private val context: Context) {
         private const val KEY_USAGE = "usage"
         private const val SHARED_DIR = "shared"
         private const val STAGING_DIR = "attaching"
+        // How long the app giving an attached file may give nothing before attaching it fails.
+        private const val PROVIDER_IDLE_MS = 60_000L
 
         private fun mimeType(name: String): String =
             MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
