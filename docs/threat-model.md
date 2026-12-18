@@ -12,7 +12,9 @@ anything there. It cannot reach other apps' data or Android itself: the whole
 environment is one Android app, inside its sandbox.
 
 The permission mode decides which tool calls the user approves first. "Accept
-everything" approves all of them; it is off by default and warns once.
+everything" approves all of them; it is off by default and warns once. A
+conversation opened again takes its other modes from its transcript, never
+this one: other programs can write the transcript.
 
 ## Device control
 
