@@ -5,6 +5,8 @@ import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
 import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 
 /** Checked against Claude Code 2.1. */
 object ClaudeCode : AgentHarness {
@@ -19,11 +21,52 @@ object ClaudeCode : AgentHarness {
 
     val IN_FOLDER: List<String> = listOf("/bin/sh", "-c", "mkdir -p -- \"\$1\" && cd -- \"\$1\" && shift && exec \"\$@\"", "sh")
 
-    /** The installer downloads here silently (~200 MB). */
+    /** The installer downloads here silently. */
     const val DOWNLOADS_DIR = ".claude/downloads"
 
+    private fun downloads(rootfs: File, home: String) = File(rootfs, "${home.removePrefix("/")}/$DOWNLOADS_DIR")
+
     override fun downloadedBytes(rootfs: File, home: String): Long =
-        File(rootfs, "${home.removePrefix("/")}/$DOWNLOADS_DIR").listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0
+        downloads(rootfs, home).listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0
+
+    override fun deleteDownloads(rootfs: File, home: String) {
+        downloads(rootfs, home).listFiles()?.filter { it.isFile }?.forEach { it.delete() }
+    }
+
+    /** Where the installer downloads from: `latest` names the version, and its manifest each build's size. */
+    const val RELEASES_URL =
+        "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases"
+
+    override fun downloadSize(arch: String): Long? = try {
+        val version = fetch("$RELEASES_URL/latest").trim()
+        if (VERSION.matches(version)) manifestSize(fetch("$RELEASES_URL/$version/manifest.json"), arch) else null
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Debian's glibc build for [arch]. */
+    internal fun manifestSize(manifest: String, arch: String): Long? {
+        val platform = when (arch) {
+            "aarch64", "arm64" -> "linux-arm64"
+            "x86_64", "amd64" -> "linux-x64"
+            else -> return null
+        }
+        return JSONObject(manifest).optJSONObject("platforms")?.optJSONObject(platform)?.optLong("size")?.takeIf { it > 0 }
+    }
+
+    private val VERSION = Regex("[0-9]+(\\.[0-9A-Za-z-]+)+")
+
+    private fun fetch(url: String): String {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 10_000
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) throw IOException("HTTP ${connection.responseCode}")
+            return connection.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     const val SETTINGS = """{"showThinkingSummaries":true}"""
 

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -33,18 +34,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.dp
 
+/** The places, as a strip across the bottom; [atTop], a small one at the top's middle, for tablets. */
 @Composable
-fun BottomBar(segments: List<Segment>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun BottomBar(segments: List<Segment>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, atTop: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val outer = RoundedCornerShape(BOTTOM_BAR_HEIGHT / 2)
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBars)
+            .windowInsetsPadding(if (atTop) WindowInsets.statusBars else WindowInsets.navigationBars)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        val width = maxWidth.coerceAtMost(560.dp)
+        val most = if (atTop) TOP_ITEM_WIDTH * segments.size.coerceAtMost(MAX_VISIBLE) + STRIP_PADDING * 2 else 560.dp
+        val width = maxWidth.coerceAtMost(most)
         val item = (width - STRIP_PADDING * 2) / segments.size.coerceAtMost(MAX_VISIBLE)
         Row(
             Modifier
@@ -86,4 +89,5 @@ fun BottomBar(segments: List<Segment>, selected: Int, onSelect: (Int) -> Unit, m
 
 internal val BOTTOM_BAR_HEIGHT = 64.dp
 private val STRIP_PADDING = 4.dp
+private val TOP_ITEM_WIDTH = 104.dp
 private const val MAX_VISIBLE = 5

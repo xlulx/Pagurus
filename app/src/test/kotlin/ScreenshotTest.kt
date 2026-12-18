@@ -9,7 +9,6 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import java.io.File
@@ -73,8 +72,12 @@ class ScreenshotTest {
     @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
     fun tablet() {
         assumeTrue(dir != null)
-        save("tablet-workspace")
-        compose.onNodeWithText("Settings").performClick()
+        save("tablet-terminal")
+        tab("Agent", bar = false).performClick()
+        compose.waitForIdle()
+        save("tablet-chat")
+        tab("Settings", bar = false).performClick()
+        compose.waitForIdle()
         save("tablet-settings")
     }
 
@@ -82,6 +85,6 @@ class ScreenshotTest {
     @Config(qualifiers = "w1280dp-h800dp-land-night-xhdpi")
     fun tabletDark() {
         assumeTrue(dir != null)
-        save("tablet-workspace-dark")
+        save("tablet-terminal-dark")
     }
 }

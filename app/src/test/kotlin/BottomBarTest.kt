@@ -23,15 +23,16 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 class BottomBarTest {
     @get:Rule val compose = createComposeRule()
 
-    private fun show(count: Int, selected: () -> Int = { 0 }, onSelect: (Int) -> Unit = {}) = compose.setContent {
+    private fun show(count: Int, selected: () -> Int = { 0 }, width: Int = 300, atTop: Boolean = false, onSelect: (Int) -> Unit = {}) = compose.setContent {
         PagurusTheme {
-            Surface(Modifier.width(300.dp)) {
-                BottomBar((0 until count).map { Segment("Place $it") }, selected(), onSelect)
+            Surface(Modifier.width(width.dp)) {
+                BottomBar((0 until count).map { Segment("Place $it") }, selected(), onSelect, atTop = atTop)
             }
         }
     }
@@ -41,7 +42,7 @@ class BottomBarTest {
     @Test
     fun `a tap selects the place`() {
         var selected by mutableIntStateOf(0)
-        show(3, { selected }) { selected = it }
+        show(3, { selected }, onSelect = { selected = it })
         compose.onNodeWithText("Place 2").performClick()
         assertEquals(2, selected)
         compose.onNodeWithText("Place 2").assertIsSelected()
@@ -66,5 +67,15 @@ class BottomBarTest {
         show(7)
         assertEquals(strip / 5, widthOf("Place 0") / compose.density.density, 1f)
         assertTrue(scrollRange() > 0f)
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp")
+    fun `at the top it stays small in the middle`() {
+        show(4, width = 1200, atTop = true)
+        // 104 dp a place, whatever the width.
+        assertEquals(104f, widthOf("Place 0") / compose.density.density, 1f)
+        val left = compose.onNodeWithText("Place 0").fetchSemanticsNode().boundsInRoot.left / compose.density.density
+        assertEquals((1200f - 4 * 104f) / 2, left, 2f)
     }
 }

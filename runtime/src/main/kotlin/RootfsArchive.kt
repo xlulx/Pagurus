@@ -3,6 +3,7 @@ package io.github.xlulx.pagurus.runtime
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
@@ -14,8 +15,9 @@ import java.nio.file.StandardCopyOption
 object RootfsArchive {
     data class Result(val entries: Int, val skipped: List<String>)
 
+    /** [archiveRead]: how much of the compressed archive has been read so far. */
     fun interface Progress {
-        fun onEntries(count: Int)
+        fun onEntries(count: Int, archiveRead: Long)
     }
 
     /** Java's file API cannot set the set-user-ID and set-group-ID bits. */
@@ -44,7 +46,8 @@ object RootfsArchive {
         val skipped = mutableListOf<String>()
         var entries = 0
 
-        TarArchiveInputStream(XZCompressorInputStream(archive.buffered(1 shl 16)), "UTF-8").use { tar ->
+        val counted = Counting(archive)
+        TarArchiveInputStream(XZCompressorInputStream(counted.buffered(1 shl 16)), "UTF-8").use { tar ->
             while (true) {
                 val entry = tar.nextEntry ?: break
                 val target = inside(root, entry.name)
@@ -97,7 +100,7 @@ object RootfsArchive {
                     }
                 }
                 entries++
-                if (entries % 1000 == 0) progress?.onEntries(entries)
+                if (entries % 1000 == 0) progress?.onEntries(entries, counted.read)
             }
         }
 
@@ -109,8 +112,19 @@ object RootfsArchive {
                 skipped += "${root.relativize(link)}: symlink to $linkTarget failed: $e"
             }
         }
-        progress?.onEntries(entries)
+        progress?.onEntries(entries, counted.read)
         return Result(entries, skipped)
+    }
+
+    private class Counting(input: InputStream) : FilterInputStream(input) {
+        @Volatile var read = 0L
+            private set
+
+        override fun read(): Int = super.read().also { if (it >= 0) read++ }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) read += it }
+
+        override fun skip(n: Long): Long = super.skip(n).also { read += it }
     }
 
     internal fun inside(root: Path, name: String): Path? {

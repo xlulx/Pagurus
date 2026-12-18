@@ -1,36 +1,11 @@
 package io.github.xlulx.pagurus.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.terminal.TerminalScreen
 
@@ -42,7 +17,7 @@ fun TerminalPane(
     modifier: Modifier = Modifier,
 ) {
     if (linux.state.installedVersion == null) {
-        InstallLinux(linux, modifier)
+        LaunchPage(modifier) { InstallLinux(stringResource(R.string.nav_terminal), linux.state, linux.actions, it) }
     } else {
         TerminalScreen(
             onNewTab = onNewTab,
@@ -56,7 +31,7 @@ fun TerminalPane(
 @Composable
 fun DesktopRoute(linux: LinuxController, desktop: DesktopController, modifier: Modifier = Modifier) {
     if (linux.state.installedVersion == null) {
-        InstallLinux(linux, modifier)
+        LaunchPage(modifier) { InstallLinux(stringResource(R.string.nav_desktop), linux.state, linux.actions, it) }
     } else {
         // Not while Linux files change.
         val busy = desktop.state.busy || linux.state.busy != null
@@ -64,45 +39,26 @@ fun DesktopRoute(linux: LinuxController, desktop: DesktopController, modifier: M
     }
 }
 
+/** Every place needs Linux first: each says so under its own [title]. */
 @Composable
-private fun InstallLinux(linux: LinuxController, modifier: Modifier) {
-    Box(modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-        Card(Modifier.widthIn(max = 480.dp)) {
-            Box(Modifier.padding(16.dp)) {
-                LinuxSection(linux.state, linux.actions)
-            }
-        }
-    }
-}
-
-@Composable
-fun SplitPanes(
-    start: @Composable (Modifier) -> Unit,
-    end: @Composable (Modifier) -> Unit,
+fun InstallLinux(
+    title: String,
+    linux: LinuxUiState,
+    actions: LinuxActions,
     modifier: Modifier = Modifier,
+    body: String = stringResource(R.string.env_install_hint),
 ) {
-    var fraction by rememberSaveable { mutableFloatStateOf(0.4f) }
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        val total = with(LocalDensity.current) { maxWidth.toPx() }
-        val drag = rememberDraggableState { delta -> fraction = (fraction + delta / total).coerceIn(0.25f, 0.75f) }
-        Row(Modifier.fillMaxSize()) {
-            start(Modifier.weight(fraction).fillMaxHeight())
-            Box(
-                Modifier
-                    .width(12.dp)
-                    .fillMaxHeight()
-                    .draggable(drag, Orientation.Horizontal),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    Modifier
-                        .width(4.dp)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(MaterialTheme.colorScheme.outlineVariant),
-                )
-            }
-            end(Modifier.weight(1f - fraction).fillMaxHeight())
+    val percent = linuxInstallPercent(linux.busy)
+    LaunchPanel(
+        title = title,
+        button = LaunchButton(stringResource(R.string.env_install), R.drawable.ic_download, actions.install, enabled = linux.busy == null),
+        modifier = modifier,
+        progress = percent?.let { LaunchProgress(stringResource(R.string.install_progress, it), it, R.drawable.ic_download) },
+        stop = percent?.let { LaunchStop(stringResource(R.string.install_stop), actions.stopInstall, enabled = !linux.stopping) },
+    ) {
+        Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (linux.busy == null) {
+            TextButton(onClick = actions.installFromFile) { Text(stringResource(R.string.env_install_file)) }
         }
     }
 }

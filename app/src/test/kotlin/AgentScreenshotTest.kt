@@ -57,7 +57,7 @@ class AgentScreenshotTest {
     private fun shoot(name: String, agent: AgentUiState) {
         assumeTrue(dir != null)
         compose.setContent {
-            PagurusTheme { AgentPane(linuxInstalled = true, linuxBusy = false, agent = agent, actions = AgentActions()) }
+            PagurusTheme { AgentPane(agent = agent, actions = AgentActions()) }
         }
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }

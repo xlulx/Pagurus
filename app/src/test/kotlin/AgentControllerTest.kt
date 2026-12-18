@@ -71,4 +71,45 @@ class AgentControllerTest {
         assertNull(controller.state.busy)
         assertEquals(1, started.get())
     }
+
+    private fun AgentController.waitUntilIdle() {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (state.busy != null && System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+    }
+
+    @Test
+    fun `an install can be stopped, and what it downloaded goes`() {
+        val started = CountDownLatch(1)
+        val deleted = AtomicInteger()
+        val harness = object : AgentHarness by ClaudeCode {
+            override fun install(shell: GuestShell, onLine: (String) -> Unit): Int {
+                val process = shell.start(listOf("installer"))
+                started.countDown()
+                return process.waitFor()
+            }
+
+            override fun downloadSize(arch: String): Long = 1_000
+
+            override fun deleteDownloads(rootfs: java.io.File, home: String) {
+                deleted.incrementAndGet()
+            }
+        }
+        val environment = LinuxController.get(RuntimeEnvironment.getApplication()).environment
+        val shell = GuestShell { command ->
+            if (command == listOf("installer")) ProcessBuilder("sleep", "30").start()
+            else ProcessBuilder("echo", "PAGURUS_AGENT_NOT_INSTALLED").start()
+        }
+        val controller = AgentController(environment, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), harness, shell) {}
+        controller.install()
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        assertEquals(AgentBusy.INSTALLING, controller.state.busy)
+        controller.stopInstall()
+        controller.waitUntilIdle()
+        assertNull(controller.state.busy)
+        assertNull(controller.state.error)
+        assertEquals(1, deleted.get())
+    }
 }

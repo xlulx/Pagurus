@@ -32,6 +32,8 @@ data class AgentUiState(
     val busy: AgentBusy? = null,
     val lastLine: String? = null,
     val downloaded: Long? = null,
+    /** What the install downloads in all, from the installer's own list. */
+    val downloadTotal: Long? = null,
     val signInUrl: String? = null,
     val error: String? = null,
 )
@@ -40,9 +42,9 @@ class AgentController(
     private val environment: LinuxEnvironment,
     private val scope: CoroutineScope,
     private val harness: AgentHarness = defaultAgent,
+    private val shell: GuestShell = GuestShell { environment.start(it) },
     private val openUrl: (String) -> Unit,
 ) {
-    private val shell = GuestShell { environment.start(it) }
     private var signIn: AgentSignIn? = null
 
     var state by mutableStateOf(AgentUiState())
@@ -56,22 +58,43 @@ class AgentController(
         work(AgentBusy.CHECKING) { }
     }
 
+    /** The install's own process, to stop it. */
+    @Volatile private var installing: Process? = null
+
     fun install() = work(AgentBusy.INSTALLING) {
-        // The installer is silent while it downloads; show the download's size.
+        val home = environment.guestUser().home
+        // The installer is silent while it downloads: the bar follows the download's size.
         val watcher = scope.launch(Dispatchers.IO) {
-            val home = environment.guestUser().home
+            harness.downloadSize(System.getProperty("os.arch").orEmpty())?.let { state = state.copy(downloadTotal = it) }
             while (true) {
                 val bytes = harness.downloadedBytes(environment.installer.rootfsDir, home)
                 if (bytes > 0) state = state.copy(downloaded = bytes)
                 delay(1_000)
             }
         }
+        val tracked = GuestShell { command ->
+            shell.start(command).also {
+                installing = it
+                if (cancelled) it.destroy()
+            }
+        }
         try {
-            val exit = harness.install(shell) { line -> state = state.copy(lastLine = line) }
+            val exit = harness.install(tracked) { line -> state = state.copy(lastLine = line) }
+            if (cancelled) {
+                harness.deleteDownloads(environment.installer.rootfsDir, home)
+                return@work
+            }
             if (exit != 0) error("The installer stopped (exit $exit): ${state.lastLine ?: "no output"}")
         } finally {
+            installing = null
             watcher.cancel()
         }
+    }
+
+    fun stopInstall() {
+        if (state.busy != AgentBusy.INSTALLING) return
+        cancelled = true
+        installing?.destroy()
     }
 
     fun signIn() = work(AgentBusy.SIGNING_IN) {
@@ -116,7 +139,7 @@ class AgentController(
     private fun work(step: AgentBusy, block: suspend () -> Unit) {
         if (state.busy != null) return
         cancelled = false
-        state = state.copy(busy = step, lastLine = null, downloaded = null, signInUrl = null, error = null)
+        state = state.copy(busy = step, lastLine = null, downloaded = null, downloadTotal = null, signInUrl = null, error = null)
         scope.launch {
             val error = try {
                 withContext(Dispatchers.IO) { block() }
@@ -129,7 +152,7 @@ class AgentController(
             } catch (e: Exception) {
                 state.status
             }
-            state = state.copy(status = status, busy = null, downloaded = null, signInUrl = null, error = error)
+            state = state.copy(status = status, busy = null, downloaded = null, downloadTotal = null, signInUrl = null, error = error)
         }
     }
 

@@ -14,6 +14,12 @@ interface AgentHarness {
 
     fun downloadedBytes(rootfs: File, home: String): Long
 
+    /** What [install] downloads in all on this [arch] (`os.arch`), from the network; null when that cannot be known. */
+    fun downloadSize(arch: String): Long? = null
+
+    /** What a stopped [install] left half downloaded. */
+    fun deleteDownloads(rootfs: File, home: String) {}
+
     fun signIn(shell: GuestShell, onUrl: (String) -> Unit, onLine: (String) -> Unit = {}): AgentSignIn
 
     fun signOut(shell: GuestShell, onLine: (String) -> Unit = {}): Int
