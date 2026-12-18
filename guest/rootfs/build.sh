@@ -15,6 +15,8 @@
 set -euo pipefail
 
 out=${1:?usage: build.sh OUTDIR VERSION}
+# Absolute, so that cd cannot take it from CDPATH; realpath would drop trailing line breaks.
+[[ $out == /* ]] || out=$PWD/$out
 version=${2:?usage: build.sh OUTDIR VERSION}
 here=$(dirname -- "$0")
 

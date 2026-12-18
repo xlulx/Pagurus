@@ -51,9 +51,9 @@ class RootfsBuildTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def build(self, out, version):
+    def build(self, out, version, **env):
         env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", LOG=str(self.log),
-                   TARGET=str(self.root / "target"))
+                   TARGET=str(self.root / "target"), **env)
         return subprocess.run(["bash", str(SCRIPT), str(out), version], cwd=self.root, env=env,
                               capture_output=True, text=True, timeout=60)
 
@@ -68,6 +68,15 @@ class RootfsBuildTest(unittest.TestCase):
         self.assertNotIn("it's", self.log.with_suffix(".args").read_text())
         self.assertEqual("/bin/sh /tmp/setup.sh 7\n", self.log.with_suffix(".chroot").read_text())
         self.assertFalse((self.root / "pwned").exists())
+
+    def test_builds_into_a_relative_output_path_whatever_cdpath_says(self):
+        elsewhere = self.root / "elsewhere"
+        (elsewhere / "out").mkdir(parents=True)
+        result = self.build("out", "7", CDPATH=str(elsewhere))
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue((self.root / "out" / "pagurus-rootfs-7.tar.xz.sha256").exists())
+        self.assertEqual([], list((elsewhere / "out").iterdir()))
 
     def test_rejects_a_version_that_is_not_a_plain_word(self):
         for version in ["1'; touch pwned; '", "1 2", "-1", "1/2", "1$(id)"]:
