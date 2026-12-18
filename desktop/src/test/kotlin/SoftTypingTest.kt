@@ -332,6 +332,15 @@ class SoftTypingTest {
     }
 
     @Test
+    fun `a word composed in a field that turns private goes into it as it is`() {
+        typing.textField = field
+        typing.compose("ab")
+        typing.textField = field.copy(purpose = 8)
+        typing.compose("c")
+        assertEquals(listOf(composing("ab"), commit("ab"), composing("c")), typed)
+    }
+
+    @Test
     fun `a field that turns private or back is another field, new text is not`() {
         assertTrue(field.sameAs(field.copy(text = FieldText("a", "", ""))))
         assertFalse(field.sameAs(field.copy(purpose = 8)))

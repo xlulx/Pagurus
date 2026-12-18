@@ -117,10 +117,16 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
     private var composing = ""
     private var composingReader = 0
 
-    /** The text field focused in the desktop: what was being composed in another one is left as it is. */
+    /**
+     * The text field focused in the desktop: what was being composed in another one is left as it is; in the same one
+     * turned private or back, it goes in as it is.
+     */
     var textField: TextField? = null
         set(value) {
-            if (value?.sameAs(field) != true) composing = ""
+            if (value?.sameAs(field) != true) {
+                if (value != null && value.reader == field?.reader && value.id == field?.id) finishComposing()
+                composing = ""
+            }
             field = value
         }
 
