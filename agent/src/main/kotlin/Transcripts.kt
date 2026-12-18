@@ -73,9 +73,11 @@ internal object Transcripts {
         val message = firstMessage ?: return null
         val (text, files) = Attachments.split(message)
         val written = text.ifBlank { files.joinToString(", ") { it.substringAfterLast('/') } }
-        val title = customTitle ?: aiTitle ?: written.lineSequence().first { it.isNotBlank() }.trim()
+        val title = customTitle ?: aiTitle ?: firstLine(written) ?: firstLine(message) ?: return null
         return SessionSummary(file.name.removeSuffix(".jsonl"), title.take(MAX_TITLE), file.lastModified())
     }
+
+    private fun firstLine(text: String): String? = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
 
     fun load(directory: File, id: String): ChatState? {
         if (!SESSION_FILE.matches("$id.jsonl")) return null
