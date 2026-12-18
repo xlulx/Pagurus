@@ -114,6 +114,20 @@ class TranscriptsTest {
     }
 
     @Test
+    fun `tasks made before the lines shown are kept, and updated after them`() {
+        val lines = Fixtures.file("tasks.transcript.jsonl").readLines().filter { it.isNotBlank() }
+        val whole = Transcripts.read(lines.asSequence(), "tasks")
+        assertTrue(whole.tasks.isNotEmpty())
+        val created = lines.indexOfLast { it.contains("created") } + 1
+        val filler = List(Transcripts.MAX_LINES) {
+            JSONObject().put("type", "system").put("uuid", "f$it").toString()
+        }
+        val cut = Transcripts.read((lines.take(created) + filler + lines.drop(created)).asSequence(), "tasks")
+        assertEquals("notice: ${Transcripts.EARLIER_NOT_SHOWN} false", shown(cut).first())
+        assertEquals(whole.tasks, cut.tasks)
+    }
+
+    @Test
     fun `a title set by the user wins over one Claude Code made`() {
         val id = install("hello", listOf("""{"type":"ai-title","aiTitle":"Saying hello","sessionId":"x"}"""))
         assertEquals("Saying hello", Transcripts.list(dir).single().title)
