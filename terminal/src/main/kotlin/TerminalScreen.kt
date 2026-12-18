@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalSession
@@ -181,7 +182,7 @@ fun TerminalScreen(
 @Composable
 private fun TabRow(tabs: List<TerminalTab>, selected: Int, palette: TerminalPalette, onNewTab: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().height(48.dp).padding(start = 8.dp),
+        Modifier.fillMaxWidth().height(TAB_ROW_HEIGHT).padding(start = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -196,6 +197,7 @@ private fun TabRow(tabs: List<TerminalTab>, selected: Int, palette: TerminalPale
                 painterResource(R.drawable.ic_add),
                 contentDescription = stringResource(R.string.terminal_new_tab),
                 tint = palette.foreground,
+                modifier = Modifier.size(28.dp),
             )
         }
     }
@@ -206,23 +208,23 @@ private fun TabPill(tab: TerminalTab, selected: Boolean, palette: TerminalPalett
     val text = if (selected) palette.onSelected else palette.dimForeground
     Row(
         Modifier
-            .height(32.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .height(TAB_HEIGHT)
+            .clip(RoundedCornerShape(TAB_HEIGHT / 2))
             .background(if (selected) palette.selected else Color.Transparent)
             .clickable(onClick = onSelect)
-            .padding(start = 12.dp, end = 4.dp),
+            .padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(tab.title, color = text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        Text(tab.title, color = text, style = MaterialTheme.typography.labelLarge.copy(fontSize = 16.sp, lineHeight = 23.sp), maxLines = 1)
         Box(
-            Modifier.size(28.dp).clip(CircleShape).clickable { TerminalTabs.close(tab) },
+            Modifier.size(32.dp).clip(CircleShape).clickable { TerminalTabs.close(tab) },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painterResource(R.drawable.ic_close),
                 contentDescription = stringResource(R.string.terminal_close_tab, tab.title),
                 tint = text,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
     }
@@ -376,3 +378,7 @@ internal class PagurusViewClient(
     override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) = Unit
     override fun logStackTrace(tag: String?, e: Exception?) = Unit
 }
+
+/** 15% above Material's 48 dp row and 32 dp chip, so that the tabs are easier to hit. */
+private val TAB_ROW_HEIGHT = 55.dp
+private val TAB_HEIGHT = 37.dp
