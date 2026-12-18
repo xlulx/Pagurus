@@ -76,6 +76,7 @@ struct comp {
     struct wl_list surfaces;
     /* Mapped and unmapped toplevels, bottom first. */
     struct wl_list toplevels;
+    /* Per client that bound wl_output: its outputs. */
     struct wl_list outputs;
     struct wl_event_source *render_idle;
 };
@@ -88,6 +89,8 @@ COMP_HIDDEN void comp_schedule_render(void);
 COMP_HIDDEN int comp_is_desktop_client(struct wl_client *client);
 /* Surface units of the output in its pixels, rounded. */
 COMP_HIDDEN int comp_pixels(double units);
+/* The client's wl_output resources; NULL if it has bound none. */
+COMP_HIDDEN struct wl_list *comp_client_outputs(struct wl_client *client);
 
 /* surface.c */
 COMP_HIDDEN void surface_globals_init(struct wl_display *display);

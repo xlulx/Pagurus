@@ -178,6 +178,7 @@ struct surface *topmost_toplevel(void) {
 
 /* Every toplevel fills the output: the desktop runs in one, and other clients are shown one at a time. */
 static void send_toplevel_configure(struct surface *s) {
+    if (!s->xdg_toplevel || !s->xdg_surface) return;
     struct wl_array states;
     wl_array_init(&states);
     uint32_t *state = wl_array_add(&states, sizeof(uint32_t));
@@ -446,14 +447,19 @@ static void subsurface_set_position(struct wl_client *c, struct wl_resource *r, 
     s->sub_pending = 1;
 }
 
-static void restack(struct surface *s, struct surface *sibling, int above) {
-    if (!s || !sibling || !s->parent) return;
+static void restack(struct wl_resource *r, struct surface *sibling, int above) {
+    struct surface *s = wl_resource_get_user_data(r);
+    if (!s || !s->parent) return;
+    if (!sibling || sibling == s || (sibling != s->parent && sibling->parent != s->parent)) {
+        wl_resource_post_error(r, WL_SUBSURFACE_ERROR_BAD_SURFACE, "not the parent or a sibling");
+        return;
+    }
     if (sibling == s->parent) {
         s->below_parent = !above;
         wl_list_remove(&s->child_link);
         if (above) wl_list_insert(&s->parent->children, &s->child_link);
         else wl_list_insert(s->parent->children.prev, &s->child_link);
-    } else if (sibling->parent == s->parent) {
+    } else {
         s->below_parent = sibling->below_parent;
         wl_list_remove(&s->child_link);
         if (above) wl_list_insert(&sibling->child_link, &s->child_link);
@@ -462,11 +468,11 @@ static void restack(struct surface *s, struct surface *sibling, int above) {
 }
 
 static void subsurface_place_above(struct wl_client *c, struct wl_resource *r, struct wl_resource *sibling) {
-    restack(wl_resource_get_user_data(r), surface_from_resource(sibling), 1);
+    restack(r, surface_from_resource(sibling), 1);
 }
 
 static void subsurface_place_below(struct wl_client *c, struct wl_resource *r, struct wl_resource *sibling) {
-    restack(wl_resource_get_user_data(r), surface_from_resource(sibling), 0);
+    restack(r, surface_from_resource(sibling), 0);
 }
 
 /* Sub-surfaces always take their state at their own commit, as if desynchronized. */
@@ -483,7 +489,7 @@ static const struct wl_subsurface_interface subsurface_impl = {
 
 static void subsurface_resource_destroy(struct wl_resource *r) {
     struct surface *s = wl_resource_get_user_data(r);
-    if (!s) return;
+    if (!s || s->subsurface != r) return;
     detach_from_parent(s);
     s->subsurface = NULL;
     s->role = ROLE_NONE;
@@ -503,6 +509,10 @@ static void subcompositor_get_subsurface(struct wl_client *c, struct wl_resource
     struct surface *p = wl_resource_get_user_data(parent);
     if (s->role != ROLE_NONE && s->role != ROLE_SUBSURFACE) {
         wl_resource_post_error(r, WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE, "surface has another role");
+        return;
+    }
+    if (s->subsurface) {
+        wl_resource_post_error(r, WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE, "surface is a sub-surface already");
         return;
     }
     if (is_ancestor(s, p)) {
@@ -699,7 +709,7 @@ static const struct xdg_toplevel_interface xdg_toplevel_impl = {
 
 static void xdg_toplevel_resource_destroy(struct wl_resource *r) {
     struct surface *s = wl_resource_get_user_data(r);
-    if (!s) return;
+    if (!s || s->xdg_toplevel != r) return;
     set_mapped(s, 0);
     seat_surface_gone(s);
     wl_list_remove(&s->toplevel_link);
@@ -708,12 +718,23 @@ static void xdg_toplevel_resource_destroy(struct wl_resource *r) {
     s->initial_commit = 0;
 }
 
-static void xdg_surface_destroy_req(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
+static void xdg_surface_destroy_req(struct wl_client *c, struct wl_resource *r) {
+    struct surface *s = wl_resource_get_user_data(r);
+    if (s && s->xdg_toplevel) {
+        wl_resource_post_error(r, XDG_SURFACE_ERROR_DEFUNCT_ROLE_OBJECT, "the toplevel is still there");
+        return;
+    }
+    wl_resource_destroy(r);
+}
 
 static void xdg_surface_get_toplevel(struct wl_client *c, struct wl_resource *r, uint32_t id) {
     struct surface *s = wl_resource_get_user_data(r);
     if (s && s->role != ROLE_NONE && s->role != ROLE_TOPLEVEL) {
         wl_resource_post_error(r, XDG_WM_BASE_ERROR_ROLE, "surface has another role");
+        return;
+    }
+    if (s && s->xdg_toplevel) {
+        wl_resource_post_error(r, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED, "surface has a toplevel already");
         return;
     }
     struct wl_resource *tl = wl_resource_create(c, &xdg_toplevel_interface, wl_resource_get_version(r), id);
@@ -900,9 +921,9 @@ static void add_tree(struct draw_list *dl, struct surface *s, int x, int y, int 
 
 static void send_presented(struct wl_resource *fb, const struct timespec *t) {
     struct wl_client *client = wl_resource_get_client(fb);
+    struct wl_list *outputs = comp_client_outputs(client);
     struct wl_resource *output;
-    wl_resource_for_each(output, &g_comp.outputs)
-        if (wl_resource_get_client(output) == client) wp_presentation_feedback_send_sync_output(fb, output);
+    if (outputs) wl_resource_for_each(output, outputs) wp_presentation_feedback_send_sync_output(fb, output);
     uint64_t sec = (uint64_t)t->tv_sec;
     wp_presentation_feedback_send_presented(fb, (uint32_t)(sec >> 32), (uint32_t)sec, (uint32_t)t->tv_nsec,
                                             (uint32_t)(1000000000000ull / (uint64_t)g_comp.refresh_mhz), 0, 0, 0);

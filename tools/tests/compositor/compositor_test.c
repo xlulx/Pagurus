@@ -2,6 +2,7 @@
 // Runs the desktop compositor with a stub renderer in one thread and a Wayland client in another, and checks
 // what the client sees and what would be drawn. Usage: compositor_test RUNTIME_DIR
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -17,6 +18,7 @@
 #include <wayland-client.h>
 
 #include "compositor.h"
+#include "presentation-time-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -394,6 +396,121 @@ static ssize_t read_input(int fd, char *buffer, size_t want) {
     return (ssize_t)got;
 }
 
+/* Another client of the compositor's socket, with two outputs bound. */
+struct other {
+    struct wl_display *dpy;
+    struct wl_compositor *compositor;
+    struct wl_subcompositor *subcompositor;
+    struct wl_shm *shm;
+    struct xdg_wm_base *wm_base;
+    struct wl_seat *seat;
+    struct wl_data_device_manager *data_manager;
+    struct wp_presentation *presentation;
+    int sync_outputs, presented;
+};
+
+static void other_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
+    struct other *o = d;
+    if (!strcmp(iface, wl_compositor_interface.name)) o->compositor = wl_registry_bind(r, name, &wl_compositor_interface, 4);
+    else if (!strcmp(iface, wl_subcompositor_interface.name))
+        o->subcompositor = wl_registry_bind(r, name, &wl_subcompositor_interface, 1);
+    else if (!strcmp(iface, wl_shm_interface.name)) o->shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
+    else if (!strcmp(iface, xdg_wm_base_interface.name))
+        o->wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, 3);
+    else if (!strcmp(iface, wl_seat_interface.name)) o->seat = wl_registry_bind(r, name, &wl_seat_interface, 5);
+    else if (!strcmp(iface, wl_data_device_manager_interface.name))
+        o->data_manager = wl_registry_bind(r, name, &wl_data_device_manager_interface, 3);
+    else if (!strcmp(iface, wp_presentation_interface.name))
+        o->presentation = wl_registry_bind(r, name, &wp_presentation_interface, 1);
+    else if (!strcmp(iface, wl_output_interface.name)) {
+        wl_registry_bind(r, name, &wl_output_interface, 1);
+        wl_registry_bind(r, name, &wl_output_interface, 1);
+    }
+}
+static const struct wl_registry_listener other_registry_listener = {other_global, global_remove};
+
+static void other_connect(struct other *o) {
+    char path[4200];
+    snprintf(path, sizeof(path), "%s/wayland-test", g_runtime);
+    memset(o, 0, sizeof(*o));
+    o->dpy = wl_display_connect(path);
+    if (!o->dpy) return;
+    wl_registry_add_listener(wl_display_get_registry(o->dpy), &other_registry_listener, o);
+    wl_display_roundtrip(o->dpy);
+}
+
+/* The protocol error the compositor sent the other client, and on which interface; -1 without one. */
+static int other_error(struct other *o, const struct wl_interface **iface) {
+    for (int i = 0; i < 3; i++) wl_display_roundtrip(o->dpy);
+    uint32_t id;
+    *iface = NULL;
+    if (wl_display_get_error(o->dpy) != EPROTO) return -1;
+    return (int)wl_display_get_protocol_error(o->dpy, iface, &id);
+}
+
+static void fb_sync_output(void *d, struct wp_presentation_feedback *f, struct wl_output *output) {
+    ((struct other *)d)->sync_outputs++;
+}
+static void fb_presented(void *d, struct wp_presentation_feedback *f, uint32_t sec_hi, uint32_t sec_lo,
+                         uint32_t nsec, uint32_t refresh, uint32_t seq_hi, uint32_t seq_lo, uint32_t flags) {
+    ((struct other *)d)->presented++;
+    wp_presentation_feedback_destroy(f);
+}
+static void fb_discarded(void *d, struct wp_presentation_feedback *f) { wp_presentation_feedback_destroy(f); }
+static const struct wp_presentation_feedback_listener feedback_listener = {fb_sync_output, fb_presented,
+                                                                           fb_discarded};
+
+/* A client that breaks the protocol is told so and dropped; the compositor goes on. */
+static void check_misuse(const char *what, const struct wl_interface *want_iface, int want_code,
+                         void (*misuse)(struct other *o)) {
+    struct other o;
+    other_connect(&o);
+    CHECK(o.dpy && o.compositor && o.subcompositor && o.wm_base, "%s: no client", what);
+    if (!o.dpy) return;
+    misuse(&o);
+    const struct wl_interface *iface;
+    int code = other_error(&o, &iface);
+    CHECK(code == want_code && iface == want_iface, "%s: error %d on %s", what, code, iface ? iface->name : "none");
+    wl_display_disconnect(o.dpy);
+    CHECK(wl_display_roundtrip(dpy) >= 0, "%s: the compositor went", what);
+}
+
+static void two_subsurfaces(struct other *o) {
+    struct wl_surface *parent = wl_compositor_create_surface(o->compositor);
+    struct wl_surface *child = wl_compositor_create_surface(o->compositor);
+    wl_subcompositor_get_subsurface(o->subcompositor, child, parent);
+    wl_subcompositor_get_subsurface(o->subcompositor, child, parent);
+}
+
+static void subsurface_above_itself(struct other *o) {
+    struct wl_surface *parent = wl_compositor_create_surface(o->compositor);
+    struct wl_surface *child = wl_compositor_create_surface(o->compositor);
+    wl_subsurface_place_above(wl_subcompositor_get_subsurface(o->subcompositor, child, parent), child);
+}
+
+static void subsurface_above_a_stranger(struct other *o) {
+    struct wl_surface *parent = wl_compositor_create_surface(o->compositor);
+    struct wl_surface *child = wl_compositor_create_surface(o->compositor);
+    struct wl_surface *stranger = wl_compositor_create_surface(o->compositor);
+    wl_subsurface_place_below(wl_subcompositor_get_subsurface(o->subcompositor, child, parent), stranger);
+}
+
+static void two_toplevels(struct other *o) {
+    struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(o->wm_base, wl_compositor_create_surface(o->compositor));
+    xdg_surface_get_toplevel(xs);
+    xdg_surface_get_toplevel(xs);
+}
+
+static void xdg_surface_before_its_toplevel(struct other *o) {
+    struct wl_surface *surface = wl_compositor_create_surface(o->compositor);
+    struct xdg_surface *xs = xdg_wm_base_get_xdg_surface(o->wm_base, surface);
+    xdg_surface_get_toplevel(xs);
+    wl_surface_commit(surface);
+    wl_display_roundtrip(o->dpy);
+    xdg_surface_destroy(xs);
+    wl_surface_commit(surface);
+}
+
 static int draws(void) {
     pthread_mutex_lock(&g_lock);
     int n = g_draws;
@@ -535,8 +652,56 @@ int main(int argc, char **argv) {
     WAIT_FOR(clip.selections == 4);
     CHECK(clip.selections == 4 && !clip.selection, "selection after its source went: %p", (void *)clip.selection);
     wl_data_source_destroy(source);
+
+    /* Only the client with the keyboard focus sets the selection: another's source is cancelled. */
+    struct other unfocused;
+    other_connect(&unfocused);
+    CHECK(unfocused.dpy && unfocused.data_manager && unfocused.seat, "clipboard: no other client");
+    if (unfocused.dpy) {
+        int cancelled = clip.cancelled;
+        struct wl_data_source *theirs = wl_data_device_manager_create_data_source(unfocused.data_manager);
+        wl_data_source_add_listener(theirs, &source_listener, NULL);
+        wl_data_source_offer(theirs, "text/plain;charset=utf-8");
+        wl_data_device_set_selection(wl_data_device_manager_get_data_device(unfocused.data_manager, unfocused.seat),
+                                     theirs, 0);
+        for (int i = 0; i < 3; i++) wl_display_roundtrip(unfocused.dpy);
+        for (int i = 0; i < 3; i++) wl_display_roundtrip(dpy);
+        CHECK(clip.cancelled == cancelled + 1 && clip.selections == 4,
+              "unfocused selection: cancelled %d, selections %d", clip.cancelled - cancelled, clip.selections);
+        wl_display_disconnect(unfocused.dpy);
+    }
     if (clip.offer) wl_data_offer_destroy(clip.offer);
     wl_data_device_release(data_device);
+
+    /* Presentation feedback names the outputs its client bound, each one. */
+    struct other presenting;
+    other_connect(&presenting);
+    CHECK(presenting.dpy && presenting.presentation && presenting.shm, "presentation: no other client");
+    if (presenting.dpy && presenting.presentation) {
+        struct wl_surface *shown = wl_compositor_create_surface(presenting.compositor);
+        wl_surface_attach(shown, make_shm_buffer(presenting.shm, 4, 4, 0xffffffff), 0, 0);
+        wp_presentation_feedback_add_listener(wp_presentation_feedback(presenting.presentation, shown),
+                                              &feedback_listener, &presenting);
+        wl_surface_commit(shown);
+        for (int i = 0; i < 400 && !presenting.presented; i++) {
+            wl_display_roundtrip(presenting.dpy);
+            if (!presenting.presented) usleep(5000);
+        }
+        CHECK(presenting.presented == 1 && presenting.sync_outputs == 2, "presented %d, on %d outputs",
+              presenting.presented, presenting.sync_outputs);
+        wl_display_disconnect(presenting.dpy);
+    }
+
+    check_misuse("two sub-surfaces", &wl_subcompositor_interface, WL_SUBCOMPOSITOR_ERROR_BAD_SURFACE,
+                 two_subsurfaces);
+    check_misuse("a sub-surface above itself", &wl_subsurface_interface, WL_SUBSURFACE_ERROR_BAD_SURFACE,
+                 subsurface_above_itself);
+    check_misuse("a sub-surface below a stranger", &wl_subsurface_interface, WL_SUBSURFACE_ERROR_BAD_SURFACE,
+                 subsurface_above_a_stranger);
+    check_misuse("two toplevels", &xdg_surface_interface, XDG_SURFACE_ERROR_ALREADY_CONSTRUCTED, two_toplevels);
+    /* The client let its xdg_surface go already: libwayland cannot tell it which interface the error is on. */
+    check_misuse("an xdg_surface gone before its toplevel", NULL, XDG_SURFACE_ERROR_DEFUNCT_ROLE_OBJECT,
+                 xdg_surface_before_its_toplevel);
 
     /* Window geometry: its corner goes to the output's, and input follows (client-side decorations above it). */
     int drawn = draws();

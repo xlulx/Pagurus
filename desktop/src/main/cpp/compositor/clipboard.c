@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// wl_data_device_manager: the clipboard between clients. The client with the keyboard focus sees the selection;
-// the data goes from the source's client to the receiver's through the pipe the receiver gives. Drag and drop is
+// wl_data_device_manager: the clipboard between clients. The client with the keyboard focus sees the selection
+// and is the only one that may set it or read it; the data goes from the source's client to the receiver's through the pipe the receiver gives. Drag and drop is
 // not supported: a drag is cancelled.
 // Derived from DroidDeck's waylandcomp (https://github.com/Droid-Deck/DroidDeck, wl_clipboard.c at dc71f4b6b).
 #define _GNU_SOURCE
@@ -30,7 +30,7 @@ static struct wl_client *g_focus;
 
 static void offer_receive(struct wl_client *c, struct wl_resource *r, const char *mime_type, int32_t fd) {
     uint32_t generation = (uint32_t)(uintptr_t)wl_resource_get_user_data(r);
-    if (g_selection && generation == g_generation) wl_data_source_send_send(g_selection->resource, mime_type, fd);
+    if (c == g_focus && g_selection && generation == g_generation) wl_data_source_send_send(g_selection->resource, mime_type, fd);
     close(fd);
 }
 
@@ -111,6 +111,10 @@ static void device_set_selection(struct wl_client *c, struct wl_resource *r, str
                                  uint32_t serial) {
     struct source *s = source ? wl_resource_get_user_data(source) : NULL;
     if (s == g_selection) return;
+    if (c != g_focus) {
+        if (s) wl_data_source_send_cancelled(s->resource);
+        return;
+    }
     if (g_selection) wl_data_source_send_cancelled(g_selection->resource);
     g_selection = s;
     selection_changed();
