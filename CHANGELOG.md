@@ -5,6 +5,16 @@ open a pull request that sets `pagurus.version` in `gradle.properties`, adds
 its section here and has the `release` label; merging it builds and publishes
 the signed APK.
 
+## 0.6.1 — 2026-12-18
+
+Security fixes for the desktop, the keyboard and the agent's conversations.
+
+- The desktop refuses Linux apps that misuse its window protocol, instead of crashing or slowing down; only the app in front can use the clipboard.
+- Android's keyboard stops suggesting and learning as soon as a desktop text field turns into a password field.
+- A reopened conversation never turns on "Accept everything" by itself; it keeps its other modes.
+- Malformed conversation files no longer crash the chat or empty the list of conversations.
+- File links in replies are no longer handed to other apps, and files with `%` in their names open.
+
 ## 0.6.0 — 2026-12-18
 
 A KDE Plasma desktop inside Linux, a layout for tablets, and installs that show their progress.
