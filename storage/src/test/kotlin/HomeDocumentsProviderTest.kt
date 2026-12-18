@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.ProviderInfo
 import android.net.Uri
+import android.os.Bundle
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
@@ -154,6 +155,23 @@ class HomeDocumentsProviderTest {
         provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "src")
         provider.moveDocument(folder, "/home/pagurus", target)
         assertEquals(listOf(document(folder), tree(folder), below, treeBelow), revoked)
+
+        revoked.clear()
+        val moved = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "src")
+        val elsewhere = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "new")
+        // As other apps move it: Android gives the caller the moved document from the old one's grant after
+        // moveDocument returns, so that grant goes only after the call.
+        provider.call(
+            "android:moveDocument",
+            null,
+            Bundle().apply {
+                putParcelable("uri", document(moved))
+                putParcelable("parentUri", document("/home/pagurus"))
+                putParcelable("android.content.extra.TARGET_URI", document(elsewhere))
+            },
+        )
+        assertTrue(File(base, "rootfs/home/pagurus/new/src").isDirectory)
+        assertEquals(listOf(below, treeBelow, document(moved), tree(moved)), revoked)
 
         revoked.clear()
         provider.deleteDocument(target)

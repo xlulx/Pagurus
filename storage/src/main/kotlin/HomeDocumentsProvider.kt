@@ -2,10 +2,10 @@ package io.github.xlulx.pagurus.storage
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
@@ -94,8 +94,9 @@ class HomeDocumentsProvider : DocumentsProvider() {
         }
 
     override fun moveDocument(documentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String =
-        inLinux { it.move(documentId, targetParentDocumentId) }.also { moved ->
-            handOver(documentId, moved)
+        inLinux { it.move(documentId, targetParentDocumentId) }.also {
+            val pending = afterCall.get()
+            if (pending != null) pending.add(documentId) else revokeOwn(documentId)
             goneBelow(documentId)
             changed(sourceParentDocumentId)
             changed(targetParentDocumentId)
@@ -110,24 +111,22 @@ class HomeDocumentsProvider : DocumentsProvider() {
 
     /*
      * Documents are named by their paths, so a grant that outlives its document reaches whatever comes to be there
-     * next. After a rename or delete Android revokes the document's own grants; after a move it only gives the caller
-     * the new document, with what the old one's grant allows, and keeps the old grant. Grants of what was below are
-     * found among the persisted ones.
+     * next. After a rename or delete Android revokes the document's own grants; after a move it gives the caller the
+     * new document with what the old one's grant allows, once moveDocument returns, and keeps the old grant: that goes
+     * after the call. Grants of what was below are found among the persisted ones.
      */
 
-    /** Gives the caller [to] as Android would after this returns, which then finds nothing left to give. */
-    private fun handOver(from: String, to: String) {
-        val context = requireContext()
-        val authority = authority(context)
-        val old = DocumentsContract.buildDocumentUri(authority, from)
-        val access = listOf(Intent.FLAG_GRANT_READ_URI_PERMISSION, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            .filter { context.checkCallingOrSelfUriPermission(old, it) == PackageManager.PERMISSION_GRANTED }
-            .fold(0) { all, flag -> all or flag }
-        val caller = callingPackage
-        if (access != 0 && caller != null) {
-            context.grantUriPermission(caller, DocumentsContract.buildDocumentUri(authority, to), access)
+    private val afterCall = ThreadLocal<MutableList<String>>()
+
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        val moved = mutableListOf<String>()
+        afterCall.set(moved)
+        try {
+            return super.call(method, arg, extras)
+        } finally {
+            afterCall.remove()
+            moved.forEach(::revokeOwn)
         }
-        revokeOwn(from)
     }
 
     private fun revokeOwn(id: String) {
