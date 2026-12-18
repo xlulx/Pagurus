@@ -10,12 +10,17 @@ object FileLinks {
         return LINK.findAll(prose).mapNotNull { guestPath(it.groupValues[1]) }.distinct().toList()
     }
 
+    /** Whether [target] means a file in the Linux environment, a valid one or not: no other app should get it. */
+    fun isGuestTarget(target: String): Boolean {
+        val path = target.trim().removeSurrounding("<", ">")
+        return path.startsWith("file://") || path.startsWith("/") && !path.startsWith("//")
+    }
+
     fun guestPath(target: String): String? {
-        var path = target.trim().removeSurrounding("<", ">")
-        if (path.startsWith("file://")) path = path.removePrefix("file://")
+        val path = target.trim().removeSurrounding("<", ">").removePrefix("file://")
         if (!path.startsWith("/") || path.startsWith("//")) return null
-        path = runCatching { URLDecoder.decode(path.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return null
-        return normalized(path)
+        val decoded = runCatching { URLDecoder.decode(path.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return null
+        return normalized(decoded)
     }
 
     /** [path] without `.`, `..` and empty parts; null for the root, or for a path no file can have. */

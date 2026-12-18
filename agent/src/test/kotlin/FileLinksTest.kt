@@ -2,7 +2,9 @@ package io.github.xlulx.pagurus.agent
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
@@ -67,6 +69,14 @@ class FileLinksTest {
         assertNull(FileLinks.hostFile(rootfs, "/home/pagurus/missing.txt"))
         assertNull(FileLinks.hostFile(rootfs, "/../secret.txt"))
         assertNull(FileLinks.hostFile(rootfs, "/home/pagurus/report.txt\u0000"))
+    }
+
+    @Test
+    fun `a link into the Linux environment is one even when it names no file`() {
+        for (target in listOf("/a%00b", "/", "file:///", "<file:///a%00b>")) assertTrue(target, FileLinks.isGuestTarget(target))
+        for (target in listOf("https://example.com/a", "src/main.kt", "//host/share", "mailto:me")) {
+            assertFalse(target, FileLinks.isGuestTarget(target))
+        }
     }
 
     @Test

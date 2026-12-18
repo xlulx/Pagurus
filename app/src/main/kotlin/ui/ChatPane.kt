@@ -463,7 +463,7 @@ private fun ChatEntry(item: ChatItem, actions: ChatActions, sendNow: (() -> Unit
                 object : UriHandler {
                     override fun openUri(uri: String) {
                         val path = FileLinks.guestPath(uri)
-                        if (path != null) actions.openFile(path) else links.openUri(uri)
+                        if (path != null) actions.openFile(path) else if (!FileLinks.isGuestTarget(uri)) links.openUri(uri)
                     }
                 }
             }
