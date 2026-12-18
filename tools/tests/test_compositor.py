@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Tests for the desktop compositor (desktop/src/main/cpp/compositor) on the host, with a stub renderer and a
-Wayland client: globals, windows, buffers, frame callbacks, keyboard, pointer, touch, viewports, resizing and the
-input socket.
+Wayland client: globals, windows, buffers, frame callbacks, keyboard, pointer, touch, viewports, the clipboard,
+presentation feedback, clients that break the protocol, resizing and the input socket.
 
 Run: python3 -m unittest discover -s tools/tests
 """

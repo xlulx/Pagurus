@@ -33,8 +33,12 @@ sealed interface Typed {
  * it has around the cursor, once the app tells; never for a private one.
  */
 data class TextField(val reader: Int, val id: Int, val hint: Int, val purpose: Int, val text: FieldText? = null) {
-    /** The same field: only its [text] may differ. */
-    fun sameAs(other: TextField?): Boolean = other != null && other.reader == reader && other.id == id
+    /**
+     * The same field: only its [text] may differ. One that turns [private] is another: the input method starts anew
+     * for it, not to suggest or learn what goes into it.
+     */
+    fun sameAs(other: TextField?): Boolean =
+        other != null && other.reader == reader && other.id == id && other.private == private
 
 
     /** A password, a PIN or text the app marks as hidden or sensitive: nothing should learn or suggest it. */
@@ -113,10 +117,16 @@ class SoftTyping(private val type: (Typed, Int) -> Boolean, private val reader: 
     private var composing = ""
     private var composingReader = 0
 
-    /** The text field focused in the desktop: what was being composed in another one is left as it is. */
+    /**
+     * The text field focused in the desktop: what was being composed in another one is left as it is; in the same one
+     * turned private or back, it goes in as it is.
+     */
     var textField: TextField? = null
         set(value) {
-            if (value?.sameAs(field) != true) composing = ""
+            if (value?.sameAs(field) != true) {
+                if (value != null && value.reader == field?.reader && value.id == field?.id) finishComposing()
+                composing = ""
+            }
             field = value
         }
 

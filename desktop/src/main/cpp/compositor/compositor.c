@@ -77,6 +77,31 @@ static void output_send_state(struct wl_resource *r) {
     if (wl_resource_get_version(r) >= WL_OUTPUT_DONE_SINCE_VERSION) wl_output_send_done(r);
 }
 
+/* A client's wl_output resources, apart from other clients': what one binds costs only it. */
+struct output_client {
+    struct wl_listener destroy;
+    struct wl_list link;
+    struct wl_list outputs;
+};
+
+static void output_client_gone(struct wl_listener *l, void *data) {
+    struct output_client *oc = wl_container_of(l, oc, destroy);
+    wl_list_remove(&oc->link);
+    free(oc);
+}
+
+static struct output_client *output_client_of(struct wl_client *c) {
+    struct wl_listener *l = wl_client_get_destroy_late_listener(c, output_client_gone);
+    if (!l) return NULL;
+    struct output_client *oc = wl_container_of(l, oc, destroy);
+    return oc;
+}
+
+struct wl_list *comp_client_outputs(struct wl_client *client) {
+    struct output_client *oc = output_client_of(client);
+    return oc ? &oc->outputs : NULL;
+}
+
 static void output_release(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
 
 static const struct wl_output_interface output_impl = {.release = output_release};
@@ -84,13 +109,20 @@ static const struct wl_output_interface output_impl = {.release = output_release
 static void output_resource_destroy(struct wl_resource *r) { wl_list_remove(wl_resource_get_link(r)); }
 
 static void bind_output(struct wl_client *c, void *data, uint32_t version, uint32_t id) {
-    struct wl_resource *r = wl_resource_create(c, &wl_output_interface, (int)version, id);
+    struct output_client *oc = output_client_of(c);
+    if (!oc && (oc = calloc(1, sizeof(*oc)))) {
+        oc->destroy.notify = output_client_gone;
+        wl_list_init(&oc->outputs);
+        wl_list_insert(&g_comp.outputs, &oc->link);
+        wl_client_add_destroy_late_listener(c, &oc->destroy);
+    }
+    struct wl_resource *r = oc ? wl_resource_create(c, &wl_output_interface, (int)version, id) : NULL;
     if (!r) {
         wl_client_post_no_memory(c);
         return;
     }
     wl_resource_set_implementation(r, &output_impl, NULL, output_resource_destroy);
-    wl_list_insert(&g_comp.outputs, wl_resource_get_link(r));
+    wl_list_insert(&oc->outputs, wl_resource_get_link(r));
     wl_output_send_geometry(r, 0, 0, 0, 0, WL_OUTPUT_SUBPIXEL_UNKNOWN, "Pagurus", "Android",
                             WL_OUTPUT_TRANSFORM_NORMAL);
     if (version >= WL_OUTPUT_NAME_SINCE_VERSION) wl_output_send_name(r, "PAGURUS-1");
@@ -122,8 +154,9 @@ static void resize(int width, int height, int scale) {
     g_comp.unit = unit;
     g_comp.unit_width = unit_width;
     g_comp.unit_height = unit_height;
+    struct output_client *oc;
     struct wl_resource *r;
-    wl_resource_for_each(r, &g_comp.outputs) output_send_state(r);
+    wl_list_for_each(oc, &g_comp.outputs, link) wl_resource_for_each(r, &oc->outputs) output_send_state(r);
     toplevels_configure();
     comp_schedule_render();
 }
