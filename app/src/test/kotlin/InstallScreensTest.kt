@@ -60,6 +60,15 @@ class InstallScreensTest {
     }
 
     @Test
+    fun `an install that failed says why on the page, and only once it has ended`() {
+        var state by mutableStateOf(LinuxUiState(output = "Failed: no network"))
+        compose.setContent { PagurusTheme { Surface { InstallLinux("Terminal", state, LinuxActions()) } } }
+        compose.onNodeWithText("Failed: no network").assertExists()
+        state = state.copy(busy = Busy.Downloading(50, 100))
+        compose.onNodeWithText("Failed: no network").assertDoesNotExist()
+    }
+
+    @Test
     fun `while Linux installs it shows one figure and can be stopped once`() {
         linux(LinuxUiState(busy = Busy.Downloading(50, 100)))
         compose.onNodeWithText("Installing… 35%").assertExists()

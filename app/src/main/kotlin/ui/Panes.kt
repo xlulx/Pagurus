@@ -6,6 +6,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import io.github.xlulx.pagurus.R
 import io.github.xlulx.pagurus.terminal.TerminalScreen
 
@@ -15,6 +16,7 @@ fun TerminalPane(
     settings: AppSettings,
     onNewTab: () -> Unit,
     modifier: Modifier = Modifier,
+    shown: Boolean = true,
 ) {
     if (linux.state.installedVersion == null) {
         LaunchPage(modifier) { InstallLinux(stringResource(R.string.nav_terminal), linux.state, linux.actions, it) }
@@ -24,6 +26,7 @@ fun TerminalPane(
             fontSize = settings.terminalFontSize,
             onFontSize = settings::updateTerminalFontSize,
             modifier = modifier,
+            shown = shown,
         )
     }
 }
@@ -59,6 +62,10 @@ fun InstallLinux(
         Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (linux.busy == null) {
             TextButton(onClick = actions.installFromFile) { Text(stringResource(R.string.env_install_file)) }
+            // How the last try ended, as Settings shows it.
+            if (linux.output.isNotEmpty()) {
+                Text(linux.output, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }

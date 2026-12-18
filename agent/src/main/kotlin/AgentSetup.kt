@@ -31,16 +31,17 @@ internal class AgentSetup(private val shell: GuestShell) {
         return AgentStatus.parse(output.toString())
     }
 
-    fun install(onLine: (String) -> Unit): Int = run(ClaudeCode.installCommand, onLine)
+    /** Its input stays open: closing it stops the install. */
+    fun install(onLine: (String) -> Unit): Int = run(ClaudeCode.installCommand, onLine, keepInput = true)
 
     fun signOut(onLine: (String) -> Unit = {}): Int = run(ClaudeCode.signOutCommand, onLine)
 
     fun signIn(onUrl: (String) -> Unit, onLine: (String) -> Unit = {}): SignIn =
         SignIn(shell.start(ClaudeCode.signInCommand), onUrl, onLine)
 
-    private fun run(command: List<String>, onLine: (String) -> Unit): Int {
+    private fun run(command: List<String>, onLine: (String) -> Unit, keepInput: Boolean = false): Int {
         val process = shell.start(command)
-        process.outputStream.close()
+        if (!keepInput) process.outputStream.close()
         process.inputStream.bufferedReader().forEachLine { line -> line.trim().takeIf { it.isNotEmpty() }?.let(onLine) }
         return process.waitFor()
     }

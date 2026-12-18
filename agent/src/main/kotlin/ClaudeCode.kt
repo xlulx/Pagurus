@@ -29,10 +29,6 @@ object ClaudeCode : AgentHarness {
     override fun downloadedBytes(rootfs: File, home: String): Long =
         downloads(rootfs, home).listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0
 
-    override fun deleteDownloads(rootfs: File, home: String) {
-        downloads(rootfs, home).listFiles()?.filter { it.isFile }?.forEach { it.delete() }
-    }
-
     /** Where the installer downloads from: `latest` names the version, and its manifest each build's size. */
     const val RELEASES_URL =
         "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases"
@@ -78,8 +74,40 @@ object ClaudeCode : AgentHarness {
     internal const val NOT_INSTALLED = "PAGURUS_AGENT_NOT_INSTALLED"
     internal const val VERSION_PREFIX = "PAGURUS_AGENT_VERSION "
 
-    val installCommand: List<String> =
-        listOf("/bin/bash", "-c", "set -o pipefail; curl -fsSL $INSTALL_URL | bash")
+    val installCommand: List<String> = stoppable("curl -fsSL $INSTALL_URL | bash")
+
+    /**
+     * Runs [install] until it ends or its standard input closes. proot ignores SIGTERM, so the guest ends it: its
+     * whole process group, then what it downloaded since it started, before Linux is let go.
+     */
+    fun stoppable(install: String): List<String> = listOf("/bin/bash", "-c", STOPPABLE, "install", install)
+
+    private const val STOPPABLE = """
+marks=${'$'}(mktemp -d) || exit
+touch "${'$'}marks/since"
+exec 3<&0
+set -m
+/bin/bash -c "set -o pipefail; ${'$'}1" </dev/null 3<&- &
+child=${'$'}!
+set +m
+{ while read -r -u 3 _; do :; done; touch "${'$'}marks/stopped"; kill -TERM -- -"${'$'}child" 2>/dev/null; } &
+watcher=${'$'}!
+exec 3<&-
+status=0
+wait "${'$'}child" || status=${'$'}?
+kill "${'$'}watcher" 2>/dev/null
+if [ -e "${'$'}marks/stopped" ]; then
+  status=0
+  downloads="${'$'}HOME/$DOWNLOADS_DIR"
+  find "${'$'}downloads" -maxdepth 1 -type f -newer "${'$'}marks/since" -delete 2>/dev/null
+  if [ -n "${'$'}(find "${'$'}downloads" -maxdepth 1 -type f -newer "${'$'}marks/since" 2>/dev/null)" ]; then
+    echo "Could not delete the partial download in ~/$DOWNLOADS_DIR"
+    status=1
+  fi
+fi
+rm -rf -- "${'$'}marks"
+exit "${'$'}status"
+"""
 
     val statusCommand: List<String> = listOf(
         "/bin/sh", "-c",

@@ -89,6 +89,8 @@ fun TerminalScreen(
     fontSize: Int,
     onFontSize: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** False on a page off screen: a tab change there does not take the keyboard. */
+    shown: Boolean = true,
 ) {
     val tabs by TerminalTabs.tabs.collectAsState()
     val selected by TerminalTabs.selected.collectAsState()
@@ -144,7 +146,7 @@ fun TerminalScreen(
                         terminal.setTextSize(spToPx(context, fontSize))
                         if (terminal.currentSession !== current.session) {
                             terminal.attachSession(current.session)
-                            terminal.requestFocus()
+                            if (shown) terminal.requestFocus()
                         }
                         terminal.onScreenUpdated()
                     },

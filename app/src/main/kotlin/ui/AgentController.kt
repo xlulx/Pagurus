@@ -58,7 +58,7 @@ class AgentController(
         work(AgentBusy.CHECKING) { }
     }
 
-    /** The install's own process, to stop it. */
+    /** The install's own process: it stops once its input closes. */
     @Volatile private var installing: Process? = null
 
     fun install() = work(AgentBusy.INSTALLING) {
@@ -75,13 +75,13 @@ class AgentController(
         val tracked = GuestShell { command ->
             shell.start(command).also {
                 installing = it
-                if (cancelled) it.destroy()
+                if (cancelled) it.stopInstaller()
             }
         }
         try {
             val exit = harness.install(tracked) { line -> state = state.copy(lastLine = line) }
             if (cancelled) {
-                harness.deleteDownloads(environment.installer.rootfsDir, home)
+                if (exit != 0) error("Stopping the install did not finish (exit $exit): ${state.lastLine ?: "no output"}")
                 return@work
             }
             if (exit != 0) error("The installer stopped (exit $exit): ${state.lastLine ?: "no output"}")
@@ -94,7 +94,11 @@ class AgentController(
     fun stopInstall() {
         if (state.busy != AgentBusy.INSTALLING) return
         cancelled = true
-        installing?.destroy()
+        installing?.stopInstaller()
+    }
+
+    private fun Process.stopInstaller() {
+        runCatching { outputStream.close() }
     }
 
     fun signIn() = work(AgentBusy.SIGNING_IN) {

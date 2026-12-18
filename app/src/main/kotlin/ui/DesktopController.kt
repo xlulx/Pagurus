@@ -304,7 +304,9 @@ class DesktopController(
     /** While Linux files change: what was read may be gone, so nothing is offered until it is read again. */
     fun forgetStatus() {
         revision++
-        if (workState == Work.REFRESH_PENDING) workState = Work.BUSY
+        // Linux work asks again once it ends; a read in flight is for what may be gone, so it no longer stays quiet.
+        if (workState == Work.REFRESH_PENDING || workState == Work.CHECKING) workState = Work.BUSY
+        queued = null
         pendingScale = null
         chosen = null
         installation = null
@@ -321,6 +323,8 @@ class DesktopController(
     }
 
     private suspend fun startScreen(standalone: Boolean, stops: Long) {
+        // Asked for before Linux changed: nothing of it applies to what is there now.
+        if (session.stops != stops) return
         if (session.run.value == DesktopRun.RUNNING) {
             if (awaitShell(stops)) show()
             return

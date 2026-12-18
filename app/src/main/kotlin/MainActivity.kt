@@ -136,7 +136,7 @@ private fun PagurusApp(settings: AppSettings) {
     }
 
     val chat = @Composable { modifier: Modifier -> AgentRoute(linux, agent, modifier) }
-    val terminal = @Composable { modifier: Modifier -> TerminalPane(linux, settings, { newTab() }, modifier) }
+    val terminal = @Composable { modifier: Modifier, shown: Boolean -> TerminalPane(linux, settings, { newTab() }, modifier, shown) }
     val desktopPane = @Composable { modifier: Modifier -> DesktopRoute(linux, desktop, modifier) }
     val settingsPane = @Composable { modifier: Modifier ->
         SettingsRoute(linux, agent, diagnostics, settings, BuildConfig.VERSION_NAME, NativeInfo.describe(), modifier)
@@ -183,7 +183,7 @@ private fun PagurusApp(settings: AppSettings) {
                 ) { page ->
                     val offScreen = Modifier.pagerPageFocus(pager, page)
                     when (pages[page]) {
-                        Destination.TERMINAL -> terminal(offScreen)
+                        Destination.TERMINAL -> terminal(offScreen, page == pager.currentPage)
                         Destination.DESKTOP -> desktopPane(offScreen)
                         Destination.CHAT -> chat(offScreen)
                         Destination.SETTINGS -> settingsPane(offScreen)

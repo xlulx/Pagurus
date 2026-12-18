@@ -392,6 +392,27 @@ class DesktopControllerTest {
     }
 
     @Test
+    fun `a status forgotten during a quiet read is read again when asked, and an open asked for before is dropped`() {
+        val desktop = controller()
+        desktop.refresh()
+        var once = true
+        reading = {
+            if (once) {
+                once = false
+                desktop.open()
+                desktop.forgetStatus()
+                assertTrue(desktop.state.busy)
+                desktop.refresh()
+            }
+        }
+        desktop.refresh()
+        assertEquals(List(3) { listOf("status") }, commands)
+        assertEquals(DesktopStatus.INSTALLED, desktop.state.status)
+        assertFalse(desktop.state.busy)
+        assertEquals(0, launches)
+    }
+
+    @Test
     fun `scale and reset run in Linux`() {
         val desktop = controller()
         desktop.scale(1.5f)

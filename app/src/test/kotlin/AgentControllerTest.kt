@@ -25,6 +25,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -81,9 +82,8 @@ class AgentControllerTest {
     }
 
     @Test
-    fun `an install can be stopped, and what it downloaded goes`() {
+    fun `an install stops once its input closes`() {
         val started = CountDownLatch(1)
-        val deleted = AtomicInteger()
         val harness = object : AgentHarness by ClaudeCode {
             override fun install(shell: GuestShell, onLine: (String) -> Unit): Int {
                 val process = shell.start(listOf("installer"))
@@ -92,15 +92,15 @@ class AgentControllerTest {
             }
 
             override fun downloadSize(arch: String): Long = 1_000
-
-            override fun deleteDownloads(rootfs: java.io.File, home: String) {
-                deleted.incrementAndGet()
-            }
         }
         val environment = LinuxController.get(RuntimeEnvironment.getApplication()).environment
+        val home = Files.createTempDirectory("home").toFile()
         val shell = GuestShell { command ->
-            if (command == listOf("installer")) ProcessBuilder("sleep", "30").start()
-            else ProcessBuilder("echo", "PAGURUS_AGENT_NOT_INSTALLED").start()
+            if (command == listOf("installer")) {
+                ProcessBuilder(ClaudeCode.stoppable("sleep 30")).apply { environment()["HOME"] = home.path }.start()
+            } else {
+                ProcessBuilder("echo", "PAGURUS_AGENT_NOT_INSTALLED").start()
+            }
         }
         val controller = AgentController(environment, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), harness, shell) {}
         controller.install()
@@ -110,6 +110,6 @@ class AgentControllerTest {
         controller.waitUntilIdle()
         assertNull(controller.state.busy)
         assertNull(controller.state.error)
-        assertEquals(1, deleted.get())
+        home.deleteRecursively()
     }
 }
