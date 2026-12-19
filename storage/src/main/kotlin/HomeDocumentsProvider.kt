@@ -1,11 +1,9 @@
 package io.github.xlulx.pagurus.storage
 
 import android.content.Context
-import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
-import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
@@ -14,15 +12,18 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
+import android.system.ErrnoException
+import android.system.Os
 import android.webkit.MimeTypeMap
+import io.github.xlulx.pagurus.runtime.FileIdentities
 import io.github.xlulx.pagurus.runtime.GuestUser
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
 import io.github.xlulx.pagurus.runtime.LinuxGate
+import io.github.xlulx.pagurus.runtime.NativeFileIdentities
 import io.github.xlulx.pagurus.runtime.RootfsInstaller
 import java.io.File
 import java.io.FileNotFoundException
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
+import java.io.IOException
 
 class HomeDocumentsProvider : DocumentsProvider() {
     override fun onCreate(): Boolean = true
@@ -44,10 +45,10 @@ class HomeDocumentsProvider : DocumentsProvider() {
 
     private fun addRoot(cursor: MatrixCursor, context: Context, installer: RootfsInstaller) {
         if (installer.installed() == null) return
-        val tree = tree(installer)
+        val id = documents(installer, identities).rootId ?: return
         cursor.newRow()
             .add(Root.COLUMN_ROOT_ID, ROOT_ID)
-            .add(Root.COLUMN_DOCUMENT_ID, tree.home)
+            .add(Root.COLUMN_DOCUMENT_ID, id)
             .add(Root.COLUMN_TITLE, context.applicationInfo.loadLabel(context.packageManager).toString())
             .add(Root.COLUMN_SUMMARY, context.getString(R.string.documents_root_summary))
             .add(Root.COLUMN_ICON, context.applicationInfo.icon)
@@ -57,29 +58,47 @@ class HomeDocumentsProvider : DocumentsProvider() {
 
     override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor {
         val cursor = MatrixCursor(projection ?: DOCUMENT_COLUMNS)
-        inLinux { tree ->
-            add(cursor, tree.entry(documentId) ?: throw FileNotFoundException(documentId), tree.home)
+        inLinux { documents ->
+            add(cursor, documents.entry(documentId) ?: throw FileNotFoundException(documentId), documents)
         }
         return cursor
     }
 
     override fun queryChildDocuments(parentDocumentId: String, projection: Array<out String>?, sortOrder: String?): Cursor {
         val cursor = MatrixCursor(projection ?: DOCUMENT_COLUMNS)
-        inLinux { tree -> tree.children(parentDocumentId).forEach { add(cursor, it, tree.home) } }
+        inLinux { documents -> documents.children(parentDocumentId).forEach { add(cursor, it, documents) } }
         cursor.setNotificationUri(requireContext().contentResolver, childrenUri(parentDocumentId))
         return cursor
     }
 
     override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
+        val flags = ParcelFileDescriptor.parseMode(mode)
         val use = enter()
-        try {
-            val file = tree().file(documentId)
+        val (documents, descriptor) = try {
+            val documents = documents()
+            val file = documents.file(documentId)
             if (file.isDirectory) throw FileNotFoundException("$documentId is a folder")
-            // In use until the other app closes it.
-            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode), closed) { use.close() }
+            // Only what is still the document is created or cut short. In use until the other app closes it.
+            documents to ParcelFileDescriptor.open(file, flags and CHECKED_FIRST.inv(), closed) { use.close() }
         } catch (e: Throwable) {
             use.close()
             throw e
+        }
+        try {
+            if (!documents.opens(documentId, descriptor.fd)) throw FileNotFoundException(documentId)
+            if (flags and ParcelFileDescriptor.MODE_TRUNCATE != 0) truncate(descriptor)
+            return descriptor
+        } catch (e: Throwable) {
+            descriptor.close()
+            throw e
+        }
+    }
+
+    private fun truncate(descriptor: ParcelFileDescriptor) {
+        try {
+            Os.ftruncate(descriptor.fileDescriptor, 0)
+        } catch (e: ErrnoException) {
+            throw IOException(e)
         }
     }
 
@@ -89,98 +108,24 @@ class HomeDocumentsProvider : DocumentsProvider() {
         return inLinux { it.create(parentDocumentId, name, directory) }.also { changed(parentDocumentId) }
     }
 
-    override fun renameDocument(documentId: String, displayName: String): String =
-        changing(documentId) { it.rename(documentId, displayName) }.also { changed(parentOf(documentId)) }
+    override fun renameDocument(documentId: String, displayName: String): String = inLinux { documents ->
+        documents.rename(documentId, displayName).also { changed(documents.parentOf(it)) }
+    }
 
     override fun moveDocument(documentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String =
-        changing(documentId) { it.move(documentId, targetParentDocumentId) }.also {
-            changed(sourceParentDocumentId)
-            changed(targetParentDocumentId)
-        }
-
-    override fun deleteDocument(documentId: String) {
-        changing(documentId) { it.delete(documentId) }
-        changed(parentOf(documentId))
-    }
-
-    /*
-     * Documents are named by their paths, so a grant that outlives its document reaches whatever comes to be there
-     * next. A change, finished or not, takes the grants of what it surely took away, looked at in the same use of
-     * Linux: those of what was below it now, found among the persisted ones; a document's own after the call, as
-     * Android first gives the caller a moved or renamed document with what the old one's grant allows. Changes run one
-     * at a time, each through to the end of its call, so none takes or leaves a grant another still counts on.
-     */
-    private fun <T> changing(id: String, change: (HomeTree) -> T): T {
-        val call = calls.get()
-        if (call == null) return changes.withLock { changingNow(id, null, change) }
-        if (!call.holdsChanges) {
-            changes.lock()
-            call.holdsChanges = true
-        }
-        return changingNow(id, call, change)
-    }
-
-    private fun <T> changingNow(id: String, call: Call?, change: (HomeTree) -> T): T {
-        var gone = false
-        var goneBelow = emptyList<Uri>()
-        try {
-            return inLinux { tree ->
-                val there = tree.has(id)
-                val below = grantedBelow(persistedGrants(), authority(requireContext()), id)
-                    .filter { (_, granted) -> tree.has(granted) }
-                try {
-                    change(tree)
-                } finally {
-                    gone = there && tree.lacks(id)
-                    goneBelow = below.filter { (_, granted) -> tree.lacks(granted) }.map { (uri, _) -> uri }
-                }
+        inLinux { documents ->
+            val source = documents.parentOf(documentId)
+            documents.move(documentId, targetParentDocumentId).also {
+                changed(source)
+                changed(targetParentDocumentId)
             }
-        } finally {
-            if (gone) {
-                if (call != null) call.gone += id else revokeOwn(id)
-            }
-            goneBelow.forEach(::revokeIfAble)
         }
-    }
 
-    private class Call {
-        val gone = mutableListOf<String>()
-        var holdsChanges = false
+    override fun deleteDocument(documentId: String) = inLinux { documents ->
+        val parent = documents.parentOf(documentId)
+        documents.delete(documentId)
+        changed(parent)
     }
-
-    private val changes = ReentrantLock()
-    private val calls = ThreadLocal<Call>()
-
-    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
-        val call = Call()
-        calls.set(call)
-        try {
-            return super.call(method, arg, extras)
-        } finally {
-            calls.remove()
-            call.gone.forEach(::revokeOwn)
-            if (call.holdsChanges) changes.unlock()
-        }
-    }
-
-    private fun revokeOwn(id: String) {
-        val authority = authority(requireContext())
-        revokeIfAble(DocumentsContract.buildDocumentUri(authority, id))
-        revokeIfAble(DocumentsContract.buildTreeDocumentUri(authority, id))
-    }
-
-    /** The change is done whatever this does, and the other grants still go. */
-    private fun revokeIfAble(uri: Uri) {
-        try {
-            revoke(uri)
-        } catch (_: RuntimeException) {
-        }
-    }
-
-    internal var persistedGrants: () -> List<Uri> = {
-        requireContext().contentResolver.outgoingPersistedUriPermissions.map { it.uri }
-    }
-    internal var revoke: (Uri) -> Unit = { requireContext().revokeUriPermission(it, ALL_ACCESS) }
 
     override fun removeDocument(documentId: String, parentDocumentId: String) = deleteDocument(documentId)
 
@@ -197,12 +142,12 @@ class HomeDocumentsProvider : DocumentsProvider() {
         throw FileNotFoundException(e.message)
     }
 
-    private fun <T> inLinux(block: (HomeTree) -> T): T = enter().use { block(tree()) }
+    private fun <T> inLinux(block: (HomeDocuments) -> T): T = enter().use { block(documents()) }
 
-    private fun add(cursor: MatrixCursor, entry: HomeTree.Entry, home: String) {
+    private fun add(cursor: MatrixCursor, entry: HomeTree.Entry, documents: HomeDocuments) {
         val changeable = Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_RENAME or Document.FLAG_SUPPORTS_MOVE
         val flags = when {
-            entry.id == home -> Document.FLAG_DIR_SUPPORTS_CREATE
+            documents.isRoot(entry.id) -> Document.FLAG_DIR_SUPPORTS_CREATE
             entry.isDirectory -> Document.FLAG_DIR_SUPPORTS_CREATE or changeable
             else -> Document.FLAG_SUPPORTS_WRITE or changeable
         }
@@ -215,26 +160,25 @@ class HomeDocumentsProvider : DocumentsProvider() {
             .add(Document.COLUMN_FLAGS, flags)
     }
 
-    private fun tree(): HomeTree {
+    internal var identities: FileIdentities = NativeFileIdentities
+
+    private fun documents(): HomeDocuments {
         val installer = installer(requireContext())
         if (installer.installed() == null) throw FileNotFoundException("Linux is not installed")
-        return tree(installer)
+        return documents(installer, identities)
     }
 
-    private fun tree(installer: RootfsInstaller) =
-        HomeTree(installer.rootfsDir, GuestUser.of(installer.rootfsDir).home)
-
-    private fun changed(parentId: String) {
-        requireContext().contentResolver.notifyChange(childrenUri(parentId), null)
+    private fun changed(parentId: String?) {
+        if (parentId != null) requireContext().contentResolver.notifyChange(childrenUri(parentId), null)
     }
 
     private fun childrenUri(parentId: String): Uri =
         DocumentsContract.buildChildDocumentsUri(authority(requireContext()), parentId)
 
-    private fun parentOf(id: String) = id.substringBeforeLast('/')
-
     companion object {
         private const val ROOT_ID = "home"
+
+        private const val CHECKED_FIRST = ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE
 
         private val ROOT_COLUMNS = arrayOf(
             Root.COLUMN_ROOT_ID, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_TITLE, Root.COLUMN_SUMMARY, Root.COLUMN_ICON,
@@ -248,25 +192,17 @@ class HomeDocumentsProvider : DocumentsProvider() {
 
         fun authority(context: Context) = "${context.packageName}.documents"
 
-        private const val ALL_ACCESS = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-
-        /** Of [uris], those of [authority]'s documents or trees below [id], with the document each grants. */
-        private fun grantedBelow(uris: List<Uri>, authority: String, id: String): List<Pair<Uri, String>> =
-            uris.filter { it.authority == authority }.mapNotNull { uri ->
-                val granted = runCatching {
-                    if (DocumentsContract.isTreeUri(uri)) DocumentsContract.getTreeDocumentId(uri) else DocumentsContract.getDocumentId(uri)
-                }.getOrNull()
-                if (granted != null && granted.startsWith("$id/")) uri to granted else null
-            }
-
         /** The file behind one of these documents, for maintenance, which the provider itself refuses; else null. */
-        fun fileOf(context: Context, uri: Uri): File? {
+        fun fileOf(context: Context, uri: Uri, identities: FileIdentities = NativeFileIdentities): File? {
             if (uri.authority != authority(context)) return null
             val id = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull() ?: return null
             val installer = installer(context)
             if (installer.installed() == null) throw FileNotFoundException("Linux is not installed")
-            return HomeTree(installer.rootfsDir, GuestUser.of(installer.rootfsDir).home).file(id)
+            return documents(installer, identities).file(id)
         }
+
+        private fun documents(installer: RootfsInstaller, identities: FileIdentities) =
+            HomeDocuments(HomeTree(installer.rootfsDir, GuestUser.of(installer.rootfsDir).home), identities)
 
         fun rootsChanged(context: Context) {
             context.contentResolver.notifyChange(DocumentsContract.buildRootsUri(authority(context)), null)
