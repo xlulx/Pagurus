@@ -26,7 +26,7 @@ done
 FAKES = {
     "uname": "echo aarch64",
     "curl": 'while [ $# -gt 0 ]; do [ "$1" = -o ] && : > "$2"; shift; done',
-    "sha256sum": 'case " $* " in *" -c "*) cat > /dev/null ;; *) for f; do echo "0  $f"; done ;; esac',
+    "sha256sum": 'cat > /dev/null; echo "5ad  -"',
     "dpkg-deb": 'mkdir -p "$3/usr/share/keyrings" && : > "$3/usr/share/keyrings/debian-archive-keyring.pgp"',
     "gpg": "true",
     "xz": 'cat "$4"',
@@ -54,7 +54,7 @@ class RootfsBuildTest(unittest.TestCase):
     def build(self, out, version, **env):
         env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", LOG=str(self.log),
                    TARGET=str(self.root / "target"), **env)
-        return subprocess.run(["bash", str(SCRIPT), str(out), version], cwd=self.root, env=env,
+        return subprocess.run(["bash", str(SCRIPT), str(out), version], cwd=self.root, env=env, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=60)
 
     def test_builds_into_any_output_path_without_putting_it_in_hooks(self):
@@ -64,7 +64,7 @@ class RootfsBuildTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("base-files 13\n", (out / "pagurus-rootfs-7.packages.txt").read_text())
         self.assertTrue((out / "pagurus-rootfs-7.tar.xz").exists())
-        self.assertIn("pagurus-rootfs-7.tar.xz", (out / "pagurus-rootfs-7.tar.xz.sha256").read_text())
+        self.assertEqual("5ad  pagurus-rootfs-7.tar.xz\n", (out / "pagurus-rootfs-7.tar.xz.sha256").read_text())
         self.assertNotIn("it's", self.log.with_suffix(".args").read_text())
         self.assertEqual("/bin/sh /tmp/setup.sh 7\n", self.log.with_suffix(".chroot").read_text())
         self.assertFalse((self.root / "pwned").exists())
@@ -77,6 +77,15 @@ class RootfsBuildTest(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertTrue((self.root / "out" / "pagurus-rootfs-7.tar.xz.sha256").exists())
         self.assertEqual([], list((elsewhere / "out").iterdir()))
+
+    def test_builds_into_an_output_path_through_a_link_and_up(self):
+        (self.root / "real" / "child").mkdir(parents=True)
+        (self.root / "out").mkdir()
+        (self.root / "link").symlink_to(self.root / "real" / "child")
+        result = self.build("link/../out", "7")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertTrue((self.root / "real" / "out" / "pagurus-rootfs-7.tar.xz.sha256").exists())
 
     def test_rejects_a_version_that_is_not_a_plain_word(self):
         for version in ["1'; touch pwned; '", "1 2", "-1", "1/2", "1$(id)"]:

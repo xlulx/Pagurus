@@ -15,8 +15,6 @@
 set -euo pipefail
 
 out=${1:?usage: build.sh OUTDIR VERSION}
-# Absolute, so that cd cannot take it from CDPATH; realpath would drop trailing line breaks.
-[[ $out == /* ]] || out=$PWD/$out
 version=${2:?usage: build.sh OUTDIR VERSION}
 here=$(dirname -- "$0")
 
@@ -83,5 +81,6 @@ mmdebstrap \
 
 cp -- "$work/packages.txt" "$out/$name.packages.txt"
 xz -T0 -9 -c "$tar" > "$out/$name.tar.xz"
-(cd -- "$out" && sha256sum "$name.tar.xz" > "$name.tar.xz.sha256")
+sum=$(sha256sum < "$out/$name.tar.xz")
+printf '%s  %s\n' "${sum%% *}" "$name.tar.xz" > "$out/$name.tar.xz.sha256"
 ls -l -- "$out"
