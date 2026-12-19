@@ -38,11 +38,13 @@ class HomeTree(private val rootfs: File, val home: String) {
 
     fun file(id: String): File = resolved(id)
 
-    /** Whether something, a broken link too, is at [id]. */
-    fun has(id: String): Boolean {
-        val file = resolve(names(id) ?: return false, followLast = false) ?: return false
-        return exists(file)
-    }
+    /** Whether something, a broken link too, is surely at [id]. */
+    fun has(id: String): Boolean = at(id)?.let { exists(it) } == true
+
+    /** Whether nothing is surely at [id]: not when it cannot be looked at. */
+    fun lacks(id: String): Boolean = at(id)?.let { Files.notExists(it.toPath(), LinkOption.NOFOLLOW_LINKS) } == true
+
+    private fun at(id: String): File? = resolve(names(id) ?: return null, followLast = false)
 
     fun isChild(parentId: String, id: String): Boolean =
         names(parentId) != null && names(id) != null && id.startsWith("$parentId/")

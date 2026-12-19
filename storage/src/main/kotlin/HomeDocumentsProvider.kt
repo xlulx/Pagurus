@@ -88,45 +88,47 @@ class HomeDocumentsProvider : DocumentsProvider() {
     }
 
     override fun renameDocument(documentId: String, displayName: String): String =
-        changing(documentId) { inLinux { it.rename(documentId, displayName) } }.also { changed(parentOf(documentId)) }
+        changing(documentId) { it.rename(documentId, displayName) }.also { changed(parentOf(documentId)) }
 
     override fun moveDocument(documentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String =
-        changing(documentId) { inLinux { it.move(documentId, targetParentDocumentId) } }.also {
+        changing(documentId) { it.move(documentId, targetParentDocumentId) }.also {
             changed(sourceParentDocumentId)
             changed(targetParentDocumentId)
         }
 
     override fun deleteDocument(documentId: String) {
-        changing(documentId) { inLinux { it.delete(documentId) } }
+        changing(documentId) { it.delete(documentId) }
         changed(parentOf(documentId))
     }
 
     /*
      * Documents are named by their paths, so a grant that outlives its document reaches whatever comes to be there
-     * next. After a change, finished or not, the grants of what is no longer there go: a document's own after the call,
-     * as Android first gives the caller a moved or renamed document with what the old one's grant allows; those of what
-     * was below it now, found among the persisted ones.
+     * next. A change, finished or not, takes the grants of what it surely took away, looked at in the same use of
+     * Linux: a document's own after the call, as Android first gives the caller a moved or renamed document with what
+     * the old one's grant allows; those of what was below it now, found among the persisted ones.
      */
-
-    private fun <T> changing(id: String, change: () -> T): T = try {
-        change()
-    } finally {
-        forget(id)
-    }
-
-    private fun forget(id: String) {
-        val below = grantedBelow(persistedGrants(), authority(requireContext()), id)
-        val (gone, goneBelow) = try {
-            inLinux { tree -> !tree.has(id) to below.filter { (_, granted) -> !tree.has(granted) } }
-        } catch (_: FileNotFoundException) {
-            // Linux files are being replaced, so nothing was changed here.
-            return
+    private fun <T> changing(id: String, change: (HomeTree) -> T): T {
+        var gone = false
+        var goneBelow = emptyList<Uri>()
+        try {
+            return inLinux { tree ->
+                val there = tree.has(id)
+                val below = grantedBelow(persistedGrants(), authority(requireContext()), id)
+                    .filter { (_, granted) -> tree.has(granted) }
+                try {
+                    change(tree)
+                } finally {
+                    gone = there && tree.lacks(id)
+                    goneBelow = below.filter { (_, granted) -> tree.lacks(granted) }.map { (uri, _) -> uri }
+                }
+            }
+        } finally {
+            if (gone) {
+                val pending = afterCall.get()
+                if (pending != null) pending.add(id) else revokeOwn(id)
+            }
+            goneBelow.forEach(revoke)
         }
-        if (gone) {
-            val pending = afterCall.get()
-            if (pending != null) pending.add(id) else revokeOwn(id)
-        }
-        goneBelow.forEach { (uri, _) -> revoke(uri) }
     }
 
     private val afterCall = ThreadLocal<MutableList<String>>()
