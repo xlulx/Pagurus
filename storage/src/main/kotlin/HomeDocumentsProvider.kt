@@ -21,6 +21,8 @@ import io.github.xlulx.pagurus.runtime.LinuxGate
 import io.github.xlulx.pagurus.runtime.RootfsInstaller
 import java.io.File
 import java.io.FileNotFoundException
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 class HomeDocumentsProvider : DocumentsProvider() {
     override fun onCreate(): Boolean = true
@@ -105,12 +107,20 @@ class HomeDocumentsProvider : DocumentsProvider() {
      * Documents are named by their paths, so a grant that outlives its document reaches whatever comes to be there
      * next. A change, finished or not, takes the grants of what it surely took away, looked at in the same use of
      * Linux: those of what was below it now, found among the persisted ones; a document's own after the call, as
-     * Android first gives the caller a moved or renamed document with what the old one's grant allows. Until then that
-     * document is being handed over, and no other change takes its grants.
+     * Android first gives the caller a moved or renamed document with what the old one's grant allows. Changes run one
+     * at a time, each through to the end of its call, so none takes or leaves a grant another still counts on.
      */
     private fun <T> changing(id: String, change: (HomeTree) -> T): T {
-        val call = afterCall.get()
-        if (call != null) handingOver.hold(id)
+        val call = calls.get()
+        if (call == null) return changes.withLock { changingNow(id, null, change) }
+        if (!call.holdsChanges) {
+            changes.lock()
+            call.holdsChanges = true
+        }
+        return changingNow(id, call, change)
+    }
+
+    private fun <T> changingNow(id: String, call: Call?, change: (HomeTree) -> T): T {
         var gone = false
         var goneBelow = emptyList<Uri>()
         try {
@@ -122,50 +132,35 @@ class HomeDocumentsProvider : DocumentsProvider() {
                     change(tree)
                 } finally {
                     gone = there && tree.lacks(id)
-                    goneBelow = below.filter { (_, granted) -> !handingOver.holds(granted) && tree.lacks(granted) }
-                        .map { (uri, _) -> uri }
+                    goneBelow = below.filter { (_, granted) -> tree.lacks(granted) }.map { (uri, _) -> uri }
                 }
             }
         } finally {
-            when {
-                call == null -> if (gone) revokeOwn(id)
-                gone -> call.add(id)
-                else -> handingOver.release(id)
+            if (gone) {
+                if (call != null) call.gone += id else revokeOwn(id)
             }
             goneBelow.forEach(::revokeIfAble)
         }
     }
 
-    private val afterCall = ThreadLocal<MutableList<String>>()
-    private val handingOver = Holds()
+    private class Call {
+        val gone = mutableListOf<String>()
+        var holdsChanges = false
+    }
+
+    private val changes = ReentrantLock()
+    private val calls = ThreadLocal<Call>()
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
-        val gone = mutableListOf<String>()
-        afterCall.set(gone)
+        val call = Call()
+        calls.set(call)
         try {
             return super.call(method, arg, extras)
         } finally {
-            afterCall.remove()
-            for (id in gone) {
-                revokeOwn(id)
-                handingOver.release(id)
-            }
+            calls.remove()
+            call.gone.forEach(::revokeOwn)
+            if (call.holdsChanges) changes.unlock()
         }
-    }
-
-    private class Holds {
-        private val counts = HashMap<String, Int>()
-
-        @Synchronized fun hold(id: String) {
-            counts[id] = (counts[id] ?: 0) + 1
-        }
-
-        @Synchronized fun release(id: String) {
-            val left = (counts[id] ?: return) - 1
-            if (left == 0) counts.remove(id) else counts[id] = left
-        }
-
-        @Synchronized fun holds(id: String) = id in counts
     }
 
     private fun revokeOwn(id: String) {

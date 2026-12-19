@@ -30,6 +30,8 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
@@ -225,6 +227,50 @@ class HomeDocumentsProviderTest {
 
         assertFalse(File(base, "rootfs/home/pagurus/src").exists())
         assertEquals(3, revoked.size)
+    }
+
+    @Test
+    fun `a change waits for one that another app's call is still handing over`() {
+        install(user = true)
+        val authority = HomeDocumentsProvider.authority(context)
+        fun document(id: String) = DocumentsContract.buildDocumentUri(authority, id)
+        val moved = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "src")
+        val target = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "new")
+        val other = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "other")
+        val handingOver = CountDownLatch(1)
+        val handedOver = CountDownLatch(1)
+        val revoked = Collections.synchronizedList(mutableListOf<Uri>())
+        provider.revoke = {
+            if (it == document(moved)) {
+                handingOver.countDown()
+                handedOver.await()
+            }
+            revoked += it
+        }
+        val first = thread {
+            provider.call(
+                "android:moveDocument",
+                null,
+                Bundle().apply {
+                    putParcelable("uri", document(moved))
+                    putParcelable("parentUri", document("/home/pagurus"))
+                    putParcelable("android.content.extra.TARGET_URI", document(target))
+                },
+            )
+        }
+        handingOver.await()
+        val second = thread { provider.deleteDocument(other) }
+
+        second.join(300)
+        assertTrue(second.isAlive)
+        assertTrue(File(base, "rootfs/home/pagurus/other").exists())
+        handedOver.countDown()
+        first.join()
+        second.join()
+
+        assertFalse(File(base, "rootfs/home/pagurus/other").exists())
+        assertEquals(document(moved), revoked.first())
+        assertEquals(document(other), revoked[2])
     }
 
     @Test
