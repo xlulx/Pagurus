@@ -8,6 +8,7 @@ import java.nio.file.AccessDeniedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 
 /**
@@ -99,14 +100,14 @@ class HomeTree(private val rootfs: File, val home: String) {
         if (exists(to)) throw FileAlreadyExistsException("$targetParentId/$name")
         val meta = metaFile(from)
         val record = metaFile(to)
-        if (record.name.toByteArray().size > MAX_NAME_BYTES) {
-            if (exists(meta)) throw IOException("$name is too long to keep the owner and mode of ${from.name}")
-        } else {
-            // Nothing has that name, so its record is left from something gone without it.
-            Files.deleteIfExists(record.toPath())
-        }
+        val recordFits = record.name.toByteArray().size <= MAX_NAME_BYTES
+        if (!recordFits && exists(meta)) throw IOException("$name is too long to keep the owner and mode of ${from.name}")
         Files.move(from.toPath(), to.toPath())
-        if (exists(meta)) Files.move(meta.toPath(), record.toPath())
+        // The name is this entry's only now: a record there before was left from something gone without it.
+        when {
+            exists(meta) -> Files.move(meta.toPath(), record.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            recordFits -> Files.deleteIfExists(record.toPath())
+        }
         return "$targetParentId/$name"
     }
 

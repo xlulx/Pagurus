@@ -180,6 +180,16 @@ class HomeTreeTest {
     }
 
     @Test
+    fun `a move that finds its name taken leaves the record of what took it`() {
+        write(File(home, "a"), "a")
+        write(File(home, "dir/a"), "other")
+        write(File(home, "dir/.proot-meta-file.a"), "other's")
+
+        assertThrows(FileAlreadyExistsException::class.java) { tree.move("/home/pagurus/a", "/home/pagurus/dir") }
+        assertEquals("other's", File(home, "dir/.proot-meta-file.a").readText())
+    }
+
+    @Test
     fun `takes a name too long for a fake-root record only when it has none to keep`() {
         val long = "x".repeat(250)
         write(File(home, "a"), "a")
