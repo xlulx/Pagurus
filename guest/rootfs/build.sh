@@ -15,6 +15,8 @@
 set -euo pipefail
 
 out=${1:?usage: build.sh OUTDIR VERSION}
+# A relative path from here, never from CDPATH, nor taken for an option.
+[[ $out == /* ]] || out=./$out
 version=${2:?usage: build.sh OUTDIR VERSION}
 here=$(dirname -- "$0")
 
@@ -79,8 +81,17 @@ mmdebstrap \
   "deb $mirror $suite-updates main" \
   "deb $security $suite-security main"
 
-cp -- "$work/packages.txt" "$out/$name.packages.txt"
-xz -T0 -9 -c "$tar" > "$out/$name.tar.xz"
-sum=$(sha256sum < "$out/$name.tar.xz")
-printf '%s  %s\n' "${sum%% *}" "$name.tar.xz" > "$out/$name.tar.xz.sha256"
-ls -l -- "$out"
+mv "$work/packages.txt" "$work/$name.packages.txt"
+xz -T0 -9 -c "$tar" > "$work/$name.tar.xz"
+rm -f "$tar"
+sum=$(sha256sum < "$work/$name.tar.xz")
+printf '%s  %s\n' "${sum%% *}" "$name.tar.xz" > "$work/$name.tar.xz.sha256"
+
+# All into the one directory the path leads to now, the checksum last: it marks a whole set.
+(
+  cd -P -- "$out"
+  for file in "$name.packages.txt" "$name.tar.xz" "$name.tar.xz.sha256"; do
+    mv -T -- "$work/$file" "$file"
+  done
+  ls -l
+)

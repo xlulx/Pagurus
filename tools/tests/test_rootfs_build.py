@@ -29,7 +29,7 @@ FAKES = {
     "sha256sum": 'cat > /dev/null; echo "5ad  -"',
     "dpkg-deb": 'mkdir -p "$3/usr/share/keyrings" && : > "$3/usr/share/keyrings/debian-archive-keyring.pgp"',
     "gpg": "true",
-    "xz": 'cat "$4"',
+    "xz": 'cat "$4"; if [ -n "${RETARGET:-}" ]; then ln -sfn "$RETARGET" "$LINK"; fi',
     "mmdebstrap": MMDEBSTRAP,
     "chroot": 'shift; if [ "$1" = dpkg-query ]; then echo "base-files 13"; else echo "$*" >> "$LOG.chroot"; fi',
 }
@@ -86,6 +86,29 @@ class RootfsBuildTest(unittest.TestCase):
 
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertTrue((self.root / "real" / "out" / "pagurus-rootfs-7.tar.xz.sha256").exists())
+
+    def test_puts_the_whole_set_where_the_output_path_leads_at_the_end(self):
+        first = self.root / "first"
+        second = self.root / "second"
+        first.mkdir()
+        second.mkdir()
+        link = self.root / "link"
+        link.symlink_to(first)
+        result = self.build(link, "7", RETARGET=str(second), LINK=str(link))
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([], list(first.iterdir()))
+        self.assertEqual(["pagurus-rootfs-7.packages.txt", "pagurus-rootfs-7.tar.xz", "pagurus-rootfs-7.tar.xz.sha256"],
+                         sorted(p.name for p in second.iterdir()))
+
+    def test_fails_rather_than_put_a_file_inside_a_directory_of_its_name(self):
+        out = self.root / "out"
+        (out / "pagurus-rootfs-7.packages.txt").mkdir(parents=True)
+        result = self.build(out, "7")
+
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual([], list((out / "pagurus-rootfs-7.packages.txt").iterdir()))
+        self.assertFalse((out / "pagurus-rootfs-7.tar.xz.sha256").exists())
 
     def test_rejects_a_version_that_is_not_a_plain_word(self):
         for version in ["1'; touch pwned; '", "1 2", "-1", "1/2", "1$(id)"]:
