@@ -176,6 +176,17 @@ class HomeTreeTest {
     }
 
     @Test
+    fun `a fake-root record left at a name goes before an entry without one takes the name`() {
+        write(File(home, "a"), "a")
+        write(File(home, ".proot-meta-file.b"), "stale")
+
+        tree.rename("/home/pagurus/a", "b")
+
+        assertFalse(File(home, ".proot-meta-file.b").exists())
+        assertEquals("a", File(home, "b").readText())
+    }
+
+    @Test
     fun `an entry moves even when what is left at its record's name cannot be replaced`() {
         write(File(home, "a"), "a")
         write(File(home, "b"), "b")

@@ -8,15 +8,14 @@ import java.nio.file.AccessDeniedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 
 /**
- * A document's id is its guest path. Links are resolved as the guest sees them, never by the host: one leading outside
- * [rootfs] would reach the app's private files. proot's own files (link2symlink's and fake root's) are not shown.
+ * An entry is named by its guest path. Links are resolved as the guest sees them, never by the host: one leading
+ * outside [rootfs] would reach the app's private files. proot's own files (link2symlink's and fake root's) are not shown.
  */
 class HomeTree(private val rootfs: File, val home: String) {
-    class Entry(
+    data class Entry(
         val id: String,
         val name: String,
         val isDirectory: Boolean,
@@ -38,21 +37,6 @@ class HomeTree(private val rootfs: File, val home: String) {
     }
 
     fun file(id: String): File = resolved(id)
-
-    /** Whether something, a broken link too, is surely at [id]. */
-    fun has(id: String): Boolean = at(id)?.let { exists(it) } == true
-
-    /** Whether nothing is surely at [id]: not when it cannot be looked at. */
-    fun lacks(id: String): Boolean = at(id)?.let { Files.notExists(it.toPath(), LinkOption.NOFOLLOW_LINKS) } == true
-
-    /** Null when it cannot be found out, as when a link on the way changes meanwhile. */
-    private fun at(id: String): File? = try {
-        resolve(names(id) ?: return null, followLast = false)
-    } catch (_: IOException) {
-        null
-    } catch (_: SecurityException) {
-        null
-    }
 
     fun isChild(parentId: String, id: String): Boolean =
         names(parentId) != null && names(id) != null && id.startsWith("$parentId/")
@@ -111,14 +95,11 @@ class HomeTree(private val rootfs: File, val home: String) {
         if (hasRecord && record.name.toByteArray().size > MAX_NAME_BYTES) {
             throw IOException("$name is too long to keep the owner and mode of ${from.name}")
         }
+        // One left by something gone without it would give the entry its owner and mode.
+        quietly { Files.deleteIfExists(record.toPath()) }
         Files.move(from.toPath(), to.toPath())
-        if (hasRecord) {
-            // Over one left there by something gone without it. The entry has moved whatever happens here.
-            try {
-                Files.move(meta.toPath(), record.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            } catch (_: IOException) {
-            }
-        }
+        // Never over one that came meanwhile. The entry has moved whatever happens here.
+        if (hasRecord) quietly { Files.move(meta.toPath(), record.toPath()) }
         return "$targetParentId/$name"
     }
 
@@ -207,6 +188,13 @@ class HomeTree(private val rootfs: File, val home: String) {
     private fun metaFile(file: File) = File(file.parentFile, META_PREFIX + file.name)
 
     private fun exists(file: File) = Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+
+    private fun quietly(block: () -> Unit) {
+        try {
+            block()
+        } catch (_: IOException) {
+        }
+    }
 
     companion object {
         private const val META_PREFIX = ".proot-meta-file."
