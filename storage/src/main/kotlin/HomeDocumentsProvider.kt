@@ -127,7 +127,7 @@ class HomeDocumentsProvider : DocumentsProvider() {
                 val pending = afterCall.get()
                 if (pending != null) pending.add(id) else revokeOwn(id)
             }
-            goneBelow.forEach(revoke)
+            goneBelow.forEach(::revokeIfAble)
         }
     }
 
@@ -146,8 +146,16 @@ class HomeDocumentsProvider : DocumentsProvider() {
 
     private fun revokeOwn(id: String) {
         val authority = authority(requireContext())
-        revoke(DocumentsContract.buildDocumentUri(authority, id))
-        revoke(DocumentsContract.buildTreeDocumentUri(authority, id))
+        revokeIfAble(DocumentsContract.buildDocumentUri(authority, id))
+        revokeIfAble(DocumentsContract.buildTreeDocumentUri(authority, id))
+    }
+
+    /** The change is done whatever this does, and the other grants still go. */
+    private fun revokeIfAble(uri: Uri) {
+        try {
+            revoke(uri)
+        } catch (_: RuntimeException) {
+        }
     }
 
     internal var persistedGrants: () -> List<Uri> = {

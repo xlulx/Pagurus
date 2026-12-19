@@ -209,6 +209,25 @@ class HomeDocumentsProviderTest {
     }
 
     @Test
+    fun `a grant that will not go stops neither the change nor the other grants`() {
+        install(user = true)
+        val authority = HomeDocumentsProvider.authority(context)
+        val folder = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "src")
+        val kept = provider.createDocument(folder, "text/plain", "notes")
+        provider.persistedGrants = { listOf(DocumentsContract.buildDocumentUri(authority, kept)) }
+        val revoked = mutableListOf<Uri>()
+        provider.revoke = {
+            revoked += it
+            throw SecurityException("no")
+        }
+
+        provider.deleteDocument(folder)
+
+        assertFalse(File(base, "rootfs/home/pagurus/src").exists())
+        assertEquals(3, revoked.size)
+    }
+
+    @Test
     fun `grants go even when Linux files start being replaced during the change`() {
         install(user = true)
         val authority = HomeDocumentsProvider.authority(context)
