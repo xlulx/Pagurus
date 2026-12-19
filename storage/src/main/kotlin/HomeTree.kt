@@ -45,7 +45,14 @@ class HomeTree(private val rootfs: File, val home: String) {
     /** Whether nothing is surely at [id]: not when it cannot be looked at. */
     fun lacks(id: String): Boolean = at(id)?.let { Files.notExists(it.toPath(), LinkOption.NOFOLLOW_LINKS) } == true
 
-    private fun at(id: String): File? = resolve(names(id) ?: return null, followLast = false)
+    /** Null when it cannot be found out, as when a link on the way changes meanwhile. */
+    private fun at(id: String): File? = try {
+        resolve(names(id) ?: return null, followLast = false)
+    } catch (_: IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
 
     fun isChild(parentId: String, id: String): Boolean =
         names(parentId) != null && names(id) != null && id.startsWith("$parentId/")
@@ -100,13 +107,17 @@ class HomeTree(private val rootfs: File, val home: String) {
         if (exists(to)) throw FileAlreadyExistsException("$targetParentId/$name")
         val meta = metaFile(from)
         val record = metaFile(to)
-        val recordFits = record.name.toByteArray().size <= MAX_NAME_BYTES
-        if (!recordFits && exists(meta)) throw IOException("$name is too long to keep the owner and mode of ${from.name}")
+        val hasRecord = exists(meta)
+        if (hasRecord && record.name.toByteArray().size > MAX_NAME_BYTES) {
+            throw IOException("$name is too long to keep the owner and mode of ${from.name}")
+        }
         Files.move(from.toPath(), to.toPath())
-        // The name is this entry's only now: a record there before was left from something gone without it.
-        when {
-            exists(meta) -> Files.move(meta.toPath(), record.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            recordFits -> Files.deleteIfExists(record.toPath())
+        if (hasRecord) {
+            // Over one left there by something gone without it. The entry has moved whatever happens here.
+            try {
+                Files.move(meta.toPath(), record.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: IOException) {
+            }
         }
         return "$targetParentId/$name"
     }

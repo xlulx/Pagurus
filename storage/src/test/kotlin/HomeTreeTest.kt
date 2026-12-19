@@ -165,18 +165,27 @@ class HomeTreeTest {
     }
 
     @Test
-    fun `a moved entry never takes a fake-root record left at its new name`() {
+    fun `a moved entry's fake-root record replaces one left at its new name`() {
+        write(File(home, "b"), "b")
+        write(File(home, ".proot-meta-file.b"), "meta")
+        write(File(home, "dir/.proot-meta-file.b"), "stale")
+
+        tree.move("/home/pagurus/b", "/home/pagurus/dir")
+
+        assertEquals("meta", File(home, "dir/.proot-meta-file.b").readText())
+    }
+
+    @Test
+    fun `an entry moves even when what is left at its record's name cannot be replaced`() {
         write(File(home, "a"), "a")
         write(File(home, "b"), "b")
         write(File(home, ".proot-meta-file.b"), "meta")
-        write(File(home, "dir/.proot-meta-file.a"), "stale")
-        write(File(home, "dir/.proot-meta-file.b"), "stale")
+        write(File(home, "dir/.proot-meta-file.a/stuck"), "")
+        write(File(home, "dir/.proot-meta-file.b/stuck"), "")
 
-        tree.move("/home/pagurus/a", "/home/pagurus/dir")
-        tree.move("/home/pagurus/b", "/home/pagurus/dir")
-
-        assertFalse(File(home, "dir/.proot-meta-file.a").exists())
-        assertEquals("meta", File(home, "dir/.proot-meta-file.b").readText())
+        assertEquals("/home/pagurus/dir/a", tree.move("/home/pagurus/a", "/home/pagurus/dir"))
+        assertEquals("/home/pagurus/dir/b", tree.move("/home/pagurus/b", "/home/pagurus/dir"))
+        assertEquals("b", File(home, "dir/b").readText())
     }
 
     @Test
