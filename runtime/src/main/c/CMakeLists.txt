@@ -12,4 +12,4 @@ add_compile_options(-Wall -Wextra -Werror)
 # NDK r28+ already defaults to it; it is set here so it stays explicit.
 add_link_options(-Wl,-z,max-page-size=16384)
 
-add_library(pagurus SHARED native_info.c)
+add_library(pagurus SHARED native_info.c file_identity.c)
