@@ -14,9 +14,17 @@
 # binfmt_misc for arm64 (arch-test arm64 says "ok"). Run as root.
 set -euo pipefail
 
-out=$(realpath -m "${1:?usage: build.sh OUTDIR VERSION}")
+out=${1:?usage: build.sh OUTDIR VERSION}
+# A relative path from here, never from CDPATH, nor taken for an option.
+[[ $out == /* ]] || out=./$out
 version=${2:?usage: build.sh OUTDIR VERSION}
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(dirname -- "$0")
+
+# The version also names files and is passed to setup.sh in a hook.
+if ! [[ $version =~ ^[0-9A-Za-z][0-9A-Za-z.+~_-]*$ ]]; then
+  echo "VERSION may only have letters, digits and . + ~ _ - (got: $version)" >&2
+  exit 1
+fi
 
 suite=trixie
 mirror=https://deb.debian.org/debian
@@ -32,10 +40,11 @@ if [[ $(uname -m) != aarch64 ]] && ! arch-test arm64 >/dev/null 2>&1; then
   exit 1
 fi
 
-work=$(mktemp -d)
+# Hooks are shell words: they name only files in here, a path of plain characters.
+work=$(mktemp -d /tmp/pagurus-rootfs.XXXXXXXXXX)
 mkdir -m 700 "$work/gnupg"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$out"
+mkdir -p -- "$out"
 
 curl -fsSL --retry 5 --retry-all-errors -o "$work/$keyring_deb" "$mirror/pool/main/d/debian-archive-keyring/$keyring_deb"
 echo "$keyring_sha256  $work/$keyring_deb" | sha256sum -c - >/dev/null
@@ -50,7 +59,9 @@ chmod 0755 "$work"
 chmod 0644 "$work/debian-archive-keyring.gpg"
 keyring_args=(--keyring="$work/debian-archive-keyring.gpg")
 
-packages=$(grep -v -E '^\s*(#|$)' "$here/packages.txt" | tr '\n' ',' | sed 's/,$//')
+cp -a -- "$here/overlay" "$work/overlay"
+cp -- "$here/setup.sh" "$work/setup.sh"
+packages=$(grep -v -E '^\s*(#|$)' -- "$here/packages.txt" | tr '\n' ',' | sed 's/,$//')
 name=pagurus-rootfs-$version
 tar=$work/$name.tar
 
@@ -60,16 +71,27 @@ mmdebstrap \
   --components=main \
   --include="$packages" \
   "${keyring_args[@]}" \
-  --customize-hook="sync-in '$here/overlay' /" \
-  --customize-hook="copy-in '$here/setup.sh' /tmp" \
-  --customize-hook='chroot "$1" /bin/sh /tmp/setup.sh '"'$version'" \
+  --customize-hook="sync-in $work/overlay /" \
+  --customize-hook="copy-in $work/setup.sh /tmp" \
+  --customize-hook="chroot \"\$1\" /bin/sh /tmp/setup.sh '$version'" \
   --customize-hook='rm -f "$1/tmp/setup.sh"' \
-  --customize-hook="chroot \"\$1\" dpkg-query -W -f '\${Package} \${Version}\n' > '$out/$name.packages.txt'" \
+  --customize-hook="chroot \"\$1\" dpkg-query -W -f '\${Package} \${Version}\n' > $work/packages.txt" \
   "$suite" "$tar" \
   "deb $mirror $suite main" \
   "deb $mirror $suite-updates main" \
   "deb $security $suite-security main"
 
-xz -T0 -9 -c "$tar" > "$out/$name.tar.xz"
-(cd "$out" && sha256sum "$name.tar.xz" > "$name.tar.xz.sha256")
-ls -l "$out"
+mv "$work/packages.txt" "$work/$name.packages.txt"
+xz -T0 -9 -c "$tar" > "$work/$name.tar.xz"
+rm -f "$tar"
+sum=$(sha256sum < "$work/$name.tar.xz")
+printf '%s  %s\n' "${sum%% *}" "$name.tar.xz" > "$work/$name.tar.xz.sha256"
+
+# All into the one directory the path leads to now, the checksum last: it marks a whole set.
+(
+  cd -P -- "$out"
+  for file in "$name.packages.txt" "$name.tar.xz" "$name.tar.xz.sha256"; do
+    mv -T -- "$work/$file" "$file"
+  done
+  ls -l
+)

@@ -3,6 +3,8 @@ package io.github.xlulx.pagurus.storage
 import android.Manifest
 import android.content.Context
 import android.content.pm.ProviderInfo
+import android.net.Uri
+import android.os.Bundle
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
@@ -27,6 +29,8 @@ import org.robolectric.Shadows.shadowOf
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.nio.file.FileAlreadyExistsException
+import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
 class HomeDocumentsProviderTest {
@@ -42,6 +46,7 @@ class HomeDocumentsProviderTest {
                     writePermission = Manifest.permission.MANAGE_DOCUMENTS
                 },
             ).get()
+            .apply { persistedGrants = { emptyList() } }
     }
     private val base by lazy { LinuxEnvironment.baseDir(context) }
 
@@ -120,6 +125,132 @@ class HomeDocumentsProviderTest {
         provider.deleteDocument(file)
         assertFalse(File(base, "rootfs/home/pagurus/src/notes.txt").exists())
         assertTrue(provider.isChildDocument("/home/pagurus", script))
+    }
+
+    @Test
+    fun `grants go with a document that moved or went away, and with what was below it`() {
+        install(user = true)
+        val authority = HomeDocumentsProvider.authority(context)
+        fun document(id: String) = DocumentsContract.buildDocumentUri(authority, id)
+        fun tree(id: String) = DocumentsContract.buildTreeDocumentUri(authority, id)
+        fun folder(name: String) = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, name).also {
+            provider.createDocument(it, "text/plain", "notes")
+            provider.createDocument(it, Document.MIME_TYPE_DIR, "app")
+        }
+        val below = document("/home/pagurus/src/notes.txt")
+        val treeBelow = tree("/home/pagurus/src/app")
+        provider.persistedGrants = {
+            listOf(
+                below,
+                treeBelow,
+                document("/home/pagurus/srcs/notes.txt"),
+                tree("/home/pagurus"),
+                DocumentsContract.buildDocumentUri("other.documents", "/home/pagurus/src/notes.txt"),
+            )
+        }
+        val revoked = mutableListOf<Uri>()
+        provider.revoke = { revoked += it }
+        val target = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "old")
+        folder("srcs")
+
+        val renamed = folder("src")
+        provider.renameDocument(renamed, "lib")
+        assertEquals(listOf(document(renamed), tree(renamed), below, treeBelow), revoked)
+
+        revoked.clear()
+        val moved = folder("src")
+        provider.moveDocument(moved, "/home/pagurus", target)
+        assertEquals(listOf(document(moved), tree(moved), below, treeBelow), revoked)
+
+        revoked.clear()
+        val movedByOthers = folder("src")
+        val elsewhere = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "new")
+        // As other apps move it: Android gives the caller the moved document from the old one's grant after
+        // moveDocument returns, so that grant goes only after the call. A rename goes the same way.
+        provider.call(
+            "android:moveDocument",
+            null,
+            Bundle().apply {
+                putParcelable("uri", document(movedByOthers))
+                putParcelable("parentUri", document("/home/pagurus"))
+                putParcelable("android.content.extra.TARGET_URI", document(elsewhere))
+            },
+        )
+        assertTrue(File(base, "rootfs/home/pagurus/new/src").isDirectory)
+        assertEquals(listOf(below, treeBelow, document(movedByOthers), tree(movedByOthers)), revoked)
+
+        revoked.clear()
+        provider.deleteDocument(target)
+        assertEquals(listOf(document(target), tree(target)), revoked)
+    }
+
+    @Test
+    fun `grants go with what a change took away, finished or not, and only that`() {
+        install(user = true)
+        val authority = HomeDocumentsProvider.authority(context)
+        fun document(id: String) = DocumentsContract.buildDocumentUri(authority, id)
+        val folder = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "src")
+        val kept = provider.createDocument(folder, "text/plain", "notes")
+        provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "taken")
+        // A fake-root record that cannot go, once the folder has.
+        File(base, "rootfs/home/pagurus/.proot-meta-file.src/stuck").apply { parentFile!!.mkdirs() }.writeText("")
+        // Already gone before any change here.
+        val missing = document("$folder/missing.txt")
+        provider.persistedGrants = { listOf(document(kept), missing) }
+        val revoked = mutableListOf<Uri>()
+        provider.revoke = { revoked += it }
+
+        assertThrows(FileAlreadyExistsException::class.java) { provider.renameDocument(folder, "taken") }
+        assertEquals(emptyList<Uri>(), revoked)
+
+        assertThrows(IOException::class.java) { provider.deleteDocument(folder) }
+        assertFalse(File(base, "rootfs/home/pagurus/src").exists())
+        assertEquals(listOf(document(folder), DocumentsContract.buildTreeDocumentUri(authority, folder), document(kept)), revoked)
+    }
+
+    @Test
+    fun `a grant that will not go stops neither the change nor the other grants`() {
+        install(user = true)
+        val authority = HomeDocumentsProvider.authority(context)
+        val folder = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "src")
+        val kept = provider.createDocument(folder, "text/plain", "notes")
+        provider.persistedGrants = { listOf(DocumentsContract.buildDocumentUri(authority, kept)) }
+        val revoked = mutableListOf<Uri>()
+        provider.revoke = {
+            revoked += it
+            throw SecurityException("no")
+        }
+
+        provider.deleteDocument(folder)
+
+        assertFalse(File(base, "rootfs/home/pagurus/src").exists())
+        assertEquals(3, revoked.size)
+    }
+
+    @Test
+    fun `grants go even when Linux files start being replaced during the change`() {
+        install(user = true)
+        val authority = HomeDocumentsProvider.authority(context)
+        val folder = provider.createDocument("/home/pagurus", Document.MIME_TYPE_DIR, "src")
+        val kept = provider.createDocument(folder, "text/plain", "notes")
+        var maintenance: LinuxGate.Maintenance? = null
+        var waiting: Thread? = null
+        provider.persistedGrants = {
+            // Closes the gate while the change holds it; the maintenance waits for the change to end.
+            waiting = thread { maintenance = LinuxGate.shared.maintain(timeoutMs = 10_000) }
+            while (!LinuxGate.shared.busy) Thread.sleep(1)
+            listOf(DocumentsContract.buildDocumentUri(authority, kept))
+        }
+        val revoked = mutableListOf<Uri>()
+        provider.revoke = { revoked += it }
+
+        try {
+            provider.deleteDocument(folder)
+        } finally {
+            waiting?.join()
+            maintenance?.close()
+        }
+        assertEquals(3, revoked.size)
     }
 
     @Test

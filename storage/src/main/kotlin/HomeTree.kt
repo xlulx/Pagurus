@@ -8,6 +8,7 @@ import java.nio.file.AccessDeniedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 
 /**
@@ -37,6 +38,14 @@ class HomeTree(private val rootfs: File, val home: String) {
     }
 
     fun file(id: String): File = resolved(id)
+
+    /** Whether something, a broken link too, is surely at [id]. */
+    fun has(id: String): Boolean = at(id)?.let { exists(it) } == true
+
+    /** Whether nothing is surely at [id]: not when it cannot be looked at. */
+    fun lacks(id: String): Boolean = at(id)?.let { Files.notExists(it.toPath(), LinkOption.NOFOLLOW_LINKS) } == true
+
+    private fun at(id: String): File? = resolve(names(id) ?: return null, followLast = false)
 
     fun isChild(parentId: String, id: String): Boolean =
         names(parentId) != null && names(id) != null && id.startsWith("$parentId/")
@@ -89,9 +98,16 @@ class HomeTree(private val rootfs: File, val home: String) {
         if (!dir.isDirectory) throw FileNotFoundException("$targetParentId is not a folder")
         val to = File(dir, name)
         if (exists(to)) throw FileAlreadyExistsException("$targetParentId/$name")
-        Files.move(from.toPath(), to.toPath())
         val meta = metaFile(from)
-        if (exists(meta)) Files.move(meta.toPath(), metaFile(to).toPath())
+        val record = metaFile(to)
+        val recordFits = record.name.toByteArray().size <= MAX_NAME_BYTES
+        if (!recordFits && exists(meta)) throw IOException("$name is too long to keep the owner and mode of ${from.name}")
+        Files.move(from.toPath(), to.toPath())
+        // The name is this entry's only now: a record there before was left from something gone without it.
+        when {
+            exists(meta) -> Files.move(meta.toPath(), record.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            recordFits -> Files.deleteIfExists(record.toPath())
+        }
         return "$targetParentId/$name"
     }
 

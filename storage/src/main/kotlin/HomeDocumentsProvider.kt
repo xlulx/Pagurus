@@ -1,9 +1,11 @@
 package io.github.xlulx.pagurus.storage
 
 import android.content.Context
+import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
@@ -86,18 +88,104 @@ class HomeDocumentsProvider : DocumentsProvider() {
     }
 
     override fun renameDocument(documentId: String, displayName: String): String =
-        inLinux { it.rename(documentId, displayName) }.also { changed(parentOf(documentId)) }
+        changing(documentId) { it.rename(documentId, displayName) }.also { changed(parentOf(documentId)) }
 
     override fun moveDocument(documentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String =
-        inLinux { it.move(documentId, targetParentDocumentId) }.also {
+        changing(documentId) { it.move(documentId, targetParentDocumentId) }.also {
             changed(sourceParentDocumentId)
             changed(targetParentDocumentId)
         }
 
     override fun deleteDocument(documentId: String) {
-        inLinux { it.delete(documentId) }
+        changing(documentId) { it.delete(documentId) }
         changed(parentOf(documentId))
     }
+
+    /*
+     * Documents are named by their paths, so a grant that outlives its document reaches whatever comes to be there
+     * next. A change, finished or not, takes the grants of what it surely took away, looked at in the same use of
+     * Linux: those of what was below it now, found among the persisted ones; a document's own after the call, as
+     * Android first gives the caller a moved or renamed document with what the old one's grant allows. Until then that
+     * document is being handed over, and no other change takes its grants.
+     */
+    private fun <T> changing(id: String, change: (HomeTree) -> T): T {
+        val call = afterCall.get()
+        if (call != null) handingOver.hold(id)
+        var gone = false
+        var goneBelow = emptyList<Uri>()
+        try {
+            return inLinux { tree ->
+                val there = tree.has(id)
+                val below = grantedBelow(persistedGrants(), authority(requireContext()), id)
+                    .filter { (_, granted) -> tree.has(granted) }
+                try {
+                    change(tree)
+                } finally {
+                    gone = there && tree.lacks(id)
+                    goneBelow = below.filter { (_, granted) -> !handingOver.holds(granted) && tree.lacks(granted) }
+                        .map { (uri, _) -> uri }
+                }
+            }
+        } finally {
+            when {
+                call == null -> if (gone) revokeOwn(id)
+                gone -> call.add(id)
+                else -> handingOver.release(id)
+            }
+            goneBelow.forEach(::revokeIfAble)
+        }
+    }
+
+    private val afterCall = ThreadLocal<MutableList<String>>()
+    private val handingOver = Holds()
+
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        val gone = mutableListOf<String>()
+        afterCall.set(gone)
+        try {
+            return super.call(method, arg, extras)
+        } finally {
+            afterCall.remove()
+            for (id in gone) {
+                revokeOwn(id)
+                handingOver.release(id)
+            }
+        }
+    }
+
+    private class Holds {
+        private val counts = HashMap<String, Int>()
+
+        @Synchronized fun hold(id: String) {
+            counts[id] = (counts[id] ?: 0) + 1
+        }
+
+        @Synchronized fun release(id: String) {
+            val left = (counts[id] ?: return) - 1
+            if (left == 0) counts.remove(id) else counts[id] = left
+        }
+
+        @Synchronized fun holds(id: String) = id in counts
+    }
+
+    private fun revokeOwn(id: String) {
+        val authority = authority(requireContext())
+        revokeIfAble(DocumentsContract.buildDocumentUri(authority, id))
+        revokeIfAble(DocumentsContract.buildTreeDocumentUri(authority, id))
+    }
+
+    /** The change is done whatever this does, and the other grants still go. */
+    private fun revokeIfAble(uri: Uri) {
+        try {
+            revoke(uri)
+        } catch (_: RuntimeException) {
+        }
+    }
+
+    internal var persistedGrants: () -> List<Uri> = {
+        requireContext().contentResolver.outgoingPersistedUriPermissions.map { it.uri }
+    }
+    internal var revoke: (Uri) -> Unit = { requireContext().revokeUriPermission(it, ALL_ACCESS) }
 
     override fun removeDocument(documentId: String, parentDocumentId: String) = deleteDocument(documentId)
 
@@ -164,6 +252,17 @@ class HomeDocumentsProvider : DocumentsProvider() {
         )
 
         fun authority(context: Context) = "${context.packageName}.documents"
+
+        private const val ALL_ACCESS = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+
+        /** Of [uris], those of [authority]'s documents or trees below [id], with the document each grants. */
+        private fun grantedBelow(uris: List<Uri>, authority: String, id: String): List<Pair<Uri, String>> =
+            uris.filter { it.authority == authority }.mapNotNull { uri ->
+                val granted = runCatching {
+                    if (DocumentsContract.isTreeUri(uri)) DocumentsContract.getTreeDocumentId(uri) else DocumentsContract.getDocumentId(uri)
+                }.getOrNull()
+                if (granted != null && granted.startsWith("$id/")) uri to granted else null
+            }
 
         /** The file behind one of these documents, for maintenance, which the provider itself refuses; else null. */
         fun fileOf(context: Context, uri: Uri): File? {
