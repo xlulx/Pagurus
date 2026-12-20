@@ -164,6 +164,92 @@ class HomeTreeTest {
         assertTrue(Files.isSymbolicLink(File(home, "l").toPath()))
     }
 
+    @Test
+    fun `a moved entry's fake-root record replaces one left at its new name`() {
+        write(File(home, "b"), "b")
+        write(File(home, ".proot-meta-file.b"), "meta")
+        write(File(home, "dir/.proot-meta-file.b"), "stale")
+
+        tree.move("/home/pagurus/b", "/home/pagurus/dir")
+
+        assertEquals("meta", File(home, "dir/.proot-meta-file.b").readText())
+    }
+
+    @Test
+    fun `a fake-root record left at a name goes once an entry without one takes the name`() {
+        write(File(home, "a"), "a")
+        write(File(home, ".proot-meta-file.b"), "stale")
+
+        tree.rename("/home/pagurus/a", "b")
+
+        assertFalse(File(home, ".proot-meta-file.b").exists())
+        assertEquals("a", File(home, "b").readText())
+    }
+
+    @Test
+    fun `a move is refused, with nothing changed, when a folder is at its fake-root record's name`() {
+        write(File(home, "a"), "a")
+        write(File(home, "b"), "b")
+        write(File(home, ".proot-meta-file.b"), "meta")
+        write(File(home, "dir/.proot-meta-file.a/stuck"), "")
+        write(File(home, "dir/.proot-meta-file.b/stuck"), "")
+
+        assertThrows(IOException::class.java) { tree.move("/home/pagurus/a", "/home/pagurus/dir") }
+        assertThrows(IOException::class.java) { tree.move("/home/pagurus/b", "/home/pagurus/dir") }
+        assertEquals("a", File(home, "a").readText())
+        assertEquals("b", File(home, "b").readText())
+        assertEquals("meta", File(home, ".proot-meta-file.b").readText())
+        assertFalse(File(home, "dir/a").exists())
+    }
+
+    @Test
+    fun `a link moves only where it shows the same file`() {
+        write(File(home, "src/notes"), "src")
+        write(File(home, "dst/notes"), "dst")
+        File(home, "other").mkdirs()
+        link(File(home, "src/near"), "notes")
+        link(File(home, "src/far"), "../src/notes")
+        link(File(home, "src/abs"), "/home/pagurus/src/notes")
+
+        assertThrows(IOException::class.java) { tree.move("/home/pagurus/src/near", "/home/pagurus/dst") }
+        assertTrue(Files.isSymbolicLink(File(home, "src/near").toPath()))
+        assertEquals("src", tree.file(tree.move("/home/pagurus/src/far", "/home/pagurus/dst")).readText())
+        assertEquals("src", tree.file(tree.move("/home/pagurus/src/abs", "/home/pagurus/other")).readText())
+        assertEquals("src", tree.file(tree.rename("/home/pagurus/src/near", "close")).readText())
+    }
+
+    @Test
+    fun `a link is not moved where what it shows goes through itself`() {
+        write(File(home, "src/src/link"), "file")
+        link(File(home, "src/link"), "src/link")
+
+        assertThrows(IOException::class.java) { tree.move("/home/pagurus/src/link", "/home/pagurus") }
+        assertTrue(Files.isSymbolicLink(File(home, "src/link").toPath()))
+    }
+
+    @Test
+    fun `a move that finds its name taken leaves the record of what took it`() {
+        write(File(home, "a"), "a")
+        write(File(home, "dir/a"), "other")
+        write(File(home, "dir/.proot-meta-file.a"), "other's")
+
+        assertThrows(FileAlreadyExistsException::class.java) { tree.move("/home/pagurus/a", "/home/pagurus/dir") }
+        assertEquals("other's", File(home, "dir/.proot-meta-file.a").readText())
+    }
+
+    @Test
+    fun `takes a name too long for a fake-root record only when it has none to keep`() {
+        val long = "x".repeat(250)
+        write(File(home, "a"), "a")
+        write(File(home, "b"), "b")
+        write(File(home, ".proot-meta-file.b"), "meta")
+
+        assertEquals("/home/pagurus/$long", tree.rename("/home/pagurus/a", long))
+        assertThrows(IOException::class.java) { tree.rename("/home/pagurus/b", "y".repeat(250)) }
+        assertEquals("b", File(home, "b").readText())
+        assertEquals("meta", File(home, ".proot-meta-file.b").readText())
+    }
+
     @Test(expected = FileAlreadyExistsException::class)
     fun `rename never replaces`() {
         write(File(home, "a"), "a")

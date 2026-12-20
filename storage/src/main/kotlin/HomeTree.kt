@@ -8,14 +8,15 @@ import java.nio.file.AccessDeniedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 
 /**
- * A document's id is its guest path. Links are resolved as the guest sees them, never by the host: one leading outside
- * [rootfs] would reach the app's private files. proot's own files (link2symlink's and fake root's) are not shown.
+ * An entry is named by its guest path. Links are resolved as the guest sees them, never by the host: one leading
+ * outside [rootfs] would reach the app's private files. proot's own files (link2symlink's and fake root's) are not shown.
  */
 class HomeTree(private val rootfs: File, val home: String) {
-    class Entry(
+    data class Entry(
         val id: String,
         val name: String,
         val isDirectory: Boolean,
@@ -85,14 +86,47 @@ class HomeTree(private val rootfs: File, val home: String) {
     private fun moveTo(id: String, targetParentId: String, name: String): String {
         val from = location(id)
         if (!exists(from)) throw FileNotFoundException(id)
+        val targetNames = names(targetParentId) ?: throw FileNotFoundException(targetParentId)
         val dir = resolved(targetParentId)
         if (!dir.isDirectory) throw FileNotFoundException("$targetParentId is not a folder")
         val to = File(dir, name)
         if (exists(to)) throw FileAlreadyExistsException("$targetParentId/$name")
-        Files.move(from.toPath(), to.toPath())
+        if (Files.isSymbolicLink(from.toPath()) && shownAt(targetNames, from, to) != resolved(id)) {
+            throw IOException("${from.name} would show another file in $targetParentId")
+        }
+        // Refused before anything changes when the record could not follow. None can be at a name too long for one.
+        // Only the record there now is the entry's: one that comes at the old name later is another entry's.
         val meta = metaFile(from)
-        if (exists(meta)) Files.move(meta.toPath(), metaFile(to).toPath())
+        val hasRecord = exists(meta)
+        val record = metaFile(to)
+        val recordFits = record.name.toByteArray().size <= MAX_NAME_BYTES
+        if (hasRecord && !recordFits) {
+            throw IOException("$name is too long to keep the owner and mode of ${from.name}")
+        }
+        if (Files.isDirectory(record.toPath(), LinkOption.NOFOLLOW_LINKS)) throw IOException("${record.name} is in the way")
+        Files.move(from.toPath(), to.toPath())
+        // The name is the entry's now, and so is the record at it: one left by something gone is replaced or goes.
+        try {
+            if (hasRecord) {
+                Files.move(meta.toPath(), record.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            } else if (recordFits) {
+                Files.deleteIfExists(record.toPath())
+            }
+        } catch (e: IOException) {
+            throw IOException("${to.name} moved, but its owner and mode in Linux did not follow", e)
+        }
         return "$targetParentId/$name"
+    }
+
+    /**
+     * What the link [link] would show as [to], in the folder named by [dirNames]; null when that goes through the link
+     * at either place, as it is at neither before and after the move.
+     */
+    private fun shownAt(dirNames: List<String>, link: File, to: File): File? {
+        val target = guestTarget(Files.readSymbolicLink(link.toPath()).toString())
+        val avoid = setOf(link, to)
+        if (target.startsWith("/")) return resolve(target.split('/'), followLast = true, from = emptyList(), avoid = avoid)
+        return resolve(dirNames + target.split('/'), followLast = true, avoid = avoid)
     }
 
     private fun parentOf(id: String): String {
@@ -118,8 +152,13 @@ class HomeTree(private val rootfs: File, val home: String) {
         return names.takeIf { it.all { name -> validName(name) } }
     }
 
-    private fun resolve(names: List<String>, followLast: Boolean): File? {
-        val pending = ArrayDeque(home.split('/') + names)
+    private fun resolve(
+        names: List<String>,
+        followLast: Boolean,
+        from: List<String> = home.split('/'),
+        avoid: Set<File> = emptySet(),
+    ): File? {
+        val pending = ArrayDeque(from + names)
         val done = ArrayList<String>()
         var links = 0
         while (pending.isNotEmpty()) {
@@ -132,6 +171,7 @@ class HomeTree(private val rootfs: File, val home: String) {
                 }
             }
             val host = File(rootfs, (done + name).joinToString("/"))
+            if (host in avoid) return null
             // Links expand in front of the remaining names, so the last name is always [names]' own.
             if ((pending.isNotEmpty() || followLast) && Files.isSymbolicLink(host.toPath())) {
                 if (++links > MAX_LINKS) return null
