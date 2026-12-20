@@ -2,14 +2,17 @@ package io.github.xlulx.pagurus.runtime
 
 import java.io.File
 
-/** An inode is reused by later files; with its generation it names one file. Unreadable files have generation 0. */
+/** An inode is reused by later files; with its generation it names one file. */
 data class FileIdentity(val inode: Long, val generation: Long)
 
 interface FileIdentities {
-    /** Of the entry at [file], not through a link there; null for a link or what cannot be looked at. */
+    /**
+     * Of the file or folder at [file], not through a link there. Null for anything else, and for what cannot be
+     * opened for reading, as its generation cannot be read then.
+     */
     fun of(file: File): FileIdentity?
 
-    /** Of the file open as [fd]. */
+    /** Of the file or folder open as [fd]. */
     fun of(fd: Int): FileIdentity?
 }
 

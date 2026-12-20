@@ -9,7 +9,10 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
 
-/** Inodes as the host gives them, with generations a test moves on, as when a later file takes an inode. */
+/**
+ * Inodes as the host gives them, with generations a test moves on, as when a later file takes an inode. Only files and
+ * folders, as on a device.
+ */
 class FakeIdentities : FileIdentities {
     private val generations = mutableMapOf<Long, Long>()
 
@@ -30,8 +33,12 @@ class FakeIdentities : FileIdentities {
     override fun of(fd: Int): FileIdentity? = identity(Paths.get("/proc/self/fd/$fd"))
 
     private fun identity(path: Path, vararg options: LinkOption): FileIdentity? = try {
-        val inode = inode(path, *options)
-        FileIdentity(inode, generations[inode] ?: 0)
+        if (!Files.isRegularFile(path, *options) && !Files.isDirectory(path, *options)) {
+            null
+        } else {
+            val inode = inode(path, *options)
+            FileIdentity(inode, generations[inode] ?: 0)
+        }
     } catch (_: IOException) {
         null
     }

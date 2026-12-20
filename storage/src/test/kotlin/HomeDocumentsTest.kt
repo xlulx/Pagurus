@@ -99,7 +99,17 @@ class HomeDocumentsTest {
             assertNull(id, documents.entry(id))
             assertThrows(id, FileNotFoundException::class.java) { documents.file(id) }
         }
-        assertNull(documents.entry("${inode(home)}.0:/home/pagurus/../pagurus/notes.txt"))
+        assertNull(documents.entry("$inode.0:/home/pagurus/../pagurus/notes.txt"))
+    }
+
+    @Test
+    fun `only files and folders are documents`() {
+        write(File(home, "notes.txt"), "hello")
+        val pipe = File(home, "pipe")
+        assertEquals(0, ProcessBuilder("mkfifo", pipe.path).start().waitFor())
+
+        assertEquals(listOf("notes.txt"), documents.children(root).map { it.name })
+        assertNull(documents.entry("${inode(pipe)}.0:/home/pagurus/pipe"))
     }
 
     @Test
