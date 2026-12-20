@@ -219,6 +219,15 @@ class HomeTreeTest {
     }
 
     @Test
+    fun `a link is not moved where what it shows goes through itself`() {
+        write(File(home, "src/src/link"), "file")
+        link(File(home, "src/link"), "src/link")
+
+        assertThrows(IOException::class.java) { tree.move("/home/pagurus/src/link", "/home/pagurus") }
+        assertTrue(Files.isSymbolicLink(File(home, "src/link").toPath()))
+    }
+
+    @Test
     fun `a move that finds its name taken leaves the record of what took it`() {
         write(File(home, "a"), "a")
         write(File(home, "dir/a"), "other")
