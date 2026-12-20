@@ -176,7 +176,7 @@ class HomeTreeTest {
     }
 
     @Test
-    fun `a fake-root record left at a name goes before an entry without one takes the name`() {
+    fun `a fake-root record left at a name goes once an entry without one takes the name`() {
         write(File(home, "a"), "a")
         write(File(home, ".proot-meta-file.b"), "stale")
 
@@ -187,16 +187,35 @@ class HomeTreeTest {
     }
 
     @Test
-    fun `an entry moves even when what is left at its record's name cannot be replaced`() {
+    fun `a move is refused, with nothing changed, when a folder is at its fake-root record's name`() {
         write(File(home, "a"), "a")
         write(File(home, "b"), "b")
         write(File(home, ".proot-meta-file.b"), "meta")
         write(File(home, "dir/.proot-meta-file.a/stuck"), "")
         write(File(home, "dir/.proot-meta-file.b/stuck"), "")
 
-        assertEquals("/home/pagurus/dir/a", tree.move("/home/pagurus/a", "/home/pagurus/dir"))
-        assertEquals("/home/pagurus/dir/b", tree.move("/home/pagurus/b", "/home/pagurus/dir"))
-        assertEquals("b", File(home, "dir/b").readText())
+        assertThrows(IOException::class.java) { tree.move("/home/pagurus/a", "/home/pagurus/dir") }
+        assertThrows(IOException::class.java) { tree.move("/home/pagurus/b", "/home/pagurus/dir") }
+        assertEquals("a", File(home, "a").readText())
+        assertEquals("b", File(home, "b").readText())
+        assertEquals("meta", File(home, ".proot-meta-file.b").readText())
+        assertFalse(File(home, "dir/a").exists())
+    }
+
+    @Test
+    fun `a link moves only where it shows the same file`() {
+        write(File(home, "src/notes"), "src")
+        write(File(home, "dst/notes"), "dst")
+        File(home, "other").mkdirs()
+        link(File(home, "src/near"), "notes")
+        link(File(home, "src/far"), "../src/notes")
+        link(File(home, "src/abs"), "/home/pagurus/src/notes")
+
+        assertThrows(IOException::class.java) { tree.move("/home/pagurus/src/near", "/home/pagurus/dst") }
+        assertTrue(Files.isSymbolicLink(File(home, "src/near").toPath()))
+        assertEquals("src", tree.file(tree.move("/home/pagurus/src/far", "/home/pagurus/dst")).readText())
+        assertEquals("src", tree.file(tree.move("/home/pagurus/src/abs", "/home/pagurus/other")).readText())
+        assertEquals("src", tree.file(tree.rename("/home/pagurus/src/near", "close")).readText())
     }
 
     @Test

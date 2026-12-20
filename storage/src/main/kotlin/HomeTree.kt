@@ -8,6 +8,7 @@ import java.nio.file.AccessDeniedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 
 /**
@@ -85,22 +86,41 @@ class HomeTree(private val rootfs: File, val home: String) {
     private fun moveTo(id: String, targetParentId: String, name: String): String {
         val from = location(id)
         if (!exists(from)) throw FileNotFoundException(id)
+        val targetNames = names(targetParentId) ?: throw FileNotFoundException(targetParentId)
         val dir = resolved(targetParentId)
         if (!dir.isDirectory) throw FileNotFoundException("$targetParentId is not a folder")
         val to = File(dir, name)
         if (exists(to)) throw FileAlreadyExistsException("$targetParentId/$name")
-        val meta = metaFile(from)
+        if (Files.isSymbolicLink(from.toPath()) && shownAt(targetNames, from) != resolved(id)) {
+            throw IOException("${from.name} would show another file in $targetParentId")
+        }
+        // Refused before anything changes when the record could not follow. None can be at a name too long for one.
         val record = metaFile(to)
-        val hasRecord = exists(meta)
-        if (hasRecord && record.name.toByteArray().size > MAX_NAME_BYTES) {
+        val recordFits = record.name.toByteArray().size <= MAX_NAME_BYTES
+        if (exists(metaFile(from)) && !recordFits) {
             throw IOException("$name is too long to keep the owner and mode of ${from.name}")
         }
-        // One left by something gone without it would give the entry its owner and mode.
-        quietly { Files.deleteIfExists(record.toPath()) }
+        if (Files.isDirectory(record.toPath(), LinkOption.NOFOLLOW_LINKS)) throw IOException("${record.name} is in the way")
         Files.move(from.toPath(), to.toPath())
-        // Never over one that came meanwhile. The entry has moved whatever happens here.
-        if (hasRecord) quietly { Files.move(meta.toPath(), record.toPath()) }
+        // The name is the entry's now, and so is the record at it: one left by something gone is replaced or goes.
+        val meta = metaFile(from)
+        try {
+            if (exists(meta)) {
+                Files.move(meta.toPath(), record.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            } else if (recordFits) {
+                Files.deleteIfExists(record.toPath())
+            }
+        } catch (e: IOException) {
+            throw IOException("${to.name} moved, but its owner and mode in Linux did not follow", e)
+        }
         return "$targetParentId/$name"
+    }
+
+    /** What the link [link] would show in the folder named by [dirNames]. */
+    private fun shownAt(dirNames: List<String>, link: File): File? {
+        val target = guestTarget(Files.readSymbolicLink(link.toPath()).toString())
+        if (target.startsWith("/")) return resolve(target.split('/'), followLast = true, from = emptyList())
+        return resolve(dirNames + target.split('/'), followLast = true)
     }
 
     private fun parentOf(id: String): String {
@@ -126,8 +146,8 @@ class HomeTree(private val rootfs: File, val home: String) {
         return names.takeIf { it.all { name -> validName(name) } }
     }
 
-    private fun resolve(names: List<String>, followLast: Boolean): File? {
-        val pending = ArrayDeque(home.split('/') + names)
+    private fun resolve(names: List<String>, followLast: Boolean, from: List<String> = home.split('/')): File? {
+        val pending = ArrayDeque(from + names)
         val done = ArrayList<String>()
         var links = 0
         while (pending.isNotEmpty()) {
@@ -188,13 +208,6 @@ class HomeTree(private val rootfs: File, val home: String) {
     private fun metaFile(file: File) = File(file.parentFile, META_PREFIX + file.name)
 
     private fun exists(file: File) = Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
-
-    private fun quietly(block: () -> Unit) {
-        try {
-            block()
-        } catch (_: IOException) {
-        }
-    }
 
     companion object {
         private const val META_PREFIX = ".proot-meta-file."
