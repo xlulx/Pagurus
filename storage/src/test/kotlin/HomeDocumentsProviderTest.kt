@@ -132,6 +132,23 @@ class HomeDocumentsProviderTest {
     }
 
     @Test
+    fun `a folder is told of a change that failed half way`() {
+        install(user = true)
+        val home = rootId()
+        val folder = provider.createDocument(home, Document.MIME_TYPE_DIR, "src")
+        // A fake-root record that cannot go, once the folder has.
+        File(base, "rootfs/home/pagurus/.proot-meta-file.src/stuck").apply { parentFile!!.mkdirs() }.writeText("")
+        val resolver = shadowOf(context.contentResolver)
+        resolver.notifiedUris.clear()
+
+        assertThrows(IOException::class.java) { provider.deleteDocument(folder) }
+
+        assertFalse(File(base, "rootfs/home/pagurus/src").exists())
+        val children = DocumentsContract.buildChildDocumentsUri(HomeDocumentsProvider.authority(context), home)
+        assertEquals(listOf(children), resolver.notifiedUris.map { it.uri })
+    }
+
+    @Test
     fun `documents named by path alone, as before, are not found`() {
         install(user = true)
         File(base, "rootfs/home/pagurus/notes.txt").writeText("hello")

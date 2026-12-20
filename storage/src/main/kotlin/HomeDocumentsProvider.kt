@@ -108,14 +108,23 @@ class HomeDocumentsProvider : DocumentsProvider() {
         return inLinux { it.create(parentDocumentId, name, directory) }.also { changed(parentDocumentId) }
     }
 
+    // Folders are told of a change that failed too, as it may have changed them half way.
+
     override fun renameDocument(documentId: String, displayName: String): String = inLinux { documents ->
-        documents.rename(documentId, displayName).also { changed(documents.parentOf(it)) }
+        val parent = documents.parentOf(documentId)
+        try {
+            documents.rename(documentId, displayName)
+        } finally {
+            changed(parent)
+        }
     }
 
     override fun moveDocument(documentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String =
         inLinux { documents ->
             val source = documents.parentOf(documentId)
-            documents.move(documentId, targetParentDocumentId).also {
+            try {
+                documents.move(documentId, targetParentDocumentId)
+            } finally {
                 changed(source)
                 changed(targetParentDocumentId)
             }
@@ -123,8 +132,11 @@ class HomeDocumentsProvider : DocumentsProvider() {
 
     override fun deleteDocument(documentId: String) = inLinux { documents ->
         val parent = documents.parentOf(documentId)
-        documents.delete(documentId)
-        changed(parent)
+        try {
+            documents.delete(documentId)
+        } finally {
+            changed(parent)
+        }
     }
 
     override fun removeDocument(documentId: String, parentDocumentId: String) = deleteDocument(documentId)
