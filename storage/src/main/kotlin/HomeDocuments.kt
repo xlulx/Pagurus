@@ -1,86 +1,105 @@
 package io.github.xlulx.pagurus.storage
 
-import io.github.xlulx.pagurus.runtime.FileIdentities
-import io.github.xlulx.pagurus.runtime.FileIdentity
+import io.github.xlulx.pagurus.runtime.LinuxFiles
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 
 /**
- * The documents of a [HomeTree]. A document's id is its file's identity and guest path: grants are kept per id, and a
- * path alone would name whatever comes to be there later. An id works only while its file is at its path.
+ * The documents of a home folder. A document's id is its file's identity and guest path: grants are kept per id, and a
+ * path alone would name whatever comes to be there later. An id works only while its file is at its path, and every
+ * operation is on the file that was checked, open until this is closed.
  */
-class HomeDocuments(private val tree: HomeTree, private val identities: FileIdentities) {
-    private class Document(val identity: FileIdentity, val path: String)
+class HomeDocuments(
+    rootfs: File,
+    private val home: String,
+    private val identify: (LinuxFiles.Entry) -> LinuxFiles.Identity? = LinuxFiles.Entry::identity,
+) : AutoCloseable {
+    data class Document(
+        val id: String,
+        val name: String,
+        val isFolder: Boolean,
+        val size: Long,
+        val lastModified: Long,
+    )
+
+    private class Id(val identity: LinuxFiles.Identity, val path: String)
+
+    private val tree = HomeTree(rootfs, home)
 
     /** Null when the home folder cannot be looked at. */
-    val rootId: String? get() = idOf(tree.home)
+    val rootId: String? get() = tree.root?.let(::idOf)
 
-    fun isRoot(id: String) = decode(id)?.path == tree.home
+    fun isRoot(id: String) = decode(id)?.path == home
 
-    fun entry(id: String): HomeTree.Entry? = verified(id)?.let { tree.entry(it.path) }?.copy(id = id)
+    fun document(id: String): Document? = checked(id)?.let(::describe)
 
-    fun children(id: String): List<HomeTree.Entry> =
-        tree.children(pathOf(id)).mapNotNull { entry -> idOf(entry.id)?.let { entry.copy(id = it) } }
+    fun children(id: String): List<Document> = tree.children(item(id), ::describe)
 
-    fun file(id: String): File = tree.file(pathOf(id))
-
-    /** Whether [fd] is open on [id]'s file, which may have changed since [file] found it. */
-    fun opens(id: String, fd: Int): Boolean = decode(id)?.let { it.identity == identities.of(fd) } == true
+    /** What [id] names, open: its path may lead elsewhere by now. */
+    fun open(id: String): LinuxFiles.Entry = item(id).shown
 
     fun isChild(parentId: String, id: String): Boolean {
-        val parent = verified(parentId) ?: return false
-        val child = verified(id) ?: return false
+        val parent = checked(parentId) ?: return false
+        val child = checked(id) ?: return false
         return tree.isChild(parent.path, child.path)
     }
 
-    fun create(parentId: String, name: String, directory: Boolean): String {
-        val path = tree.create(pathOf(parentId), name, directory)
-        return idOf(path) ?: throw FileNotFoundException(path)
-    }
+    fun create(parentId: String, name: String, directory: Boolean): String =
+        tree.create(item(parentId), name, directory).let { idOf(it) ?: throw FileNotFoundException(it.path) }
 
-    // The file it was checked to be: what may have taken its place meanwhile does not get the new id.
-    fun rename(id: String, name: String): String = document(id).let { encode(it.identity, tree.rename(it.path, name)) }
+    // With the identity of what was checked: whatever takes its place does not get the new id.
+    fun rename(id: String, name: String): String = item(id).let { encode(identityOf(it), tree.rename(it, name)) }
 
     fun move(id: String, targetParentId: String): String =
-        document(id).let { encode(it.identity, tree.move(it.path, pathOf(targetParentId))) }
+        item(id).let { encode(identityOf(it), tree.move(it, item(targetParentId))) }
 
-    fun delete(id: String) = tree.delete(pathOf(id))
+    fun delete(id: String) = tree.delete(item(id))
 
     /** The id of the folder holding [id]'s path now; null for the root or a folder that cannot be looked at. */
     fun parentOf(id: String): String? {
-        val path = decode(id)?.path?.takeIf { it != tree.home } ?: return null
-        return idOf(path.substringBeforeLast('/'))
+        val path = decode(id)?.path?.takeIf { it != home } ?: return null
+        return find(path.substringBeforeLast('/'))?.let(::idOf)
     }
 
-    private fun idOf(path: String): String? = identityAt(path)?.let { encode(it, path) }
+    override fun close() = tree.close()
 
-    private fun identityAt(path: String): FileIdentity? = try {
-        identities.of(tree.file(path))
+    private fun describe(item: HomeTree.Item): Document? {
+        val id = idOf(item) ?: return null
+        return Document(id, item.name, item.shown.isFolder, item.shown.size, item.shown.lastModified)
+    }
+
+    private fun idOf(item: HomeTree.Item): String? = identify(item.shown)?.let { encode(it, item.path) }
+
+    private fun identityOf(item: HomeTree.Item) = identify(item.shown) ?: throw FileNotFoundException(item.path)
+
+    private fun find(path: String): HomeTree.Item? = try {
+        tree.find(path)
     } catch (_: IOException) {
         null
     }
 
-    private fun verified(id: String): Document? = decode(id)?.takeIf { identityAt(it.path) == it.identity }
+    private fun checked(id: String): HomeTree.Item? {
+        val wanted = decode(id) ?: return null
+        return find(wanted.path)?.takeIf { identify(it.shown) == wanted.identity }
+    }
 
-    private fun document(id: String): Document = verified(id) ?: throw FileNotFoundException(id)
-
-    private fun pathOf(id: String): String = document(id).path
+    private fun item(id: String): HomeTree.Item = checked(id) ?: throw FileNotFoundException(id)
 
     companion object {
         private val ID = Regex("""(\d{1,20})\.(\d{1,10}):(/.*)""", RegexOption.DOT_MATCHES_ALL)
 
-        private fun encode(identity: FileIdentity, path: String) =
+        private fun encode(identity: LinuxFiles.Identity, path: String) =
             "${identity.inode.toULong()}.${identity.generation}:$path"
 
         /** Null for ids of the old, path only, form and for any spelling but the one [encode] gives. */
-        private fun decode(id: String): Document? {
+        private fun decode(id: String): Id? {
             val (inode, generation, path) = ID.matchEntire(id)?.destructured ?: return null
-            val identity = FileIdentity(
+            val identity = LinuxFiles.Identity(
                 inode.toULongOrNull()?.toLong() ?: return null,
                 generation.toUIntOrNull()?.toLong() ?: return null,
             )
-            return Document(identity, path).takeIf { encode(identity, path) == id }
+            return Id(identity, path).takeIf { encode(identity, path) == id }
         }
     }
 }

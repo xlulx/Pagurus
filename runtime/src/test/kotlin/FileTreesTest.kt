@@ -54,7 +54,7 @@ class FileTreesTest {
         Files.setPosixFilePermissions(restricted.toPath(), closed)
         try {
             assumeFalse(restricted.canRead())
-            val error = assertThrows(java.nio.file.AccessDeniedException::class.java) { FileTrees.deleteUserEntry(tree) }
+            val error = assertThrows(java.nio.file.AccessDeniedException::class.java) { FileTrees.withDeletion(tree) { remove -> remove() } }
             assertTrue(error.file.endsWith("restricted"))
             assertTrue(Files.getPosixFilePermissions(restricted.toPath()) == closed)
         } finally {

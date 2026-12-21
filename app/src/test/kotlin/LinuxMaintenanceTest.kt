@@ -77,12 +77,12 @@ class LinuxMaintenanceTest {
     }
 
     @Test
-    fun `a backup kept in Linux is read as a file, before sessions stop`() {
+    fun `a backup kept in Linux is read without its provider, before sessions stop`() {
         // Missing, so that the error shows which way it was read.
         val backup = File(context.cacheDir, "kept-home.tar.gz")
         val uri = Uri.parse("content://${context.packageName}.documents/document/b")
         var stoppedBefore: Int? = null
-        controller.backupInLinux = { stoppedBefore = stops.size; backup.takeIf { _ -> it == uri } }
+        controller.backupInLinux = { stoppedBefore = stops.size; if (it == uri) backup.inputStream() else null }
         controller.restoreFrom(uri)
         finish()
         assertEquals(0, stoppedBefore)

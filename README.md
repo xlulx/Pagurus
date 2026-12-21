@@ -48,7 +48,7 @@ Security problems: [SECURITY.md](SECURITY.md).
 
 ## Development
 
-Requirements: JDK 17+, Android SDK (platform 37.2), NDK 30.0.16248370, gawk.
+Requirements: JDK 17+, Android SDK (platform 37.2), NDK 30.0.16248370, gawk, and a C compiler (`cc`) for the unit tests.
 Point `ANDROID_HOME` or `local.properties` at the SDK.
 
 ```bash

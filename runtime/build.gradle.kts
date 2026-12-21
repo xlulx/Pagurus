@@ -167,6 +167,46 @@ val buildFastPath = tasks.register<BuildFastPath>("buildFastPath") {
     outputDirectory.set(layout.buildDirectory.dir("fastpath/assets"))
 }
 
+/** Builds src/main/c for the host, with the JDK's JNI headers, so unit tests run the same code as devices. */
+abstract class BuildHostLibrary : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: ConfigurableFileCollection
+
+    @get:Internal
+    abstract val javaHome: Property<String>
+
+    @get:Input
+    abstract val javaVersion: Property<String>
+
+    @get:OutputFile
+    abstract val library: RegularFileProperty
+
+    @get:Inject
+    abstract val exec: ExecOperations
+
+    @TaskAction
+    fun build() {
+        val headers = File(javaHome.get(), "include")
+        exec.exec {
+            commandLine(
+                listOf(
+                    "cc", "-std=c11", "-shared", "-fPIC", "-O1", "-Wall", "-Wextra", "-Werror",
+                    "-I$headers", "-I$headers/linux", "-o", library.get().asFile.path,
+                ) + sources.files.map { it.path }.sorted(),
+            )
+        }
+    }
+}
+
+// The build script of the root project gives it to every module's tests.
+tasks.register<BuildHostLibrary>("buildHostLibrary") {
+    sources.from(fileTree("src/main/c") { include("*.c") })
+    javaHome.set(providers.systemProperty("java.home"))
+    javaVersion.set(providers.systemProperty("java.version"))
+    library.set(layout.buildDirectory.file("host/libpagurus.so"))
+}
+
 androidComponents {
     onVariants { variant ->
         variant.sources.jniLibs?.addGeneratedSourceDirectory(buildProot, BuildProot::outputDirectory)

@@ -120,8 +120,6 @@ object FileTrees {
         }
     }
 
-    fun deleteUserEntry(file: File) = withDeletion(file) { remove -> remove() }
-
     private fun deleteEntry(path: Path, repair: Boolean) {
         if (entryAttributes(path.toFile())?.isDirectory == true) {
             pinDirectory(path, repair).use { deleteContents(it.path, repair, name = path.fileName.toString()) }
