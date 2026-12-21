@@ -50,25 +50,28 @@ class FileLinksTest {
         assertNull(FileLinks.guestPath("/a%00b"))
     }
 
+    private fun read(rootfs: File, path: String) = FileLinks.open(rootfs, path)?.use { it.readBytes().decodeToString() }
+
     @Test
-    fun `only regular files inside the rootfs are handed out`() {
+    fun `only regular files of the rootfs are handed out, through links as Linux sees them`() {
         val rootfs = File(dir, "rootfs")
         val report = File(rootfs, "home/pagurus/report.txt").apply { parentFile!!.mkdirs(); writeText("hi") }
         val outside = File(dir, "secret.txt").apply { writeText("not the guest's") }
+        File(rootfs, "etc/hostname").apply { parentFile!!.mkdirs(); writeText("guest") }
         val home = File(rootfs, "home/pagurus")
         Files.createSymbolicLink(File(home, "inside").toPath(), report.toPath())
         Files.createSymbolicLink(File(home, "outside").toPath(), outside.toPath())
-        // A guest link holds a guest path, which on the host means something else.
         Files.createSymbolicLink(File(home, "guest-link").toPath(), File("/etc/hostname").toPath())
 
-        assertEquals(report.canonicalFile, FileLinks.hostFile(rootfs, "/home/pagurus/report.txt"))
-        assertEquals(report.canonicalFile, FileLinks.hostFile(rootfs, "/home/pagurus/inside"))
-        assertNull(FileLinks.hostFile(rootfs, "/home/pagurus/outside"))
-        assertNull(FileLinks.hostFile(rootfs, "/home/pagurus/guest-link"))
-        assertNull(FileLinks.hostFile(rootfs, "/home/pagurus"))
-        assertNull(FileLinks.hostFile(rootfs, "/home/pagurus/missing.txt"))
-        assertNull(FileLinks.hostFile(rootfs, "/../secret.txt"))
-        assertNull(FileLinks.hostFile(rootfs, "/home/pagurus/report.txt\u0000"))
+        assertEquals("hi", read(rootfs, "/home/pagurus/report.txt"))
+        assertEquals(2L, FileLinks.size(rootfs, "/home/pagurus/report.txt"))
+        assertEquals("hi", read(rootfs, "/home/pagurus/inside"))
+        assertEquals("guest", read(rootfs, "/home/pagurus/guest-link"))
+        for (path in listOf("/home/pagurus/outside", "/home/pagurus", "/home/pagurus/missing.txt", "/../secret.txt", "/home/pagurus/report.txt\u0000")) {
+            assertNull(path, read(rootfs, path))
+            assertNull(path, FileLinks.size(rootfs, path))
+        }
+        assertNull(read(File(dir, "no-rootfs"), "/home/pagurus/report.txt"))
     }
 
     @Test
@@ -82,9 +85,9 @@ class FileLinksTest {
     @Test
     fun `a file is found by the path a link gave, not decoded again`() {
         val rootfs = File(dir, "rootfs")
-        val file = File(rootfs, "home/pagurus/100%25 done.txt").apply { parentFile!!.mkdirs(); writeText("hi") }
+        File(rootfs, "home/pagurus/100%25 done.txt").apply { parentFile!!.mkdirs(); writeText("hi") }
         val path = FileLinks.paths("[it](</home/pagurus/100%2525 done.txt>)").single()
         assertEquals("/home/pagurus/100%25 done.txt", path)
-        assertEquals(file.canonicalFile, FileLinks.hostFile(rootfs, path))
+        assertEquals("hi", read(rootfs, path))
     }
 }

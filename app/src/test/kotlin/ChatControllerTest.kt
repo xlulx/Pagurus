@@ -22,6 +22,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -38,6 +39,10 @@ class ChatControllerTest {
         override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
 
         override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+            if (uri.lastPathSegment == "target") {
+                beforeWrite()
+                return ParcelFileDescriptor.open(saved, ParcelFileDescriptor.parseMode("rwt"))
+            }
             if (uri.lastPathSegment == "denied") throw SecurityException("permission revoked")
             opened.countDown()
             release.await(10, TimeUnit.SECONDS)
@@ -48,6 +53,8 @@ class ChatControllerTest {
         companion object {
             var opened = CountDownLatch(1)
             var release = CountDownLatch(1)
+            var beforeWrite: () -> Unit = {}
+            val saved: File by lazy { File.createTempFile("saved", ".txt") }
         }
     }
 
@@ -93,6 +100,25 @@ class ChatControllerTest {
         assertEquals(PermissionMode.PLAN, chat.options.permissionMode)
         assertEquals("opus", chat.options.model)
         assertEquals("low", chat.options.effort)
+    }
+
+    @Test
+    fun `a file is saved as it was when its target was opened, not what the target's app makes of its path`() {
+        val chat = newChat()
+        val rootfs = File(LinuxEnvironment.baseDir(context), "rootfs")
+        val report = File(rootfs, "root/report.txt").apply { parentFile!!.mkdirs(); writeText("report") }
+        val secret = File(rootfs.parentFile, "secret.txt").apply { writeText("secret") }
+        FilesProvider.beforeWrite = {
+            report.delete()
+            Files.createSymbolicLink(report.toPath(), secret.toPath())
+        }
+        ShadowToast.reset()
+
+        chat.saveFile("/root/report.txt", Uri.parse("content://$AUTHORITY/target"))
+        idleUntil { ShadowToast.getLatestToast() != null }
+
+        assertEquals(context.getString(R.string.file_saved, "report.txt"), ShadowToast.getTextOfLatestToast())
+        assertEquals("report", FilesProvider.saved.readText())
     }
 
     @Test
