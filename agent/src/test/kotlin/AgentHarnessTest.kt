@@ -132,4 +132,43 @@ class AgentHarnessTest {
         assertNull(ClaudeCode.loadConversation(rootfs, home, id))
         assertFalse("an emptied project goes too", project.exists())
     }
+
+    @Test
+    fun `a conversation found through links in Linux is deleted there too`() {
+        val rootfs = File(dir, "rootfs")
+        val home = "/home/pagurus"
+        val id = "22222222-2222-2222-2222-222222222222"
+        val claude = File(rootfs, "srv/claude")
+        val project = File(claude, "projects/${Transcripts.projectKey(ClaudeCode.conversationFolder(home, id))}").apply { mkdirs() }
+        File(project, "$id.jsonl").writeText("""{"type":"user","message":{"role":"user","content":"hi"}}""" + "\n")
+        File(project, "$id/subagents").mkdirs()
+        val draft = File(rootfs, "srv/agents/$id/draft.txt").apply { parentFile!!.mkdirs(); writeText("working copy") }
+        File(rootfs, "home/pagurus").mkdirs()
+        Files.createSymbolicLink(File(rootfs, "home/pagurus/.claude").toPath(), java.nio.file.Paths.get("/srv/claude"))
+        Files.createSymbolicLink(File(rootfs, "home/pagurus/agents").toPath(), java.nio.file.Paths.get("/srv/agents"))
+        assertEquals(listOf(id), ClaudeCode.conversations(rootfs, home).map { it.id })
+
+        ClaudeCode.deleteConversation(rootfs, home, id)
+
+        assertTrue(ClaudeCode.conversations(rootfs, home).isEmpty())
+        assertFalse(draft.parentFile!!.exists())
+        assertFalse(project.exists())
+        assertTrue(Files.isSymbolicLink(File(rootfs, "home/pagurus/.claude").toPath()))
+    }
+
+    @Test
+    fun `nothing of a conversation is deleted when a link on the way leads out of Linux`() {
+        val rootfs = File(dir, "rootfs")
+        val home = "/home/pagurus"
+        val id = "22222222-2222-2222-2222-222222222222"
+        val outside = File(dir, "outside")
+        val kept = File(outside, "projects/${Transcripts.projectKey(home)}/$id.jsonl").apply { parentFile!!.mkdirs(); writeText("keep") }
+        val draft = File(rootfs, "home/pagurus/agents/$id/draft.txt").apply { parentFile!!.mkdirs(); writeText("working copy") }
+        Files.createSymbolicLink(File(rootfs, "home/pagurus/.claude").toPath(), outside.toPath())
+
+        assertThrows(IOException::class.java) { ClaudeCode.deleteConversation(rootfs, home, id) }
+
+        assertEquals("keep", kept.readText())
+        assertEquals("working copy", draft.readText())
+    }
 }

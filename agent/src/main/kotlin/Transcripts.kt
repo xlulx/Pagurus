@@ -118,6 +118,41 @@ internal object Transcripts {
         return true
     }
 
+    /** With its folder and what Claude Code keeps beside it. The transcript goes last: until then it can be tried again. */
+    fun delete(rootfs: File, home: String, id: String) {
+        if (!isSessionId(id) || !rootfs.isDirectory) return
+        LinuxFiles(rootfs).use { linux ->
+            val working = existing(linux, "$home/$FOLDERS")?.let { linux.child(it, id) }
+            var project: LinuxFiles.Entry? = null
+            var transcript: LinuxFiles.Entry? = null
+            for (cwd in listOf(folder(home, id), home)) {
+                project = existing(linux, project(home, cwd)) ?: continue
+                transcript = linux.child(project, "$id.jsonl") ?: continue
+                break
+            }
+            if (transcript?.isFolder == true) throw IOException("Transcript is a directory: $id.jsonl")
+            val beside = if (transcript != null) linux.child(project!!, id) else null
+            val all = listOfNotNull(working, beside, transcript)
+            all.forEach(linux::checkDeletable)
+            all.forEach(linux::delete)
+            // The transcript is already gone. Empty-project cleanup is best-effort.
+            if (transcript != null) runCatching { linux.deleteEmptyFolder(project!!) }
+        }
+    }
+
+    /** Null when there is no such folder; throws when a link on the way leads nowhere in Linux. */
+    private fun existing(linux: LinuxFiles, path: String): LinuxFiles.Entry? {
+        linux.find(path)?.let { return it.takeIf(LinuxFiles.Entry::isFolder) }
+        var way = ""
+        for (name in path.split('/').filter { it.isNotEmpty() }) {
+            way += "/$name"
+            if (linux.find(way) != null) continue
+            if (linux.find(way, followLast = false) != null) throw IOException("$way is a link that leads nowhere in Linux.")
+            break
+        }
+        return null
+    }
+
     /**
      * The conversation's last [MAX_LINES] lines: going through every line of a long one would take long. The mode is
      * the last one set in any line, and the tasks are those all of them leave.
