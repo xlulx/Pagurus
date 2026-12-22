@@ -90,7 +90,8 @@ class LinuxEnvironment(
         val rootfs = installer.rootfsDir
         val sudo = File(rootfs, "usr/bin/sudo")
         if (Os.stat(sudo.path).st_mode and SET_USER_ID == 0) Os.chmod(sudo.path, SUDO_MODE)
-        HomeMove.run(rootfs, user)
+        // An update brings the image's /etc/passwd, so what it kept goes to the image's home.
+        HomeMove.run(rootfs)
         return user
     }
 
