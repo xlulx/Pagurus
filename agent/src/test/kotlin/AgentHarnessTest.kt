@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Test
 import java.io.File
 import java.io.IOException
@@ -239,9 +240,16 @@ class AgentHarnessTest {
     @Test
     fun `conversations are listed when the home's project cannot be opened`() = with(Conversation(dir)) {
         write(inFolder)
-        // Too long a name fails for root as well, unlike a folder without permission.
-        link(inHome, "x".repeat(300))
-        assertEquals(listOf(id), listed())
+        val locked = File(rootfs, "srv/locked").apply { assertTrue(File(this, "project").mkdirs()) }
+        link(inHome, "/srv/locked/project")
+        assertTrue(locked.setExecutable(false, false))
+        try {
+            // Root may open it anyway.
+            assumeFalse(File(locked, "project").exists())
+            assertEquals(listOf(id), listed())
+        } finally {
+            locked.setExecutable(true)
+        }
     }
 
     @Test
