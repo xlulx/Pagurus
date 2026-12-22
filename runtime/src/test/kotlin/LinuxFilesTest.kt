@@ -83,6 +83,22 @@ class LinuxFilesTest {
     }
 
     @Test
+    fun `the way leads through folders only`() {
+        write("home/user/plain", "")
+        write("home/user/dir/file", "")
+        write("home/user/report", "report")
+        link("home/user/through-file", "/home/user/plain/../report")
+        link("home/user/through-dir", "/home/user/dir/../report")
+
+        for (name in listOf("plain/../report", "plain/.", "plain/", "through-file")) {
+            assertNull(name, linux.find("/home/user/$name"))
+        }
+        assertEquals("report", text("/home/user/dir/../report"))
+        assertEquals("report", text("/home/user/through-dir"))
+        assertTrue(linux.find("/home/user/dir/")!!.isFolder)
+    }
+
+    @Test
     fun `what was found stays what it is when its path leads elsewhere`() {
         val file = write("home/user/file", "found")
         val outside = tmp.newFolder("outside").also { File(it, "file").writeText("secret") }
@@ -161,6 +177,22 @@ class LinuxFilesTest {
 
         assertEquals("new", File(rootfs, "dir/file").readText())
         assertEquals("old", File(rootfs, "moved/file").readText())
+    }
+
+    @Test
+    fun `a folder that takes the name of the one being deleted stays`() {
+        val dir = write("dir/file", "").parentFile!!
+        val moved = File(rootfs, "moved")
+
+        assertThrows(IOException::class.java) {
+            linux.delete(linux.find("/dir")!!) {
+                dir.renameTo(moved)
+                dir.mkdir()
+            }
+        }
+
+        assertTrue(dir.isDirectory)
+        assertTrue(moved.isDirectory)
     }
 
     @Test

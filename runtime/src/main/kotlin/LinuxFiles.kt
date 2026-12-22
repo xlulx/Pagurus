@@ -79,6 +79,8 @@ class LinuxFiles(private val rootfs: File) : AutoCloseable {
         var links = 0
         while (pending.isNotEmpty()) {
             val name = pending.removeFirst()
+            // For "..", "." and a last "/" too.
+            if (!at.isFolder) return null
             if (name.isEmpty() || name == ".") continue
             if (name == "..") {
                 at = at.above ?: at
@@ -135,14 +137,25 @@ class LinuxFiles(private val rootfs: File) : AutoCloseable {
     }
 
     /** With everything in it. Nothing is deleted when [entry] is no longer at its name, or cannot go from there. */
-    fun delete(entry: Entry) {
+    fun delete(entry: Entry) = delete(entry) {}
+
+    /** [emptied] runs once nothing is left in a folder. */
+    internal fun delete(entry: Entry, emptied: () -> Unit) {
         val folder = entry.above ?: throw IOException("the rootfs cannot be deleted")
         if (!Files.isWritable(folder.file.toPath())) throw AccessDeniedException(entry.name)
-        if (child(folder, entry.rawName)?.isSame(entry) != true) throw IOException("${entry.name} changed while deleting it")
+        checkInPlace(entry, folder)
         if (entry.isFolder) {
-            for (name in entry.rawNames()) scoped { child(entry, name)?.let(::delete) }
+            for (name in entry.rawNames()) scoped { child(entry, name)?.let { delete(it) } }
+            emptied()
+            // Its name may be another folder's by now.
+            checkInPlace(entry, folder)
         }
         NativeFiles.checked(NativeFiles.remove(folder.fd, entry.rawName, entry.isFolder), entry.name)
+    }
+
+    private fun checkInPlace(entry: Entry, folder: Entry) {
+        val there = child(folder, entry.rawName)
+        if (there?.isSame(entry) != true) throw IOException("${entry.name} changed while deleting it")
     }
 
     /** Closes what [block] found when it ends. */

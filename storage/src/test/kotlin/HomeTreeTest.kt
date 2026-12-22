@@ -243,6 +243,18 @@ class HomeTreeTest {
     }
 
     @Test
+    fun `a fake-root record that comes to the new name before the move goes too`() {
+        write(File(home, "a"), "a")
+        val record = File(home, ".proot-meta-file.b")
+        tree.beforeMove = { record.writeText("another's") }
+
+        rename("/home/pagurus/a", "b")
+
+        assertEquals("a", File(home, "b").readText())
+        assertFalse(record.exists())
+    }
+
+    @Test
     fun `a move that finds its name taken leaves the record of what took it`() {
         write(File(home, "a"), "a")
         write(File(home, "dir/a"), "other")

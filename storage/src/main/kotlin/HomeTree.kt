@@ -20,6 +20,9 @@ class HomeTree(rootfs: File, private val home: String) : AutoCloseable {
 
     private val linux = LinuxFiles(rootfs)
 
+    /** For tests: runs once a move has been checked. */
+    internal var beforeMove: () -> Unit = {}
+
     /** Null when it is missing, or not a place for a home folder. */
     val root: Item? by lazy {
         val folder = linux.find(home)?.takeIf { it.isFolder }
@@ -110,15 +113,19 @@ class HomeTree(rootfs: File, private val home: String) : AutoCloseable {
         // Refused before anything changes when the record could not follow. None can be at a name too long for one.
         // Only the record there now is the entry's: one that comes at the old name later is another entry's.
         val record = linux.child(folderOf(item), recordOf(item.name))
-        val stale = linux.child(folder, recordOf(name))
         if (record != null && recordOf(name).toByteArray().size > MAX_NAME_BYTES) {
             throw IOException("$name is too long to keep the owner and mode of ${item.name}")
         }
-        stale?.let(::checkRecord)
+        linux.child(folder, recordOf(name))?.let(::checkRecord)
+        beforeMove()
         linux.move(item.entry, folder, name)
         // The name is the entry's now, and so is the record at it: one left by something gone is replaced or goes.
         try {
-            if (record != null) linux.move(record, folder, recordOf(name), replace = true) else stale?.let(::deleteRecord)
+            if (record != null) {
+                linux.move(record, folder, recordOf(name), replace = true)
+            } else {
+                linux.child(folder, recordOf(name))?.let(::deleteRecord)
+            }
         } catch (e: IOException) {
             throw IOException("$name moved, but its owner and mode in Linux did not follow", e)
         }
