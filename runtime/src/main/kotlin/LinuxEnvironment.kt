@@ -220,7 +220,12 @@ class LinuxEnvironment(
             val copy = File(context.cacheDir, RESTORE_COPY)
             var during: LinuxGate.Maintenance? = null
             val run = { command: List<String> -> start(command, mergeErrors = false, during) }
-            HomeBackup.restore(it, copy, run, ready = { during = maintain() }, checking = checking, progress = progress)
+            // Root's home may still have to move into it, links too: not between the last check and the extraction.
+            val home = { (if (during == null) setUpUser() else setUpUserIn()).home }
+            HomeBackup.restore(
+                it, copy, installer.rootfsDir, home, run,
+                ready = { during = maintain() }, checking = checking, progress = progress,
+            )
         }
     }
 

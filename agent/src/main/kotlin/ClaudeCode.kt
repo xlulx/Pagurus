@@ -1,9 +1,7 @@
 package io.github.xlulx.pagurus.agent
 
-import io.github.xlulx.pagurus.runtime.FileTrees
 import org.json.JSONObject
 import java.io.File
-import java.nio.file.Files
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -137,48 +135,12 @@ exit "${'$'}status"
 
     override fun conversations(rootfs: File, home: String): List<SessionSummary> = Transcripts.listAll(rootfs, home)
 
-    override fun loadConversation(rootfs: File, home: String, id: String): ChatState? {
-        val directory = Transcripts.directoryOf(rootfs, home, id) ?: return null
-        return Transcripts.load(directory, id)?.copy(cwd = Transcripts.cwdOf(rootfs, home, id))
-    }
+    override fun loadConversation(rootfs: File, home: String, id: String): ChatState? = Transcripts.load(rootfs, home, id)
 
     override fun renameConversation(rootfs: File, home: String, id: String, title: String): Boolean =
-        Transcripts.directoryOf(rootfs, home, id)?.let { Transcripts.rename(it, id, title) } ?: false
+        Transcripts.rename(rootfs, home, id, title)
 
-    override fun deleteConversation(rootfs: File, home: String, id: String) {
-        if (!Transcripts.isSessionId(id)) return
-        val cwd = conversationFolder(home, id)
-        val projects = listOf(cwd, home).map { ".claude/projects/${Transcripts.projectKey(it)}" }
-        FileTrees.withGuestHome(rootfs, home) { directory ->
-            fun remove(working: () -> Boolean) {
-                for (project in projects) {
-                    val removed = directory.withParent("$project/$id.jsonl") { transcript ->
-                        val entry = FileTrees.entryAttributes(transcript) ?: return@withParent false
-                        if (entry.isDirectory) throw IOException("Transcript is a directory: $id.jsonl")
-                        val sidecar = File(transcript.parentFile!!, id)
-                        FileTrees.withDeletion(transcript) { removeTranscript ->
-                            FileTrees.withDeletion(sidecar) { removeSidecar ->
-                                working()
-                                removeSidecar()
-                                removeTranscript()
-                            }
-                        }
-                        true
-                    }
-                    if (removed == true) {
-                        // The transcript is already gone. Empty-project cleanup is best-effort.
-                        runCatching { directory.withParent(project) { Files.deleteIfExists(it.toPath()) } }
-                        return
-                    }
-                }
-                working()
-            }
-            val visited = directory.withParent(cwd.removePrefix("$home/")) { folder ->
-                FileTrees.withDeletion(folder, ::remove)
-            }
-            if (visited == null) remove { false }
-        }
-    }
+    override fun deleteConversation(rootfs: File, home: String, id: String) = Transcripts.delete(rootfs, home, id)
 
     /** `--permission-prompt-tool stdio` is used by the SDKs and not in `--help`. */
     fun chatCommand(options: ChatOptions): List<String> = buildList {

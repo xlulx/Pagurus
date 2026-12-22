@@ -2,7 +2,7 @@ package io.github.xlulx.pagurus.runtime
 
 import java.io.File
 
-/** Rewritten at every start. */
+/** Rewritten at every start. Links on the way lead where they do in Linux; one at a file's own name is replaced. */
 object GuestFiles {
     val FALLBACK_DNS = listOf("1.1.1.1", "8.8.8.8")
 
@@ -11,44 +11,39 @@ object GuestFiles {
         return (usable.ifEmpty { FALLBACK_DNS }).joinToString("") { "nameserver $it\n" } + "options timeout:2\n"
     }
 
-    /** A symlink there is replaced, not followed. Renamed into place: running programs reread it when it changes. */
+    /** Running programs reread it when it changes. */
     @Synchronized
-    fun writeResolvConf(rootfs: File, servers: List<String>) {
-        val file = File(rootfs, "etc/resolv.conf")
-        val text = resolvConf(servers)
-        if (!java.nio.file.Files.isSymbolicLink(file.toPath()) && file.isFile && file.readText() == text) return
-        val temporary = File(file.parentFile, "resolv.conf.pagurus")
-        temporary.writeText(text)
-        java.nio.file.Files.move(temporary.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-            java.nio.file.StandardCopyOption.ATOMIC_MOVE)
-    }
+    fun writeResolvConf(rootfs: File, servers: List<String>) =
+        install(rootfs, "/etc/resolv.conf", resolvConf(servers).toByteArray(), FILE_MODE)
 
-    /** A symlink there is replaced. */
     fun installTool(rootfs: File, name: String, content: ByteArray) =
-        installFile(File(rootfs, "usr/local/bin/$name"), content, executable = true)
+        install(rootfs, "/usr/local/bin/$name", content, PROGRAM_MODE)
 
-    /** A symlink there is replaced. */
-    fun writeFile(rootfs: File, guestPath: String, content: ByteArray) =
-        installFile(File(rootfs, guestPath.removePrefix("/")), content, executable = false)
+    fun writeFile(rootfs: File, guestPath: String, content: ByteArray) = install(rootfs, guestPath, content, FILE_MODE)
 
-    fun writePreload(rootfs: File, enabled: Boolean) {
-        val file = File(rootfs, "etc/ld.so.preload")
-        val path = file.toPath()
-        val link = java.nio.file.Files.isSymbolicLink(path)
-        val existing = if (!link && file.isFile) file.readText() else null
+    @Synchronized
+    fun writePreload(rootfs: File, enabled: Boolean) = LinuxFiles(rootfs).use { linux ->
+        val folder = linux.makeFolders("/etc", FOLDER_MODE)
+        val there = linux.child(folder, PRELOAD)
+        val existing = there?.takeIf { it.isFile }?.let { file -> file.read().use { it.readBytes().decodeToString() } }
         val text = FastPath.preload(existing, enabled)
-        if (!link && text == existing) return
-        java.nio.file.Files.deleteIfExists(path)
-        if (text != null) file.writeText(text)
+        when {
+            text != null -> if (text != existing) linux.write(folder, PRELOAD, text.toByteArray(), FILE_MODE)
+            there != null && !there.isFolder -> linux.delete(there)
+        }
     }
 
-    private fun installFile(file: File, content: ByteArray, executable: Boolean) {
-        val path = file.toPath()
-        if (!java.nio.file.Files.isSymbolicLink(path) && file.isFile && file.readBytes().contentEquals(content)) return
-        file.parentFile?.mkdirs()
-        java.nio.file.Files.deleteIfExists(path)
-        file.writeBytes(content)
-        file.setReadable(true, false)
-        if (executable) file.setExecutable(true, false)
+    private fun install(rootfs: File, guestPath: String, content: ByteArray, mode: Int) = LinuxFiles(rootfs).use { linux ->
+        val folder = linux.makeFolders(guestPath.substringBeforeLast('/'), FOLDER_MODE)
+        val name = guestPath.substringAfterLast('/')
+        val there = linux.child(folder, name)
+        val same = there != null && there.isFile && there.size == content.size.toLong() &&
+            there.read().use { it.readBytes() }.contentEquals(content)
+        if (!same) linux.write(folder, name, content, mode)
     }
+
+    private const val PRELOAD = "ld.so.preload"
+    private const val FILE_MODE = 0b110_100_100
+    private const val PROGRAM_MODE = 0b111_101_101
+    private const val FOLDER_MODE = 0b111_101_101
 }

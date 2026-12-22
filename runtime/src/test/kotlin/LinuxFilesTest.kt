@@ -9,7 +9,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeNotNull
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -259,4 +261,119 @@ class LinuxFilesTest {
         assertEquals(listOf(name), linux.root.names())
         assertArrayEquals(name.toByteArray(), linux.find("/$name")!!.rawName)
     }
+
+    @Test
+    fun `missing folders are made where links lead in Linux`() {
+        write("usr/share/there", "")
+        link("home/way", "/usr/share")
+        link("home/out", "${tmp.root.path}/outside")
+        link("home/file", "/usr/share/there")
+
+        assertEquals("folder", linux.makeFolders("/home/way/new/folder", 0b111_101_101).name)
+        assertEquals("rwxr-xr-x", mode(File(rootfs, "usr/share/new/folder")))
+        assertTrue(linux.makeFolders("new/folder", 0, from = linux.find("/usr/share")!!).isSame(linux.find("/usr/share/new/folder")!!))
+        assertThrows(IOException::class.java) { linux.makeFolders("/home/out/new", 0b111_101_101) }
+        assertThrows(IOException::class.java) { linux.makeFolders("/home/file/new", 0b111_101_101) }
+        assertFalse(there(File(tmp.root, "outside")))
+    }
+
+    @Test
+    fun `a write replaces what is at the name, a link too, and leaves nothing else`() {
+        val outside = tmp.newFile("outside")
+        link("etc/link", outside.path)
+        write("etc/file", "old")
+        val etc = linux.find("/etc")!!
+        val before = linux.find("/etc/file")!!
+
+        for (name in listOf("link", "file", "new")) linux.write(etc, name, "text".toByteArray(), 0b110_100_100)
+
+        assertEquals("", outside.readText())
+        assertEquals(listOf("file", "link", "new"), File(rootfs, "etc").list()!!.sorted())
+        for (name in listOf("link", "file", "new")) {
+            assertEquals("text", File(rootfs, "etc/$name").readText())
+            assertEquals("rw-r--r--", mode(File(rootfs, "etc/$name")))
+        }
+        assertEquals("whoever had it open keeps the old", "old", before.read().use { it.readBytes().decodeToString() })
+
+        write("etc/folder/kept", "kept")
+        assertThrows(IOException::class.java) { linux.write(etc, "folder", ByteArray(0), 0b110_100_100) }
+        assertEquals(listOf("file", "folder", "link", "new"), File(rootfs, "etc").list()!!.sorted())
+    }
+
+    @Test
+    fun `only an empty folder is deleted as one`() {
+        write("folder/file", "kept")
+        val folder = linux.find("/folder")!!
+        assertThrows(IOException::class.java) { linux.deleteEmptyFolder(folder) }
+        assertEquals("kept", text("/folder/file"))
+        File(rootfs, "folder/file").delete()
+        linux.deleteEmptyFolder(folder)
+        assertFalse(there(File(rootfs, "folder")))
+    }
+
+    @Test
+    fun `a delete names the folder it may not look into and leaves its mode alone`() {
+        write("tree/restricted/note", "keep")
+        val restricted = File(rootfs, "tree/restricted")
+        val closed = PosixFilePermissions.fromString("---------")
+        Files.setPosixFilePermissions(restricted.toPath(), closed)
+        try {
+            assumeFalse(restricted.canRead())
+            val error = assertThrows(java.nio.file.AccessDeniedException::class.java) { linux.delete(linux.find("/tree")!!) }
+            assertEquals("restricted", error.file)
+            assertEquals(closed, Files.getPosixFilePermissions(restricted.toPath()))
+        } finally {
+            Files.setPosixFilePermissions(restricted.toPath(), PosixFilePermissions.fromString("rwx------"))
+        }
+        assertEquals("keep", text("/tree/restricted/note"))
+    }
+
+    @Test
+    fun `nothing is left behind when no more files can be opened`() {
+        write("folder/kept", "old")
+        val folder = linux.find("/folder")!!
+        val name = LinuxFiles.freshName()
+        val calls = listOf<() -> Unit>(
+            { linux.write(folder, "kept", "new".toByteArray(), 0b110_100_100) },
+            { linux.createLink(folder, name, "/target".toByteArray()) },
+            { linux.createFolder(folder, name, 0b111_101_101) },
+        )
+        // Loads the classes the calls need, which opens files too.
+        write("other/$name/file", "")
+        val other = linux.find("/other")!!
+        assertThrows(IOException::class.java) { linux.write(other, name, ByteArray(0), 0b110_100_100) }
+        assertThrows(IOException::class.java) { linux.createLink(other, name, "/target".toByteArray()) }
+
+        val fillers = ArrayList<java.io.FileInputStream>()
+        val failures = ArrayList<Throwable?>()
+        assumeTrue(limitOpenFiles("${File("/proc/self/fd").list()!!.maxOf { it.toInt() } + 100}"))
+        try {
+            for (call in calls) {
+                try {
+                    while (true) fillers += java.io.FileInputStream("/dev/null")
+                } catch (e: IOException) {
+                    // None are left.
+                }
+                // The first can open its new file, but not write to it.
+                if (call === calls.first()) fillers.removeAt(fillers.lastIndex).close()
+                failures += runCatching(call).exceptionOrNull()
+            }
+        } finally {
+            fillers.forEach { it.close() }
+            assertTrue("the limit is raised again", limitOpenFiles(hardLimit()))
+        }
+
+        for (failure in failures) assertTrue("$failure", failure!!.message!!.let { "error 24" in it || "Too many open files" in it })
+        assertEquals(listOf("kept"), File(rootfs, "folder").list()!!.toList())
+        assertEquals("old", text("/folder/kept"))
+    }
+
+    /** Only the soft limit, which can be raised again. */
+    private fun limitOpenFiles(limit: String): Boolean = try {
+        ProcessBuilder("prlimit", "--pid=${ProcessHandle.current().pid()}", "--nofile=$limit:").redirectErrorStream(true).start().waitFor() == 0
+    } catch (e: IOException) {
+        false
+    }
+
+    private fun hardLimit() = File("/proc/self/limits").readLines().first { it.startsWith("Max open files") }.split(Regex("\\s+"))[4]
 }

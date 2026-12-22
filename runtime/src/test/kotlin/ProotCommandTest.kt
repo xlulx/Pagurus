@@ -2,6 +2,7 @@ package io.github.xlulx.pagurus.runtime
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -134,5 +135,37 @@ class ProotCommandTest {
         assertFalse(Files.isSymbolicLink(File(rootfs, "etc/resolv.conf").toPath()))
         assertEquals("nameserver 9.9.9.9\noptions timeout:2\n", File(rootfs, "etc/resolv.conf").readText())
         assertFalse(File(rootfs, "etc/resolv.conf.pagurus").exists())
+    }
+
+    @Test
+    fun `files are installed where links lead in Linux, never out of it`() {
+        val rootfs = tmp.newFolder("rootfs3")
+        val outside = tmp.newFolder("outside3")
+        fun link(path: String, target: String) = File(rootfs, path).let {
+            it.parentFile!!.mkdirs()
+            Files.createSymbolicLink(it.toPath(), java.nio.file.Paths.get(target))
+            it
+        }
+        // The name the temporary file once had.
+        val kept = File(outside, "kept").apply { writeText("kept") }
+        link("etc/resolv.conf.pagurus", kept.path)
+        GuestFiles.writeResolvConf(rootfs, listOf("9.9.9.9"))
+        assertEquals("nameserver 9.9.9.9\noptions timeout:2\n", File(rootfs, "etc/resolv.conf").readText())
+        assertEquals("rw-r--r--", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(File(rootfs, "etc/resolv.conf").toPath())))
+
+        val local = link("usr/local", outside.path)
+        assertThrows(java.io.IOException::class.java) { GuestFiles.installTool(rootfs, "tool", ByteArray(1)) }
+        local.delete()
+        link("usr/local", "/opt/local")
+        File(rootfs, "opt/local").mkdirs()
+        GuestFiles.installTool(rootfs, "tool", ByteArray(1))
+        assertTrue(File(rootfs, "opt/local/bin/tool").canExecute())
+
+        File(rootfs, "etc").deleteRecursively()
+        link("etc", outside.path)
+        assertThrows(java.io.IOException::class.java) { GuestFiles.writePreload(rootfs, enabled = true) }
+        assertThrows(java.io.IOException::class.java) { GuestFiles.writeResolvConf(rootfs, emptyList()) }
+        assertEquals(listOf("kept"), outside.list()!!.toList())
+        assertEquals("kept", kept.readText())
     }
 }

@@ -5,7 +5,9 @@ import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.AccessDeniedException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.util.UUID
 
 /**
  * The files of a rootfs, found as programs in Linux find them: a link leads where it leads there, never out of the
@@ -34,6 +36,9 @@ class LinuxFiles(private val rootfs: File) : AutoCloseable {
 
         /** Null for what is neither a file nor a folder, or cannot be opened for reading. */
         fun identity(): Identity? = NativeFiles.generation(fd).takeIf { it >= 0 }?.let { Identity(status[2], it) }
+
+        /** As `stat --format=%d:%i` writes it. */
+        internal val deviceAndInode get() = "${status[1].toULong()}:${status[2].toULong()}"
 
         fun isSame(other: Entry) = status[1] == other.status[1] && status[2] == other.status[2]
 
@@ -109,7 +114,7 @@ class LinuxFiles(private val rootfs: File) : AutoCloseable {
         return child(folder, name.toByteArray())
     }
 
-    private fun child(folder: Entry, name: ByteArray): Entry? {
+    internal fun child(folder: Entry, name: ByteArray): Entry? {
         val fd = NativeFiles.pin(folder.fd, name)
         if (NativeFiles.isMissing(fd)) return null
         return opened(NativeFiles.checked(fd, name.decodeToString()), folder, name)
@@ -132,12 +137,52 @@ class LinuxFiles(private val rootfs: File) : AutoCloseable {
     fun createFolder(folder: Entry, name: String, mode: Int): Entry =
         opened(NativeFiles.checked(NativeFiles.createFolder(folder.fd, name.toByteArray(), mode), name), folder, name.toByteArray())
 
+    internal fun createLink(folder: Entry, name: String, target: ByteArray): Entry =
+        opened(NativeFiles.checked(NativeFiles.createLink(folder.fd, name.toByteArray(), target), name), folder, name.toByteArray())
+
+    /** The folder at [path], with those missing on the way made. */
+    fun makeFolders(path: String, mode: Int, from: Entry = root): Entry {
+        var at = if (path.startsWith("/")) root else from
+        for (name in path.split('/')) {
+            if (name.isEmpty()) continue
+            val next = find(name, at) ?: try {
+                createFolder(at, name, mode)
+            } catch (e: FileAlreadyExistsException) {
+                // Made by someone else since, or a link that leads nowhere.
+                find(name, at) ?: throw e
+            }
+            if (!next.isFolder) throw IOException("$name is not a folder")
+            at = next
+        }
+        return at
+    }
+
+    /** What is at [name] is replaced in one step, a link too: whoever reads it finds the old or the new, both whole. */
+    fun write(folder: Entry, name: String, content: ByteArray, mode: Int) {
+        val temporary = createFile(folder, freshName(), mode)
+        try {
+            temporary.file.writeBytes(content)
+            move(temporary, folder, name, replace = true)
+        } catch (e: IOException) {
+            discard(temporary)
+            throw e
+        }
+    }
+
+    /** For what was made under a [freshName]. Opens nothing, as having too much open may be why it has to go. */
+    internal fun discard(entry: Entry) {
+        NativeFiles.remove(entry.above!!.fd, entry.rawName, entry.isFolder)
+    }
+
     /** Nothing is moved when [entry] is no longer at its name. */
-    fun move(entry: Entry, folder: Entry, name: String, replace: Boolean = false) {
+    fun move(entry: Entry, folder: Entry, name: String, replace: Boolean = false) =
+        move(entry, folder, name.toByteArray(), replace)
+
+    internal fun move(entry: Entry, folder: Entry, name: ByteArray, replace: Boolean = false) {
         val from = entry.above ?: throw IOException("the rootfs cannot be moved")
         checkInPlace(entry, from)
-        val moved = NativeFiles.rename(from.fd, entry.rawName, folder.fd, name.toByteArray(), replace)
-        NativeFiles.checked(moved, name)
+        val moved = NativeFiles.rename(from.fd, entry.rawName, folder.fd, name, replace)
+        NativeFiles.checked(moved, name.decodeToString())
     }
 
     /** With everything in it. Nothing is deleted when [entry] is no longer at its name, or cannot go from there. */
@@ -145,9 +190,7 @@ class LinuxFiles(private val rootfs: File) : AutoCloseable {
 
     /** [emptied] runs once nothing is left in a folder. */
     internal fun delete(entry: Entry, emptied: () -> Unit) {
-        val folder = entry.above ?: throw IOException("the rootfs cannot be deleted")
-        if (!Files.isWritable(folder.file.toPath())) throw AccessDeniedException(entry.name)
-        checkInPlace(entry, folder)
+        val folder = checkDeletable(entry)
         if (entry.isFolder) {
             for (name in entry.rawNames()) scoped { child(entry, name)?.let { delete(it) } }
             emptied()
@@ -157,7 +200,22 @@ class LinuxFiles(private val rootfs: File) : AutoCloseable {
         NativeFiles.checked(NativeFiles.remove(folder.fd, entry.rawName, entry.isFolder), entry.name)
     }
 
-    private fun checkInPlace(entry: Entry, folder: Entry) {
+    /** What [delete] checks first; for callers with more than one entry to delete. Returns the folder it is in. */
+    fun checkDeletable(entry: Entry): Entry {
+        val folder = entry.above ?: throw IOException("the rootfs cannot be deleted")
+        if (!Files.isWritable(folder.file.toPath())) throw AccessDeniedException(entry.name)
+        checkInPlace(entry, folder)
+        return folder
+    }
+
+    /** Unlike [delete], fails when something is in it. */
+    fun deleteEmptyFolder(entry: Entry) {
+        val folder = entry.above ?: throw IOException("the rootfs cannot be deleted")
+        checkInPlace(entry, folder)
+        NativeFiles.checked(NativeFiles.remove(folder.fd, entry.rawName, true), entry.name)
+    }
+
+    internal fun checkInPlace(entry: Entry, folder: Entry) {
         val there = child(folder, entry.rawName)
         if (there?.isSame(entry) != true) throw IOException("${entry.name} is no longer what was at its name")
     }
@@ -183,12 +241,15 @@ class LinuxFiles(private val rootfs: File) : AutoCloseable {
         return Entry(fd, above, name)
     }
 
-    private val rootfsPaths: List<String> by lazy { listOf(rootfs.absolutePath, rootfs.canonicalPath).distinct() }
+    internal val rootfsPaths: List<String> by lazy { listOf(rootfs.absolutePath, rootfs.canonicalPath).distinct() }
 
     companion object {
         private const val FOLDER = 0x4000L
         private const val FILE = 0x8000L
         private const val LINK = 0xA000L
         private const val MAX_LINKS = 40
+
+        /** Not to be guessed, so nothing waits there. */
+        internal fun freshName() = ".pagurus-${UUID.randomUUID()}"
     }
 }

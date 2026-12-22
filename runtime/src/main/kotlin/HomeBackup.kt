@@ -10,8 +10,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * The agent's sign-in stays out of backups, which may end up in shared storage or a cloud. A restore deletes nothing,
  * and tar keeps it inside the home folder: it skips names with "..", and links in the archive cannot lead later members
- * out. A restore copies the whole backup outside Linux and checks the copy before it writes anything, so one that
- * breaks off or is damaged changes nothing; it then extracts the copy, which is what was checked.
+ * out. Links already in the home could, so a backup with files behind one is not restored. A restore copies the whole
+ * backup outside Linux and checks the copy before it writes anything, so one that breaks off or is damaged changes
+ * nothing; it then extracts the copy, which is what was checked.
  */
 object HomeBackup {
     const val MIME_TYPE = "application/gzip"
@@ -24,13 +25,20 @@ object HomeBackup {
     /** Each reads the copy whole, before anything is extracted: tar can stop before gzip checks the stream's end. */
     val CHECK_COMMANDS = listOf(
         listOf("/bin/sh", "-c", "exec gzip --test"),
-        // Each entry on a line of its own, with its size: what the backup takes once extracted.
-        listOf("/bin/sh", "-c", "exec tar --list --verbose --numeric-owner --gzip --file=-"),
+        // Each entry on a line of its own, for [BackupListing]. In the C locale every name is written in ASCII.
+        listOf("/bin/sh", "-c", "export LC_ALL=C; exec tar --list --verbose --numeric-owner --quoting-style=c --gzip --file=-"),
     )
 
-    val RESTORE_COMMAND = listOf(
+    /**
+     * Extracts only when the home is the folder with [identity]. It need not be: /etc/passwd can give another one, or
+     * shared storage can be in its place.
+     */
+    fun restoreCommand(identity: String) = listOf(
         "/bin/sh", "-c",
-        "cd \"\$HOME\" && exec tar --extract --gzip --file=- --no-same-owner",
+        "cd \"\$HOME\" || exit; " +
+            "[ \"\$(stat --format=%d:%i .)\" = \"\$1\" ] || { echo \"The backup was not restored: programs in Linux have another home, \$HOME.\" >&2; exit 1; }; " +
+            "exec tar --extract --gzip --file=- --no-same-owner",
+        "sh", identity,
     )
 
     fun fileName(date: LocalDate): String = "pagurus-home-$date.tar.gz"
@@ -48,12 +56,15 @@ object HomeBackup {
     /**
      * [copy] is outside Linux and removed afterwards; it stops growing while [free] space is below [SPACE_KEPT], and
      * so does the extraction. A backup that would take more than [capacity] once extracted is not extracted at all.
-     * [start] runs a command in Linux; [ready] is called once the copy has passed its checks, before it is extracted.
-     * Returns the bytes read.
+     * [home] tells the guest path of the home in [rootfs], after doing what [start] would still change there. [start]
+     * runs a command in Linux; [ready] is called once the copy has passed its checks, before it is extracted, and
+     * nothing else changes the home from then on. Returns the bytes read.
      */
     fun restore(
         input: InputStream,
         copy: File,
+        rootfs: File,
+        home: () -> String,
         start: (List<String>) -> Process,
         free: () -> Long = { copy.absoluteFile.parentFile!!.usableSpace },
         capacity: () -> Long = { copy.absoluteFile.parentFile!!.totalSpace },
@@ -73,20 +84,17 @@ object HomeBackup {
         }
         val (test, list) = CHECK_COMMANDS
         copy.inputStream().use { feed(start(test), it) }
-        var extracted = 0L
-        copy.inputStream().use { feed(start(list), it, onLine = { line -> extracted += onDisk(line) }) }
-        if (extracted > capacity()) throw IOException("The backup would take more space than the device has.")
+        val listing = BackupListing()
+        copy.inputStream().use { feed(start(list), it, onLine = listing::add) }
+        if (listing.onDisk > capacity()) throw IOException("The backup would take more space than the device has.")
+        listing.check(rootfs, home())
         ready()
-        copy.inputStream().use { feed(start(RESTORE_COMMAND), it, progress, free = free) }
+        // Again, as programs in Linux ran until now.
+        val checked = listing.check(rootfs, home())
+        copy.inputStream().use { feed(start(restoreCommand(checked)), it, progress, free = free) }
         read
     } finally {
         copy.delete()
-    }
-
-    /** At least a block per entry of a `tar --list --verbose --numeric-owner` [line], and its size in whole blocks. */
-    internal fun onDisk(line: String): Long {
-        val size = LISTED_SIZE.find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0
-        return maxOf(1, (size + BLOCK - 1) / BLOCK) * BLOCK
     }
 
     /**
@@ -166,8 +174,8 @@ object HomeBackup {
     }
 
     /**
-     * Keeps the end of what [stream] says, or gives the start of each of its lines to [onLine]: a line can be as long
-     * as a file's name in the backup.
+     * Keeps the end of what [stream] says, or gives the start of each of its lines to [onLine]: a damaged or hostile
+     * backup can name a file with gigabytes.
      */
     private class Drain(stream: InputStream, name: String, onLine: ((String) -> Unit)? = null) {
         private val kept = StringBuilder()
@@ -215,10 +223,8 @@ object HomeBackup {
     }
 
     private const val MAX_KEPT = 4096
-    private const val MAX_LINE_START = 256
+    private const val MAX_LINE_START = BackupListing.MAX_LINE
     private const val SPACE_KEPT = SpaceKept.BYTES
-    private const val BLOCK = 4096L
     private const val FREE_CHECK_MILLIS = 100L
-    private val LISTED_SIZE = Regex("""^\S+\s+\S+\s+(\d+)\s""")
     private const val JOIN_MILLIS = 10_000L
 }

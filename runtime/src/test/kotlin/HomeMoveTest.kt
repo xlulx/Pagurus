@@ -2,6 +2,7 @@ package io.github.xlulx.pagurus.runtime
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -127,5 +128,42 @@ class HomeMoveTest {
         HomeMove.run(rootfs)
         assertTrue(File(root, "notes").exists())
         assertFalse(File(rootfs, "home").exists())
+    }
+
+    @Test
+    fun `nothing is moved from or to where links lead out of Linux`() {
+        val outside = tmp.newFolder("outside")
+        write(File(outside, "private"), "the app's")
+        write(File(outside, "conversation/private"), "the app's")
+        val projects = File(home, ".claude/projects")
+        write(File(projects, "-root-agents-c1/c1.jsonl"), "c")
+        link(File(projects, "-root"), outside.path)
+        link(File(projects, "-root-agents-c2"), "${outside.path}/conversation")
+        link(root, outside.path)
+
+        HomeMove.run(rootfs)
+
+        assertEquals(listOf("conversation", "private"), outside.list()!!.sorted())
+        assertEquals("c", File(projects, "-home-pagurus-agents-c1/c1.jsonl").readText())
+        assertFalse(File(projects, "-home-pagurus").exists())
+        assertTrue(File(home, HomeMove.MARKER).isFile)
+
+        assertTrue(File(home, HomeMove.MARKER).delete())
+        File(home, ".local/state/pagurus").delete()
+        link(File(home, ".local/state/pagurus"), outside.path)
+        assertThrows(java.io.IOException::class.java) { HomeMove.run(rootfs) }
+        assertEquals(listOf("conversation", "private"), outside.list()!!.sorted())
+    }
+
+    @Test
+    fun `conversations move from where a link leads in Linux`() {
+        write(File(rootfs, "srv/chats/a.jsonl"), "a")
+        link(File(home, ".claude/projects/-root"), "/srv/chats")
+
+        HomeMove.run(rootfs)
+
+        assertEquals("a", File(home, ".claude/projects/-home-pagurus/a.jsonl").readText())
+        assertFalse(Files.isSymbolicLink(File(home, ".claude/projects/-root").toPath()))
+        assertTrue(File(rootfs, "srv/chats").isDirectory)
     }
 }

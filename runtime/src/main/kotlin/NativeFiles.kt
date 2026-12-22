@@ -55,6 +55,7 @@ internal object NativeFiles {
     external fun readLink(fd: Int): ByteArray?
     external fun createFile(folder: Int, name: ByteArray, mode: Int): Int
     external fun createFolder(folder: Int, name: ByteArray, mode: Int): Int
+    external fun createLink(folder: Int, name: ByteArray, target: ByteArray): Int
     external fun remove(folder: Int, name: ByteArray, isFolder: Boolean): Int
     external fun rename(fromFolder: Int, from: ByteArray, toFolder: Int, to: ByteArray, replace: Boolean): Int
 }

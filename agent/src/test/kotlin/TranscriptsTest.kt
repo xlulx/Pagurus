@@ -11,11 +11,15 @@ import java.io.File
 import java.nio.file.Files
 
 class TranscriptsTest {
-    private val dir: File = Files.createTempDirectory("transcripts").toFile()
+    private val rootfs: File = Files.createTempDirectory("transcripts").toFile()
+    private val home = "/home/pagurus"
+
+    /** Of the conversations in the home. */
+    private val dir = File(rootfs, Transcripts.project(home)).apply { mkdirs() }
 
     @After
     fun cleanUp() {
-        dir.deleteRecursively()
+        rootfs.deleteRecursively()
     }
 
     private fun install(name: String, extraLines: List<String> = emptyList()): String {
@@ -41,7 +45,7 @@ class TranscriptsTest {
         for (name in listOf("hello", "read-file", "bash-allowed", "bash-denied", "two-turns", "interrupt", "tasks")) {
             val id = install(name)
             val live = Fixtures.replay(name, allow = name != "bash-denied")
-            val loaded = Transcripts.load(dir, id)!!
+            val loaded = Transcripts.load(rootfs, home, id)!!
             assertEquals(name, shown(live), shown(loaded))
             assertEquals(id, loaded.sessionId)
             assertFalse(loaded.running)
@@ -54,14 +58,14 @@ class TranscriptsTest {
 
     @Test
     fun `the task list reads back from the transcript`() {
-        val loaded = Transcripts.load(dir, install("tasks"))!!
+        val loaded = Transcripts.load(rootfs, home, install("tasks"))!!
         assertEquals(listOf("Read", "Fix", "Test"), loaded.tasks.map { it.subject })
         assertTrue(loaded.tasks.all { it.status == TaskStatus.COMPLETED })
     }
 
     @Test
     fun `a denied tool reads back as denied`() {
-        val loaded = Transcripts.load(dir, install("bash-denied"))!!
+        val loaded = Transcripts.load(rootfs, home, install("bash-denied"))!!
         assertEquals(ToolState.DENIED, loaded.items.filterIsInstance<ChatItem.ToolCall>().single().state)
     }
 
@@ -79,7 +83,7 @@ class TranscriptsTest {
                 SessionSummary(newer, "Reply with exactly the word: hello", 2_000_000),
                 SessionSummary(older, "Remember the number 7. Reply with: ok", 1_000_000),
             ),
-            Transcripts.list(dir),
+            Transcripts.listAll(rootfs, home),
         )
     }
 
@@ -92,7 +96,7 @@ class TranscriptsTest {
         install("hello")
         assertEquals(
             listOf("Attached files:", "Reply with exactly the word: hello"),
-            Transcripts.list(dir).map { it.title }.sorted(),
+            Transcripts.listAll(rootfs, home).map { it.title }.sorted(),
         )
     }
 
@@ -130,9 +134,9 @@ class TranscriptsTest {
     @Test
     fun `a title set by the user wins over one Claude Code made`() {
         val id = install("hello", listOf("""{"type":"ai-title","aiTitle":"Saying hello","sessionId":"x"}"""))
-        assertEquals("Saying hello", Transcripts.list(dir).single().title)
+        assertEquals("Saying hello", Transcripts.listAll(rootfs, home).single().title)
         File(dir, "$id.jsonl").appendText("""{"type":"custom-title","customTitle":"My title","sessionId":"x"}""" + "\n")
-        assertEquals("My title", Transcripts.list(dir).single().title)
+        assertEquals("My title", Transcripts.listAll(rootfs, home).single().title)
     }
 
     @Test
@@ -148,54 +152,49 @@ class TranscriptsTest {
         val state = Transcripts.read(lines.asSequence(), "abc")
         assertEquals(listOf("user: Fix the build\nthen run tests", "notice: Set model to haiku false"), shown(state))
         File(dir, "11111111-1111-1111-1111-111111111111.jsonl").writeText(lines.joinToString("\n"))
-        assertEquals("Fix the build", Transcripts.list(dir).single().title)
+        assertEquals("Fix the build", Transcripts.listAll(rootfs, home).single().title)
     }
 
     @Test
     fun `a rename is a custom title at the end of the transcript`() {
         val id = install("hello")
         File(dir, "$id.jsonl").writeText(File(dir, "$id.jsonl").readText().trimEnd())
-        assertTrue(Transcripts.rename(dir, id, "  Saying\n hello  "))
-        assertEquals("Saying hello", Transcripts.list(dir).single().title)
+        assertTrue(Transcripts.rename(rootfs, home, id, "  Saying\n hello  "))
+        assertEquals("Saying hello", Transcripts.listAll(rootfs, home).single().title)
         val last = org.json.JSONObject(File(dir, "$id.jsonl").readLines().last())
         assertEquals("custom-title", last.getString("type"))
         assertEquals(id, last.getString("sessionId"))
-        assertEquals("hello", (Transcripts.load(dir, id)!!.items.last() as ChatItem.AssistantText).text)
-        assertTrue(Transcripts.rename(dir, id, "Again"))
-        assertEquals("Again", Transcripts.list(dir).single().title)
-        assertFalse(Transcripts.rename(dir, id, "   "))
-        assertFalse(Transcripts.rename(dir, "33333333-3333-3333-3333-333333333333", "x"))
+        assertEquals("hello", (Transcripts.load(rootfs, home, id)!!.items.last() as ChatItem.AssistantText).text)
+        assertTrue(Transcripts.rename(rootfs, home, id, "Again"))
+        assertEquals("Again", Transcripts.listAll(rootfs, home).single().title)
+        assertFalse(Transcripts.rename(rootfs, home, id, "   "))
+        assertFalse(Transcripts.rename(rootfs, home, "33333333-3333-3333-3333-333333333333", "x"))
     }
 
     @Test
     fun `only session files in the directory can be loaded`() {
         install("hello")
-        assertNull(Transcripts.load(dir, "../hello"))
-        assertNull(Transcripts.load(dir, "22222222-2222-2222-2222-222222222222"))
-        assertTrue(Transcripts.list(File(dir, "missing")).isEmpty())
+        assertNull(Transcripts.load(rootfs, home, "../hello"))
+        assertNull(Transcripts.load(rootfs, home, "22222222-2222-2222-2222-222222222222"))
+        assertTrue(Transcripts.listAll(rootfs, "/home/missing").isEmpty())
     }
 
     @Test
     fun `directory of the chat's working directory`() {
         assertEquals("-root", Transcripts.projectKey("/root"))
         assertEquals("-root-my-app", Transcripts.projectKey("/root/my_app"))
-        assertEquals(File("/data/rootfs/root/.claude/projects/-root"), Transcripts.directory(File("/data/rootfs"), "/root"))
-        assertEquals(
-            File("/data/rootfs/home/pagurus/.claude/projects/-home-pagurus"),
-            Transcripts.directory(File("/data/rootfs"), "/home/pagurus"),
-        )
+        assertEquals("/root/.claude/projects/-root", Transcripts.project("/root"))
+        assertEquals("/home/pagurus/.claude/projects/-home-pagurus", Transcripts.project("/home/pagurus"))
     }
 
     @Test
     fun `conversations in their own folders are found, listed and run there again`() {
-        val rootfs = File(dir, "rootfs")
-        val home = "/home/pagurus"
         val inHome = "11111111-1111-1111-1111-111111111111"
         val inFolder = "22222222-2222-2222-2222-222222222222"
         val other = "33333333-3333-3333-3333-333333333333"
         val user = """{"type":"user","message":{"role":"user","content":"hi"}}"""
-        val homeProject = Transcripts.directory(rootfs, home)
-        val folderProject = Transcripts.directory(rootfs, home, Transcripts.folder(home, inFolder))
+        val homeProject = dir
+        val folderProject = File(rootfs, Transcripts.project(home, Transcripts.folder(home, inFolder)))
         File(homeProject, "$inHome.jsonl").apply { parentFile!!.mkdirs(); writeText(user + "\n"); setLastModified(1_000_000) }
         File(folderProject, "$inFolder.jsonl").apply { parentFile!!.mkdirs(); writeText(user + "\n"); setLastModified(2_000_000) }
         // Claude Code run by hand in a conversation's folder: not one of the app's conversations.
@@ -203,11 +202,9 @@ class TranscriptsTest {
 
         assertEquals(File(rootfs, "home/pagurus/.claude/projects/-home-pagurus-agents-$inFolder"), folderProject)
         assertEquals(listOf(inFolder, inHome), Transcripts.listAll(rootfs, home).map { it.id })
-        assertEquals(folderProject, Transcripts.directoryOf(rootfs, home, inFolder))
-        assertEquals(homeProject, Transcripts.directoryOf(rootfs, home, inHome))
-        assertNull(Transcripts.directoryOf(rootfs, home, other))
-        assertEquals("/home/pagurus/agents/$inFolder", Transcripts.cwdOf(rootfs, home, inFolder))
-        assertEquals(home, Transcripts.cwdOf(rootfs, home, inHome))
+        assertEquals("/home/pagurus/agents/$inFolder", Transcripts.load(rootfs, home, inFolder)!!.cwd)
+        assertEquals(home, Transcripts.load(rootfs, home, inHome)!!.cwd)
+        assertNull(Transcripts.load(rootfs, home, other))
         assertTrue(Transcripts.isSessionId(inHome))
         assertFalse(Transcripts.isSessionId("../../../../etc/passwd-is-36-chars-x"))
         assertTrue(Transcripts.listAll(File(dir, "none"), home).isEmpty())
@@ -219,6 +216,34 @@ class TranscriptsTest {
         val text = Attachments.message("", listOf("/home/pagurus/agents/$id/attachments/a.png", "/home/pagurus/agents/$id/attachments/b.txt"))
         val line = JSONObject().put("type", "user").put("message", JSONObject().put("role", "user").put("content", text))
         File(dir, "$id.jsonl").writeText("$line\n")
-        assertEquals("a.png, b.txt", Transcripts.list(dir).single().title)
+        assertEquals("a.png, b.txt", Transcripts.listAll(rootfs, home).single().title)
+    }
+
+    @Test
+    fun `transcripts are read and renamed where links lead in Linux, never out of it`() {
+        val id = "55555555-5555-5555-5555-555555555555"
+        val line = """{"type":"user","message":{"role":"user","content":"hi"}}""" + "\n"
+        val outside = Files.createTempDirectory("outside").toFile()
+        try {
+            val private = File(outside, "$id.jsonl").apply { writeText(line) }
+            Files.createSymbolicLink(File(dir, "$id.jsonl").toPath(), private.toPath())
+            val project = File(rootfs, Transcripts.project(home, Transcripts.folder(home, id)))
+            Files.createSymbolicLink(project.toPath(), outside.toPath())
+
+            assertTrue(Transcripts.listAll(rootfs, home).isEmpty())
+            assertNull(Transcripts.load(rootfs, home, id))
+            assertFalse(Transcripts.rename(rootfs, home, id, "x"))
+            assertEquals(line, private.readText())
+
+            // As --link2symlink keeps hard links.
+            val stored = File(rootfs, ".l2s/.l2s.file0001").apply { parentFile!!.mkdirs(); writeText(line) }
+            File(dir, "$id.jsonl").delete()
+            Files.createSymbolicLink(File(dir, "$id.jsonl").toPath(), stored.toPath())
+            assertTrue(Transcripts.rename(rootfs, home, id, "Greeting"))
+            assertEquals(listOf(id to "Greeting"), Transcripts.listAll(rootfs, home).map { it.id to it.title })
+            assertEquals(2, stored.readLines().size)
+        } finally {
+            outside.deleteRecursively()
+        }
     }
 }
