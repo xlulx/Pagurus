@@ -171,4 +171,92 @@ class AgentHarnessTest {
         assertEquals("keep", kept.readText())
         assertEquals("working copy", draft.readText())
     }
+
+    private class Conversation(dir: File) {
+        val rootfs = File(dir, "rootfs")
+        val home = "/home/pagurus"
+        val id = "22222222-2222-2222-2222-222222222222"
+        val inHome = File(rootfs, Transcripts.project(home))
+        val inFolder = File(rootfs, Transcripts.project(home, ClaudeCode.conversationFolder(home, id)))
+        val working = File(rootfs, "home/pagurus/agents/$id")
+        val draft = File(working, "draft.txt").apply { parentFile!!.mkdirs(); writeText("working copy") }
+
+        fun write(project: File) = File(project, "$id.jsonl").apply {
+            parentFile!!.mkdirs()
+            writeText("""{"type":"user","message":{"role":"user","content":"hi"}}""" + "\n")
+            File(project, "$id/subagents").mkdirs()
+        }
+
+        fun link(at: File, target: String) {
+            at.parentFile!!.mkdirs()
+            Files.createSymbolicLink(at.toPath(), java.nio.file.Paths.get(target))
+        }
+
+        fun listed() = ClaudeCode.conversations(rootfs, home).map { it.id }
+        fun delete() = ClaudeCode.deleteConversation(rootfs, home, id)
+    }
+
+    @Test
+    fun `a folder a project link leads to stays, and so does a project with others in it`() = with(Conversation(dir)) {
+        val shared = File(rootfs, "srv/shared")
+        write(shared)
+        link(inFolder, "/srv/shared")
+        write(inHome)
+        File(inHome, "other").writeText("kept")
+
+        delete()
+
+        assertTrue(listed().isEmpty())
+        assertFalse(working.exists())
+        assertEquals(0, shared.list()!!.size)
+        assertTrue(Files.isSymbolicLink(inFolder.toPath()))
+        assertEquals(listOf("other"), inHome.list()!!.toList())
+    }
+
+    @Test
+    fun `nothing is deleted when a transcript is a link that leads to no file in Linux`() = with(Conversation(dir)) {
+        val outside = File(dir, "outside.jsonl").apply { writeText("keep") }
+        write(inHome)
+        for (target in listOf("missing", outside.path, "/home")) {
+            val broken = File(inFolder, "$id.jsonl")
+            link(broken, target)
+            assertThrows(IOException::class.java) { delete() }
+            assertEquals("working copy", draft.readText())
+            assertTrue(File(inHome, "$id/subagents").isDirectory)
+            assertTrue(Files.isSymbolicLink(broken.toPath()))
+            assertEquals(listOf(id), listed())
+            broken.delete()
+        }
+        assertEquals("keep", outside.readText())
+        delete()
+        assertTrue(listed().isEmpty())
+    }
+
+    @Test
+    fun `a transcript inside the conversation's own folder goes with it`() = with(Conversation(dir)) {
+        write(File(working, "history"))
+        link(inFolder, "/home/pagurus/agents/$id/history")
+        // The same folder by another way.
+        link(inHome, "../../agents/$id/history")
+        assertTrue(id in listed())
+
+        delete()
+
+        assertFalse(working.exists())
+        assertTrue(listed().isEmpty())
+    }
+
+    @Test
+    fun `a working folder that is a link goes without what it leads to`() = with(Conversation(dir)) {
+        write(inFolder)
+        val elsewhere = File(rootfs, "srv/work").apply { parentFile!!.mkdirs() }
+        assertTrue(working.renameTo(elsewhere))
+        link(working, "/srv/work")
+
+        delete()
+
+        assertFalse(Files.isSymbolicLink(working.toPath()))
+        assertEquals("working copy", File(elsewhere, "draft.txt").readText())
+        assertTrue(listed().isEmpty())
+    }
 }

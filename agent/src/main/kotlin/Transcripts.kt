@@ -118,25 +118,36 @@ internal object Transcripts {
         return true
     }
 
-    /** With its folder and what Claude Code keeps beside it. The transcript goes last: until then it can be tried again. */
+    /**
+     * With its folder and what Claude Code keeps beside it. All of it is found first, so a link that leads nowhere stops
+     * this before anything is gone. Transcripts go last: until then it can be tried again.
+     */
     fun delete(rootfs: File, home: String, id: String) {
         if (!isSessionId(id) || !rootfs.isDirectory) return
         LinuxFiles(rootfs).use { linux ->
             val working = existing(linux, "$home/$FOLDERS")?.let { linux.child(it, id) }
-            var project: LinuxFiles.Entry? = null
-            var transcript: LinuxFiles.Entry? = null
-            for (cwd in listOf(folder(home, id), home)) {
-                project = existing(linux, project(home, cwd)) ?: continue
-                transcript = linux.child(project, "$id.jsonl") ?: continue
-                break
+            val beside = ArrayList<LinuxFiles.Entry>()
+            val transcripts = ArrayList<LinuxFiles.Entry>()
+            val projects = ArrayList<LinuxFiles.Entry>()
+            for (path in listOf(folder(home, id), home).map { project(home, it) }) {
+                val project = existing(linux, path) ?: continue
+                val transcript = linux.child(project, "$id.jsonl") ?: continue
+                if (linux.find(transcript.name, from = project)?.isFile != true) {
+                    throw IOException("$path/${transcript.name} is not a file, or a link that leads to none in Linux.")
+                }
+                transcripts += transcript
+                linux.child(project, id)?.let(beside::add)
+                // Where a link leads is not Claude Code's own folder.
+                linux.find(path, followLast = false)?.takeIf { it.isFolder }?.let(projects::add)
             }
-            if (transcript?.isFolder == true) throw IOException("Transcript is a directory: $id.jsonl")
-            val beside = if (transcript != null) linux.child(project!!, id) else null
-            val all = listOfNotNull(working, beside, transcript)
+            val all = listOfNotNull(working) + beside + transcripts
             all.forEach(linux::checkDeletable)
-            all.forEach(linux::delete)
-            // The transcript is already gone. Empty-project cleanup is best-effort.
-            if (transcript != null) runCatching { linux.deleteEmptyFolder(project!!) }
+            for (entry in all) {
+                // With links, one can be in another that went before it.
+                if (linux.child(entry.above!!, entry.name) != null) linux.delete(entry)
+            }
+            // The conversation is already gone: a project with others in it stays.
+            for (project in projects) runCatching { linux.deleteEmptyFolder(project) }
         }
     }
 
