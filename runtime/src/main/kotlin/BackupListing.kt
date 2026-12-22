@@ -35,9 +35,9 @@ internal class BackupListing {
 
     /**
      * Throws when tar would extract something through a link, or put a folder in its place: one in [home], or one the
-     * backup itself brings, which can lead to one in the home.
+     * backup itself brings, which can lead to one in the home. Returns the home's identity, for [HomeBackup.restoreCommand].
      */
-    fun check(rootfs: File, home: String) = LinuxFiles(rootfs).use { linux ->
+    fun check(rootfs: File, home: String): String = LinuxFiles(rootfs).use { linux ->
         val top = linux.find(home) ?: throw IOException("$home is missing")
         for (folder in folders) linux.scoped {
             var at: LinuxFiles.Entry? = top
@@ -56,6 +56,7 @@ internal class BackupListing {
                 }
             }
         }
+        top.deviceAndInode
     }
 
     private fun refuse(reason: String): Nothing = throw IOException("The backup was not restored: $reason")

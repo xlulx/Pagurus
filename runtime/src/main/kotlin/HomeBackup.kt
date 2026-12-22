@@ -17,7 +17,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 object HomeBackup {
     const val MIME_TYPE = "application/gzip"
 
-    /** [home] is given, as `$HOME` need not be it: runuser takes that from /etc/passwd. */
     fun backupCommand(home: String) = listOf(
         "/bin/sh", "-c",
         "cd -- \"\$1\" && exec tar --create --gzip --file=- --exclude=.claude/.credentials.json --warning=no-file-changed .",
@@ -31,10 +30,13 @@ object HomeBackup {
         listOf("/bin/sh", "-c", "export LC_ALL=C; exec tar --list --verbose --numeric-owner --quoting-style=c --gzip --file=-"),
     )
 
-    fun restoreCommand(home: String) = listOf(
+    /** Extracts only when [home] is the folder with [identity] in Linux too, where shared storage can be in its place. */
+    fun restoreCommand(home: String, identity: String) = listOf(
         "/bin/sh", "-c",
-        "cd -- \"\$1\" && exec tar --extract --gzip --file=- --no-same-owner",
-        "sh", home,
+        "cd -- \"\$1\" || exit; " +
+            "[ \"\$(stat --format=%d:%i .)\" = \"\$2\" ] || { echo \"The backup was not restored: \$1 leads out of Linux's own files.\" >&2; exit 1; }; " +
+            "exec tar --extract --gzip --file=- --no-same-owner",
+        "sh", home, identity,
     )
 
     fun fileName(date: LocalDate): String = "pagurus-home-$date.tar.gz"
@@ -87,8 +89,8 @@ object HomeBackup {
         ready()
         // Again, as programs in Linux ran until now. What is checked last is what is extracted to.
         val last = home()
-        listing.check(rootfs, last)
-        copy.inputStream().use { feed(start(restoreCommand(last)), it, progress, free = free) }
+        val checked = listing.check(rootfs, last)
+        copy.inputStream().use { feed(start(restoreCommand(last, checked)), it, progress, free = free) }
         read
     } finally {
         copy.delete()

@@ -31,11 +31,14 @@ class HomeBackupTest {
 
     /** The guest path the command goes to is a path in [rootfs]. */
     private fun start(command: List<String>, rootfs: File): Process {
-        val onHost = if (command in HomeBackup.CHECK_COMMANDS) command else command.dropLast(1) + File(rootfs, command.last()).path
+        val onHost = if (command in HomeBackup.CHECK_COMMANDS) command else {
+            command.take(HOME) + File(rootfs, command[HOME]).path + command.drop(HOME + 1)
+        }
         return ProcessBuilder(ProotCommand.UMASK_WRAPPER + onHost).also { it.environment()["HOME"] = configuredHome.path }.start()
     }
 
-    private val extracts = HomeBackup.restoreCommand("/")
+    /** The commands other than the checks, by the home they are for. */
+    private val extracted get() = started.filter { it !in HomeBackup.CHECK_COMMANDS }.map { it[HOME] }
 
     private fun write(file: File, text: String) = file.apply { parentFile!!.mkdirs(); writeText(text) }
 
@@ -182,7 +185,7 @@ class HomeBackupTest {
         } catch (e: IOException) {
             for (part in says) assertTrue(e.message!!, e.message!!.contains(part))
         }
-        assertFalse(extracts in started)
+        assertEquals(emptyList<String>(), extracted)
         assertEquals(before, home.walk().toList())
         assertFalse(copy.exists())
     }
@@ -238,7 +241,7 @@ class HomeBackupTest {
         } catch (e: IOException) {
             assertTrue(e.message!!, e.message!!.contains("~/data is"))
         }
-        assertFalse(extracts in started)
+        assertEquals(emptyList<String>(), extracted)
         assertEquals(0, outside.list()!!.size)
     }
 
@@ -263,10 +266,22 @@ class HomeBackupTest {
         home = "old"
         HomeBackup.restore(ByteArrayInputStream(archive(TarArchiveEntry("data/file"))), copy, rootfs, { "/$home" },
             { started += it; start(it, rootfs) }, ready = { home = "new" })
-        assertEquals(HomeBackup.CHECK_COMMANDS + listOf(HomeBackup.restoreCommand("/new")), started)
+        assertEquals(HomeBackup.CHECK_COMMANDS, started.dropLast(1))
+        assertEquals(listOf("/new"), extracted)
         assertEquals("x", File(new, "data/file").readText())
         assertEquals(0, File(rootfs, "old").list()!!.size)
         assertEquals(0, configuredHome.list()!!.size)
+    }
+
+    @Test
+    fun `nothing is extracted when the home is another folder in Linux`() {
+        val home = tmp.newFolder("home")
+        val shared = tmp.newFolder("shared")
+        val error = assertThrows(IOException::class.java) {
+            HomeBackup.restore(ByteArrayInputStream(archive(TarArchiveEntry("data/file"))), copy, home, { "/" }, { start(it, if (it in HomeBackup.CHECK_COMMANDS) home else shared) })
+        }
+        assertTrue(error.message!!, error.message!!.contains("leads out of Linux"))
+        assertEquals(0, home.list()!!.size + shared.list()!!.size)
     }
 
     @Test
@@ -312,7 +327,7 @@ class HomeBackupTest {
         } catch (e: IOException) {
             assertTrue(e.message!!, e.message!!.contains("not in gzip format"))
         }
-        assertFalse(extracts in started)
+        assertEquals(emptyList<String>(), extracted)
         assertEquals(0, home.list()!!.size)
     }
 
@@ -329,7 +344,7 @@ class HomeBackupTest {
         } catch (e: IOException) {
             assertEquals("The backup stopped arriving for 60 s.", e.message)
         }
-        assertFalse(extracts in started)
+        assertEquals(emptyList<String>(), extracted)
         assertEquals(0, home.list()!!.size)
     }
 
@@ -347,7 +362,7 @@ class HomeBackupTest {
             assertEquals("The backup stopped arriving for 60 s.", e.message)
         }
         assertEquals("changed since", File(home, "notes").readText())
-        assertFalse(extracts in started)
+        assertEquals(emptyList<String>(), extracted)
         assertFalse(copy.exists())
     }
 
@@ -365,7 +380,7 @@ class HomeBackupTest {
             assertEquals("The backup stopped arriving for 60 s.", e.message)
         }
         assertEquals("changed since", File(home, "notes").readText())
-        assertFalse(extracts in started)
+        assertEquals(emptyList<String>(), extracted)
         assertFalse(copy.exists())
     }
 
@@ -384,7 +399,7 @@ class HomeBackupTest {
             assertTrue(e.message!!, e.message!!.isNotBlank())
         }
         assertEquals("changed since", File(home, "notes").readText())
-        assertFalse(extracts in started)
+        assertEquals(emptyList<String>(), extracted)
     }
 
     @Test
@@ -406,7 +421,8 @@ class HomeBackupTest {
         restore(archive, other, once)
 
         assertEquals("from the backup", File(other, "notes").readText())
-        assertEquals(HomeBackup.CHECK_COMMANDS + listOf(extracts), started)
+        assertEquals(HomeBackup.CHECK_COMMANDS, started.dropLast(1))
+        assertEquals(listOf("/"), extracted)
         assertFalse(copy.exists())
     }
 
@@ -430,7 +446,7 @@ class HomeBackupTest {
             assertTrue(e.message!!, e.message!!.isNotBlank())
         }
         assertEquals("changed since", File(home, "notes").readText())
-        assertFalse(extracts in started)
+        assertEquals(emptyList<String>(), extracted)
 
         assertEquals(archive.size.toLong(), restore(archive, home))
         assertEquals("from the backup", File(home, "notes").readText())
@@ -465,7 +481,7 @@ class HomeBackupTest {
             assertEquals("The backup would take more space than the device has.", e.message)
         }
         assertFalse(ready)
-        assertFalse(extracts in started)
+        assertEquals(emptyList<String>(), extracted)
     }
 
     @Test
@@ -512,7 +528,8 @@ class HomeBackupTest {
         val run = { command: List<String> -> events.add(command); start(command, home) }
 
         HomeBackup.restore(ByteArrayInputStream(archive), copy, home, { "/" }, run, ready = { events += "ready" })
-        assertEquals(HomeBackup.CHECK_COMMANDS + "ready" + listOf(extracts), events)
+        assertEquals(HomeBackup.CHECK_COMMANDS + "ready", events.dropLast(1))
+        assertEquals("/", (events.last() as List<*>)[HOME])
 
         events.clear()
         try {
@@ -526,5 +543,10 @@ class HomeBackupTest {
     @Test
     fun `backups are named by date`() {
         assertEquals("pagurus-home-2026-12-09.tar.gz", HomeBackup.fileName(LocalDate.of(2026, 12, 9)))
+    }
+
+    private companion object {
+        /** Where the home is in a command. */
+        const val HOME = 4
     }
 }

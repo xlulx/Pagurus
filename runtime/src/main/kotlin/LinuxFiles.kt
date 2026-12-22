@@ -37,6 +37,9 @@ class LinuxFiles(private val rootfs: File) : AutoCloseable {
         /** Null for what is neither a file nor a folder, or cannot be opened for reading. */
         fun identity(): Identity? = NativeFiles.generation(fd).takeIf { it >= 0 }?.let { Identity(status[2], it) }
 
+        /** As `stat --format=%d:%i` writes it. */
+        internal val deviceAndInode get() = "${status[1].toULong()}:${status[2].toULong()}"
+
         fun isSame(other: Entry) = status[1] == other.status[1] && status[2] == other.status[2]
 
         fun read(): InputStream {
