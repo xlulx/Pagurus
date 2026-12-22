@@ -158,15 +158,19 @@ NATIVE(jint, createFolder)(JNIEnv *env, jobject thiz, jint folder, jbyteArray na
     if (!read_path(env, name, path)) return -errno;
     if (mkdirat(folder, path, (mode_t) mode) != 0) return -errno;
     int fd = openat(folder, path, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0) return -errno;
-    char opened[32];
-    descriptor_path(opened, fd);
-    if (chmod(opened, (mode_t) mode) == 0) return fd;
+    if (fd >= 0) {
+        char opened[32];
+        descriptor_path(opened, fd);
+        if (chmod(opened, (mode_t) mode) == 0) return fd;
+    }
     int error = errno;
-    close(fd);
+    if (fd >= 0) close(fd);
+    // Only an empty folder goes, whatever took the name since.
+    unlinkat(folder, path, AT_REMOVEDIR);
     return -error;
 }
 
+// [name] must be one nothing else uses: when the link cannot be opened, what is at its name is removed.
 NATIVE(jint, createLink)(JNIEnv *env, jobject thiz, jint folder, jbyteArray name, jbyteArray target) {
     (void) thiz;
     char path[PATH_MAX];
@@ -174,7 +178,10 @@ NATIVE(jint, createLink)(JNIEnv *env, jobject thiz, jint folder, jbyteArray name
     if (!read_path(env, name, path) || !read_path(env, target, target_path)) return -errno;
     if (symlinkat(target_path, folder, path) != 0) return -errno;
     int fd = openat(folder, path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
-    return fd < 0 ? -errno : fd;
+    if (fd >= 0) return fd;
+    int error = errno;
+    unlinkat(folder, path, 0);
+    return -error;
 }
 
 NATIVE(jint, remove)(JNIEnv *env, jobject thiz, jint folder, jbyteArray name, jboolean is_folder) {

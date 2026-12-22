@@ -161,9 +161,14 @@ class LinuxFiles(private val rootfs: File) : AutoCloseable {
             temporary.file.writeBytes(content)
             move(temporary, folder, name, replace = true)
         } catch (e: IOException) {
-            runCatching { delete(temporary) }
+            discard(temporary)
             throw e
         }
+    }
+
+    /** For what was made under a [freshName]. Opens nothing, as having too much open may be why it has to go. */
+    internal fun discard(entry: Entry) {
+        NativeFiles.remove(entry.above!!.fd, entry.rawName, entry.isFolder)
     }
 
     /** Nothing is moved when [entry] is no longer at its name. */
@@ -182,9 +187,7 @@ class LinuxFiles(private val rootfs: File) : AutoCloseable {
 
     /** [emptied] runs once nothing is left in a folder. */
     internal fun delete(entry: Entry, emptied: () -> Unit) {
-        val folder = entry.above ?: throw IOException("the rootfs cannot be deleted")
-        if (!Files.isWritable(folder.file.toPath())) throw AccessDeniedException(entry.name)
-        checkInPlace(entry, folder)
+        val folder = checkDeletable(entry)
         if (entry.isFolder) {
             for (name in entry.rawNames()) scoped { child(entry, name)?.let { delete(it) } }
             emptied()
@@ -192,6 +195,14 @@ class LinuxFiles(private val rootfs: File) : AutoCloseable {
             checkInPlace(entry, folder)
         }
         NativeFiles.checked(NativeFiles.remove(folder.fd, entry.rawName, entry.isFolder), entry.name)
+    }
+
+    /** What [delete] checks first; for callers with more than one entry to delete. Returns the folder it is in. */
+    fun checkDeletable(entry: Entry): Entry {
+        val folder = entry.above ?: throw IOException("the rootfs cannot be deleted")
+        if (!Files.isWritable(folder.file.toPath())) throw AccessDeniedException(entry.name)
+        checkInPlace(entry, folder)
+        return folder
     }
 
     /** Unlike [delete], fails when something is in it. */

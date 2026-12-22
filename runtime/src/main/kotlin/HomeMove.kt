@@ -101,7 +101,7 @@ object HomeMove {
                 linux.checkInPlace(link, folder)
                 linux.move(replacement, folder, link.rawName, replace = true)
             } catch (e: IOException) {
-                runCatching { linux.delete(replacement) }
+                linux.discard(replacement)
                 throw e
             }
         }
