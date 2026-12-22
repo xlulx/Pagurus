@@ -259,4 +259,53 @@ class LinuxFilesTest {
         assertEquals(listOf(name), linux.root.names())
         assertArrayEquals(name.toByteArray(), linux.find("/$name")!!.rawName)
     }
+
+    @Test
+    fun `missing folders are made where links lead in Linux`() {
+        write("usr/share/there", "")
+        link("home/way", "/usr/share")
+        link("home/out", "${tmp.root.path}/outside")
+        link("home/file", "/usr/share/there")
+
+        assertEquals("folder", linux.makeFolders("/home/way/new/folder", 0b111_101_101).name)
+        assertEquals("rwxr-xr-x", mode(File(rootfs, "usr/share/new/folder")))
+        assertTrue(linux.makeFolders("new/folder", 0, from = linux.find("/usr/share")!!).isSame(linux.find("/usr/share/new/folder")!!))
+        assertThrows(IOException::class.java) { linux.makeFolders("/home/out/new", 0b111_101_101) }
+        assertThrows(IOException::class.java) { linux.makeFolders("/home/file/new", 0b111_101_101) }
+        assertFalse(there(File(tmp.root, "outside")))
+    }
+
+    @Test
+    fun `a write replaces what is at the name, a link too, and leaves nothing else`() {
+        val outside = tmp.newFile("outside")
+        link("etc/link", outside.path)
+        write("etc/file", "old")
+        val etc = linux.find("/etc")!!
+        val before = linux.find("/etc/file")!!
+
+        for (name in listOf("link", "file", "new")) linux.write(etc, name, "text".toByteArray(), 0b110_100_100)
+
+        assertEquals("", outside.readText())
+        assertEquals(listOf("file", "link", "new"), File(rootfs, "etc").list()!!.sorted())
+        for (name in listOf("link", "file", "new")) {
+            assertEquals("text", File(rootfs, "etc/$name").readText())
+            assertEquals("rw-r--r--", mode(File(rootfs, "etc/$name")))
+        }
+        assertEquals("whoever had it open keeps the old", "old", before.read().use { it.readBytes().decodeToString() })
+
+        write("etc/folder/kept", "kept")
+        assertThrows(IOException::class.java) { linux.write(etc, "folder", ByteArray(0), 0b110_100_100) }
+        assertEquals(listOf("file", "folder", "link", "new"), File(rootfs, "etc").list()!!.sorted())
+    }
+
+    @Test
+    fun `only an empty folder is deleted as one`() {
+        write("folder/file", "kept")
+        val folder = linux.find("/folder")!!
+        assertThrows(IOException::class.java) { linux.deleteEmptyFolder(folder) }
+        assertEquals("kept", text("/folder/file"))
+        File(rootfs, "folder/file").delete()
+        linux.deleteEmptyFolder(folder)
+        assertFalse(there(File(rootfs, "folder")))
+    }
 }

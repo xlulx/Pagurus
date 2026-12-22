@@ -167,6 +167,16 @@ NATIVE(jint, createFolder)(JNIEnv *env, jobject thiz, jint folder, jbyteArray na
     return -error;
 }
 
+NATIVE(jint, createLink)(JNIEnv *env, jobject thiz, jint folder, jbyteArray name, jbyteArray target) {
+    (void) thiz;
+    char path[PATH_MAX];
+    char target_path[PATH_MAX];
+    if (!read_path(env, name, path) || !read_path(env, target, target_path)) return -errno;
+    if (symlinkat(target_path, folder, path) != 0) return -errno;
+    int fd = openat(folder, path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    return fd < 0 ? -errno : fd;
+}
+
 NATIVE(jint, remove)(JNIEnv *env, jobject thiz, jint folder, jbyteArray name, jboolean is_folder) {
     (void) thiz;
     char path[PATH_MAX];
