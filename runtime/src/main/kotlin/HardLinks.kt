@@ -21,6 +21,9 @@ object HardLinks {
     /** A file's own name is its hidden name with this added. */
     private const val FILE_SUFFIX = ".0002"
 
+    /** Whether [name] is a hidden file's, which other names may lead to as well. */
+    fun isHidden(name: String): Boolean = name.startsWith(PREFIX)
+
     fun folder(rootfs: File): File = File(rootfs, FOLDER)
 
     /** proot falls back to the linked file's own folder when this one is missing. */

@@ -259,4 +259,33 @@ class AgentHarnessTest {
         assertEquals("working copy", File(elsewhere, "draft.txt").readText())
         assertTrue(listed().isEmpty())
     }
+
+    @Test
+    fun `the file a transcript leads to goes too, but not one with other names`() = with(Conversation(dir)) {
+        val elsewhere = write(File(rootfs, "srv/history"))
+        link(File(inFolder, "$id.jsonl"), "/srv/history/$id.jsonl")
+        // The same file by both ways.
+        link(File(inHome, "$id.jsonl"), "/srv/history/$id.jsonl")
+        delete()
+        assertFalse(elsewhere.exists())
+        assertTrue(listed().isEmpty())
+        assertFalse(inFolder.exists() || inHome.exists())
+
+        val shared = File(rootfs, ".l2s/.l2s.name0001.0002").apply { parentFile!!.mkdirs(); writeText("shared") }
+        link(File(rootfs, ".l2s/.l2s.name0001"), ".l2s.name0001.0002")
+        link(File(inFolder, "$id.jsonl"), "/.l2s/.l2s.name0001")
+        delete()
+        assertFalse(inFolder.exists())
+        assertEquals("shared", shared.readText())
+    }
+
+    @Test
+    fun `a project another project's link leads to stays`() = with(Conversation(dir)) {
+        write(inHome)
+        link(inFolder, inHome.name)
+        delete()
+        assertTrue(listed().isEmpty())
+        assertEquals(0, inHome.list()!!.size)
+        assertTrue(inFolder.isDirectory)
+    }
 }

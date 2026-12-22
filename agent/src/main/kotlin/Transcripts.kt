@@ -1,5 +1,6 @@
 package io.github.xlulx.pagurus.agent
 
+import io.github.xlulx.pagurus.runtime.HardLinks
 import io.github.xlulx.pagurus.runtime.LinuxFiles
 import org.json.JSONArray
 import org.json.JSONException
@@ -119,8 +120,9 @@ internal object Transcripts {
     }
 
     /**
-     * With its folder and what Claude Code keeps beside it. All of it is found first, so a link that leads nowhere stops
-     * this before anything is gone. Transcripts go last: until then it can be tried again.
+     * With its folder and what Claude Code keeps beside it, and the file a transcript leads to. All of it is found first,
+     * so a link that leads nowhere stops this before anything is gone. Transcripts go last: until then it can be tried
+     * again.
      */
     fun delete(rootfs: File, home: String, id: String) {
         if (!isSessionId(id) || !rootfs.isDirectory) return
@@ -129,16 +131,20 @@ internal object Transcripts {
             val beside = ArrayList<LinuxFiles.Entry>()
             val transcripts = ArrayList<LinuxFiles.Entry>()
             val projects = ArrayList<LinuxFiles.Entry>()
+            val linked = ArrayList<LinuxFiles.Entry>()
             for (path in listOf(folder(home, id), home).map { project(home, it) }) {
                 val project = existing(linux, path) ?: continue
                 val transcript = linux.child(project, "$id.jsonl") ?: continue
-                if (linux.find(transcript.name, from = project)?.isFile != true) {
+                val file = linux.find(transcript.name, from = project)
+                if (file?.isFile != true) {
                     throw IOException("$path/${transcript.name} is not a file, or a link that leads to none in Linux.")
                 }
+                // A hard link is a link too, but its file has other names.
+                if (transcript.isLink && !HardLinks.isHidden(file.name)) transcripts += file
                 transcripts += transcript
                 linux.child(project, id)?.let(beside::add)
                 // Where a link leads is not Claude Code's own folder.
-                linux.find(path, followLast = false)?.takeIf { it.isFolder }?.let(projects::add)
+                (if (linux.find(path, followLast = false)?.isFolder == true) projects else linked) += project
             }
             val all = listOfNotNull(working) + beside + transcripts
             all.forEach(linux::checkDeletable)
@@ -147,7 +153,7 @@ internal object Transcripts {
                 if (linux.child(entry.above!!, entry.name) != null) linux.delete(entry)
             }
             // The conversation is already gone: a project with others in it stays.
-            for (project in projects) runCatching { linux.deleteEmptyFolder(project) }
+            for (project in projects.filter { linked.none(it::isSame) }) runCatching { linux.deleteEmptyFolder(project) }
         }
     }
 
