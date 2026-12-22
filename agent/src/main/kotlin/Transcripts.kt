@@ -40,21 +40,23 @@ internal object Transcripts {
     fun listAll(rootfs: File, home: String): List<SessionSummary> = orNull(rootfs) { linux ->
         val inFolders = projectKey(folder(home, ""))
         val projects = linux.find("$home/$PROJECTS")?.takeIf { it.isFolder } ?: return@orNull null
-        val inHome = linux.find(projectKey(home), from = projects)?.takeIf { it.isFolder }?.let { names(it) }.orEmpty()
+        val inHome = found(linux, projectKey(home), projects)?.takeIf { it.isFolder }?.let { names(it) }.orEmpty()
             .filter(SESSION_FILE::matches).map { it.removeSuffix(".jsonl") to projectKey(home) }
         // Only the conversation the folder is for; others Claude Code may keep there are not the app's.
         val own = names(projects).filter { it.startsWith(inFolders) }.map { it.removePrefix(inFolders) to it }.filter { isSessionId(it.first) }
         (inHome + own).mapNotNull { (id, project) ->
             linux.scoped {
-                val file = try {
-                    linux.find("$project/$id.jsonl", from = projects)
-                } catch (e: IOException) {
-                    null
-                }
-                file?.takeIf { it.isFile }?.let { summary(it, id) }
+                found(linux, "$project/$id.jsonl", projects)?.takeIf { it.isFile }?.let { summary(it, id) }
             }
         }.sortedByDescending { it.lastActivity }
     }.orEmpty()
+
+    /** Null too for what cannot be opened: the other conversations are still listed. */
+    private fun found(linux: LinuxFiles, path: String, from: LinuxFiles.Entry): LinuxFiles.Entry? = try {
+        linux.find(path, from)
+    } catch (e: IOException) {
+        null
+    }
 
     private fun names(folder: LinuxFiles.Entry): List<String> = try {
         folder.names()
@@ -120,31 +122,28 @@ internal object Transcripts {
     }
 
     /**
-     * With its folder and what Claude Code keeps beside it. Unlike reading, this follows no link in the home: what one
-     * leads to need not be this conversation's. All is found first, so a link stops this before anything is gone.
-     * Transcripts go last: until then it can be tried again.
+     * With its folder and what Claude Code keeps beside it: the conversation [load] opens, not another one with its id.
+     * Unlike reading, this follows no link in the home: what one leads to need not be this conversation's. All is found
+     * first, so a link stops this before anything is gone. The transcript goes last: until then it can be tried again.
      */
     fun delete(rootfs: File, home: String, id: String) {
         if (!isSessionId(id) || !rootfs.isDirectory) return
         LinuxFiles(rootfs).use { linux ->
             val top = linux.find(home)?.takeIf { it.isFolder } ?: return
-            val content = ArrayList<LinuxFiles.Entry>()
-            val transcripts = ArrayList<LinuxFiles.Entry>()
-            folderWithoutLinks(linux, top, FOLDERS)?.let { linux.child(it, id) }?.let(content::add)
-            for (cwd in listOf(folder(home, id), home)) {
+            val working = folderWithoutLinks(linux, top, FOLDERS)?.let { linux.child(it, id) }
+            val transcript = listOf(folder(home, id), home).firstNotNullOfOrNull { cwd ->
                 val path = "$PROJECTS/${projectKey(cwd)}"
-                val project = folderWithoutLinks(linux, top, path) ?: continue
-                val transcript = linux.child(project, "$id.jsonl") ?: continue
-                if (transcript.isFolder) throw IOException("Transcript is a directory: $id.jsonl")
-                if (transcript.isLink && !HardLinks.isName(linux.target(transcript))) refuse("$path/$id.jsonl")
-                transcripts += transcript
-                linux.child(project, id)?.let(content::add)
+                folderWithoutLinks(linux, top, path)?.let { linux.child(it, "$id.jsonl") }?.also {
+                    if (it.isFolder) throw IOException("Transcript is a directory: $id.jsonl")
+                    if (it.isLink && !HardLinks.isName(linux.target(it))) refuse("$path/$id.jsonl")
+                }
             }
-            val all = content + transcripts
+            val project = transcript?.above
+            val all = listOfNotNull(working, project?.let { linux.child(it, id) }, transcript)
             all.forEach(linux::checkDeletable)
             all.forEach(linux::delete)
             // The conversation is already gone: a project with others in it stays.
-            for (transcript in transcripts) runCatching { linux.deleteEmptyFolder(transcript.above!!) }
+            if (project != null) runCatching { linux.deleteEmptyFolder(project) }
         }
     }
 

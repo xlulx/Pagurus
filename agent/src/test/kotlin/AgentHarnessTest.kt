@@ -190,7 +190,7 @@ class AgentHarnessTest {
     @Test
     fun `nothing is deleted through a link in the home, and the link is named`() = with(Conversation(dir)) {
         val homeFolder = File(rootfs, home)
-        for (way in listOf("agents", ".claude", ".claude/projects", ".claude/projects/${inFolder.name}", ".claude/projects/${inHome.name}")) {
+        for (way in listOf("agents", ".claude", ".claude/projects", ".claude/projects/${inFolder.name}")) {
             val transcripts = listOf(write(inFolder), write(inHome))
             val at = File(homeFolder, way)
             val elsewhere = File(rootfs, "srv/elsewhere").apply { parentFile!!.mkdirs() }
@@ -207,7 +207,41 @@ class AgentHarnessTest {
             assertEquals("working copy", draft.readText())
         }
         delete()
-        assertFalse(working.exists() || inFolder.exists() || inHome.exists())
+        assertFalse(working.exists() || inFolder.exists())
+    }
+
+    @Test
+    fun `another conversation with the same id stays, and can be deleted next`() = with(Conversation(dir)) {
+        write(inFolder)
+        val other = write(inHome).apply { appendText("other\n") }
+        delete()
+        assertFalse(working.exists() || inFolder.exists())
+        assertTrue(other.readText().endsWith("other\n") && File(inHome, "$id/subagents").isDirectory)
+        assertEquals(listOf(id), listed())
+        delete()
+        assertFalse(inHome.exists())
+    }
+
+    @Test
+    fun `a link in the home's project does not matter to a conversation in its own`() = with(Conversation(dir)) {
+        write(inFolder)
+        link(inHome, "/srv/elsewhere")
+        delete()
+        assertFalse(working.exists() || inFolder.exists())
+        assertTrue(Files.isSymbolicLink(inHome.toPath()))
+
+        draft.parentFile!!.mkdirs()
+        draft.writeText("working copy")
+        assertThrows(IOException::class.java) { delete() }
+        assertEquals("working copy", draft.readText())
+    }
+
+    @Test
+    fun `conversations are listed when the home's project cannot be opened`() = with(Conversation(dir)) {
+        write(inFolder)
+        // Too long a name fails for root as well, unlike a folder without permission.
+        link(inHome, "x".repeat(300))
+        assertEquals(listOf(id), listed())
     }
 
     @Test
