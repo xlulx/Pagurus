@@ -2,15 +2,7 @@ package io.github.xlulx.pagurus.runtime
 
 import java.io.File
 import java.io.IOException
-import java.nio.file.FileAlreadyExistsException
-import java.nio.file.FileVisitResult
-import java.nio.file.Files
-import java.nio.file.LinkOption
-import java.nio.file.Path
-import java.nio.file.Paths
-import java.nio.file.SimpleFileVisitor
-import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.AccessDeniedException
 
 /**
  * Runs when a rootfs gains the user (an update from an older rootfs keeps /root). What the new home already has stays
@@ -28,81 +20,93 @@ object HomeMove {
     private const val OLD_FOLDERS = "-root-agents-"
     private const val NEW_FOLDERS = "-home-pagurus-agents-"
 
+    private const val PRIVATE_FOLDER = 0b111_000_000
+    private const val PRIVATE_FILE = 0b110_000_000
+
     fun run(rootfs: File, user: GuestUser = GuestUser.PAGURUS) {
-        val to = File(rootfs, user.home.removePrefix("/"))
-        val marker = File(to, MARKER)
-        if (!to.isDirectory || exists(marker)) return
-        val from = File(rootfs, GuestUser.ROOT.home.removePrefix("/"))
-        for (entry in from.listFiles().orEmpty().sortedBy { it.name }) {
-            val target = File(to, entry.name)
-            if (exists(target)) continue
-            if (!entry.renameTo(target)) throw IOException("cannot move /root/${entry.name}")
-        }
-        moveConversations(File(to, ".claude/projects"))
-        fixSymlinks(from, to, user.home)
-        marker.parentFile!!.mkdirs()
-        marker.writeText("")
+        if (rootfs.isDirectory) LinuxFiles(rootfs).use { Move(it, user.home).run() }
     }
 
-    private fun moveConversations(projects: File) {
-        for (folder in projects.listFiles { file -> file.isDirectory && file.name.startsWith(OLD_FOLDERS) }.orEmpty()) {
-            val target = File(projects, NEW_FOLDERS + folder.name.removePrefix(OLD_FOLDERS))
-            if (!exists(target) && !folder.renameTo(target)) throw IOException("cannot move conversation ${folder.name}")
+    private class Move(private val linux: LinuxFiles, private val home: String) {
+        fun run() {
+            val to = linux.find(home)?.takeIf { it.isFolder } ?: return
+            if (linux.find(MARKER, from = to, followLast = false) != null) return
+            val from = linux.find(GuestUser.ROOT.home)?.takeIf { it.isFolder }
+            if (from != null) moveAll(from, to)
+            linux.find(".claude/projects", from = to)?.takeIf { it.isFolder }?.let(::moveConversations)
+            fixLinks(from, to, to)
+            val state = linux.makeFolders(MARKER.substringBeforeLast('/'), PRIVATE_FOLDER, from = to)
+            linux.createFile(state, MARKER.substringAfterLast('/'), PRIVATE_FILE)
         }
-        val old = File(projects, OLD_PROJECT)
-        if (!old.isDirectory) return
-        val new = File(projects, NEW_PROJECT).apply { mkdirs() }
-        for (entry in old.listFiles().orEmpty()) {
-            val target = File(new, entry.name)
-            if (!exists(target) && !entry.renameTo(target)) throw IOException("cannot move conversation ${entry.name}")
-        }
-        old.delete()
-    }
 
-    /** proot shows links by guest path; ones made with --link2symlink may hold the host path. */
-    private fun fixSymlinks(from: File, to: File, home: String) {
-        val prefixes = listOf(GuestUser.ROOT.home to home, from.path to to.path)
-        Files.walkFileTree(to.toPath(), object : SimpleFileVisitor<Path>() {
-            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                if (attrs.isSymbolicLink) fix(file)
-                return FileVisitResult.CONTINUE
+        /** But not over what [to] has. */
+        private fun moveAll(from: LinuxFiles.Entry, to: LinuxFiles.Entry) {
+            for (name in from.rawNames()) linux.scoped {
+                val entry = linux.child(from, name)
+                if (entry != null && linux.child(to, name) == null) linux.move(entry, to, name)
             }
+        }
 
-            override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult = FileVisitResult.CONTINUE
-
-            private fun fix(link: Path) {
-                val target = Files.readSymbolicLink(link).toString()
-                for ((old, new) in prefixes) {
-                    if (target != old && !target.startsWith("$old/")) continue
-                    val rest = target.removePrefix(old)
-                    val name = rest.removePrefix("/").substringBefore('/')
-                    // Only entries that moved: the rest of /root is still there.
-                    if (name.isEmpty() || exists(File(from, name)) || !exists(File(to, name))) return
-                    // Replaced in one rename: a move cut short never finds it gone.
-                    val replacement = newLink(link, Paths.get(new + rest))
-                    try {
-                        Files.move(replacement, link, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                    } catch (e: IOException) {
-                        Files.deleteIfExists(replacement)
-                        throw e
-                    }
-                    return
+        private fun moveConversations(projects: LinuxFiles.Entry) {
+            for (name in projects.names().filter { it.startsWith(OLD_FOLDERS) }) linux.scoped {
+                val folder = linux.child(projects, name)
+                val new = NEW_FOLDERS + name.removePrefix(OLD_FOLDERS)
+                if (folder != null && linux.find(name, from = projects)?.isFolder == true && linux.child(projects, new) == null) {
+                    linux.move(folder, projects, new)
                 }
             }
-        })
-    }
-
-    /** A short name, so a link near the length limit still has room, and a fresh one: nothing there is replaced. */
-    private fun newLink(beside: Path, target: Path): Path {
-        for (i in 0 until 1000) {
-            try {
-                return Files.createSymbolicLink(beside.resolveSibling(".pagurus-link-$i"), target)
-            } catch (e: FileAlreadyExistsException) {
-                continue
+            val old = linux.find(OLD_PROJECT, from = projects)?.takeIf { it.isFolder } ?: return
+            moveAll(old, linux.makeFolders(NEW_PROJECT, PRIVATE_FOLDER, from = projects))
+            val entry = linux.child(projects, OLD_PROJECT)
+            if (old.isEmpty() && entry != null) {
+                if (entry.isLink) linux.delete(entry) else linux.deleteEmptyFolder(entry)
             }
         }
-        throw IOException("no free name beside $beside")
-    }
 
-    private fun exists(file: File) = Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+        /** proot shows links by guest path; ones made with --link2symlink may hold the host path. */
+        private val prefixes = (listOf("") + linux.rootfsPaths).map { characters(it + GuestUser.ROOT.home) to characters(it + home) }
+
+        private fun fixLinks(from: LinuxFiles.Entry?, to: LinuxFiles.Entry, folder: LinuxFiles.Entry) {
+            val names = try {
+                folder.rawNames()
+            } catch (e: AccessDeniedException) {
+                return
+            }
+            for (name in names) linux.scoped {
+                val entry = try {
+                    linux.child(folder, name)
+                } catch (e: AccessDeniedException) {
+                    null
+                }
+                when {
+                    entry == null -> Unit
+                    entry.isFolder -> fixLinks(from, to, entry)
+                    entry.isLink -> fix(from, to, folder, entry)
+                }
+            }
+        }
+
+        private fun fix(from: LinuxFiles.Entry?, to: LinuxFiles.Entry, folder: LinuxFiles.Entry, link: LinuxFiles.Entry) {
+            val target = String(NativeFiles.readLink(link.fd) ?: return, Charsets.ISO_8859_1)
+            val (old, new) = prefixes.firstOrNull { (old) -> target == old || target.startsWith("$old/") } ?: return
+            val rest = target.removePrefix(old)
+            val name = rest.removePrefix("/").substringBefore('/')
+            if (name.isEmpty() || name == "." || name == "..") return
+            // Only entries that moved: the rest of /root is still there.
+            val entry = name.toByteArray(Charsets.ISO_8859_1)
+            if (from != null && linux.child(from, entry) != null || linux.child(to, entry) == null) return
+            // Replaced in one rename: a move cut short never finds it gone.
+            val replacement = linux.createLink(folder, LinuxFiles.freshName(), (new + rest).toByteArray(Charsets.ISO_8859_1))
+            try {
+                linux.checkInPlace(link, folder)
+                linux.move(replacement, folder, link.rawName, replace = true)
+            } catch (e: IOException) {
+                runCatching { linux.delete(replacement) }
+                throw e
+            }
+        }
+
+        /** Of a path's bytes, one each: Linux names need not be UTF-8. */
+        private fun characters(path: String) = String(path.toByteArray(), Charsets.ISO_8859_1)
+    }
 }
