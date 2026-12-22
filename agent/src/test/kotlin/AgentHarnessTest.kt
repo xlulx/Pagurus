@@ -89,7 +89,7 @@ class AgentHarnessTest {
         val home = "/home/pagurus"
         val id = "22222222-2222-2222-2222-222222222222"
         val cwd = ClaudeCode.conversationFolder(home, id)
-        val project = Transcripts.directory(rootfs, home, cwd)
+        val project = File(rootfs, Transcripts.project(home, cwd))
         val draft = File(rootfs, "${cwd.removePrefix("/")}/draft.txt").apply {
             parentFile!!.mkdirs()
             writeText("working copy")
@@ -108,7 +108,7 @@ class AgentHarnessTest {
         val rootfs = File(dir, "rootfs")
         val home = "/home/pagurus"
         val id = "22222222-2222-2222-2222-222222222222"
-        val project = Transcripts.directory(rootfs, home, ClaudeCode.conversationFolder(home, id))
+        val project = File(rootfs, Transcripts.project(home, ClaudeCode.conversationFolder(home, id)))
         File(project, "$id.jsonl").apply {
             parentFile!!.mkdirs()
             writeText("""{"type":"user","message":{"role":"user","content":"hi"}}""" + "\n")

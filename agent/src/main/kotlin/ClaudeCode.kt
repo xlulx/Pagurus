@@ -137,13 +137,10 @@ exit "${'$'}status"
 
     override fun conversations(rootfs: File, home: String): List<SessionSummary> = Transcripts.listAll(rootfs, home)
 
-    override fun loadConversation(rootfs: File, home: String, id: String): ChatState? {
-        val directory = Transcripts.directoryOf(rootfs, home, id) ?: return null
-        return Transcripts.load(directory, id)?.copy(cwd = Transcripts.cwdOf(rootfs, home, id))
-    }
+    override fun loadConversation(rootfs: File, home: String, id: String): ChatState? = Transcripts.load(rootfs, home, id)
 
     override fun renameConversation(rootfs: File, home: String, id: String, title: String): Boolean =
-        Transcripts.directoryOf(rootfs, home, id)?.let { Transcripts.rename(it, id, title) } ?: false
+        Transcripts.rename(rootfs, home, id, title)
 
     override fun deleteConversation(rootfs: File, home: String, id: String) {
         if (!Transcripts.isSessionId(id)) return
