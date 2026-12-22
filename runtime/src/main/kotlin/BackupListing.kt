@@ -13,7 +13,7 @@ internal class BackupListing {
     var onDisk = 0L
         private set
 
-    /** Those entries are in, and hard links lead into. */
+    /** Those in it, those entries are in, and those hard links lead into. */
     private val folders = HashSet<String>()
     private val links = HashSet<String>()
     private var kept = 0L
@@ -21,7 +21,7 @@ internal class BackupListing {
     fun add(line: String) {
         onDisk += onDisk(line)
         val (name, end) = quoted(line, 0)
-        keep(folders, parts(name).dropLast(1))
+        keep(folders, if (line[0] == 'd') parts(name) else parts(name).dropLast(1))
         if (line[0] == 'l' || line[0] == 'h') keep(links, parts(name))
         if (line[0] == 'h') keep(folders, parts(quoted(line, end).first).dropLast(1))
     }
@@ -34,8 +34,8 @@ internal class BackupListing {
     }
 
     /**
-     * Throws when tar would extract something through a link: one in [home], or one the backup itself brings, which
-     * can lead to one in the home.
+     * Throws when tar would extract something through a link, or put a folder in its place: one in [home], or one the
+     * backup itself brings, which can lead to one in the home.
      */
     fun check(rootfs: File, home: String) = LinuxFiles(rootfs).use { linux ->
         val top = linux.find(home) ?: throw IOException("$home is missing")
@@ -45,14 +45,14 @@ internal class BackupListing {
             for (name in folder.split('/')) {
                 if (path.isNotEmpty()) path.append('/')
                 path.append(name)
-                if (path.toString() in links) refuse("it has files in ${shown(path)}, which is a link in the backup itself.")
+                if (path.toString() in links) refuse("${shown(path)} is both a folder and a link in it.")
                 at = try {
                     at?.takeIf { it.isFolder }?.let { linux.child(it, bytes(name)) }
                 } catch (e: AccessDeniedException) {
                     refuse("${shown(path)} in your home cannot be opened.")
                 }
                 if (at?.isLink == true) {
-                    refuse("it has files in ${shown(path)}, which is a link in your home. Rename or remove the link, then restore again.")
+                    refuse("${shown(path)} is a folder in it, but a link in your home. Rename or remove the link, then restore again.")
                 }
             }
         }

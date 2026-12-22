@@ -49,7 +49,7 @@ object HomeBackup {
     /**
      * [copy] is outside Linux and removed afterwards; it stops growing while [free] space is below [SPACE_KEPT], and
      * so does the extraction. A backup that would take more than [capacity] once extracted is not extracted at all.
-     * [home] is the guest path of the folder it is extracted to, in [rootfs]. [start] runs a command in Linux; [ready]
+     * [home] tells the guest path of the folder it is extracted to, in [rootfs]. [start] runs a command in Linux; [ready]
      * is called once the copy has passed its checks, before it is extracted, and nothing else changes the home from
      * then on. Returns the bytes read.
      */
@@ -57,7 +57,7 @@ object HomeBackup {
         input: InputStream,
         copy: File,
         rootfs: File,
-        home: String,
+        home: () -> String,
         start: (List<String>) -> Process,
         free: () -> Long = { copy.absoluteFile.parentFile!!.usableSpace },
         capacity: () -> Long = { copy.absoluteFile.parentFile!!.totalSpace },
@@ -80,10 +80,10 @@ object HomeBackup {
         val listing = BackupListing()
         copy.inputStream().use { feed(start(list), it, onLine = listing::add) }
         if (listing.onDisk > capacity()) throw IOException("The backup would take more space than the device has.")
-        listing.check(rootfs, home)
+        listing.check(rootfs, home())
         ready()
-        // Again: programs in Linux ran until now.
-        listing.check(rootfs, home)
+        // Again, with the home asked for again: programs in Linux ran until now.
+        listing.check(rootfs, home())
         copy.inputStream().use { feed(start(RESTORE_COMMAND), it, progress, free = free) }
         read
     } finally {

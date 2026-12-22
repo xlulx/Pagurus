@@ -43,7 +43,7 @@ class HomeBackupTest {
     private val copy by lazy { File(tmp.root, "copy") }
 
     private fun restore(archive: ByteArray, home: File, input: InputStream = ByteArrayInputStream(archive)) =
-        HomeBackup.restore(input, copy, home, "/", { started += it; start(it, home) })
+        HomeBackup.restore(input, copy, home, { "/" }, { started += it; start(it, home) })
 
     private fun breaking(archive: ByteArray, upTo: Int) = object : InputStream() {
         var given = 0
@@ -71,7 +71,7 @@ class HomeBackupTest {
         val other = tmp.newFolder("other")
         val checking = mutableListOf<Long>()
         val progress = mutableListOf<Long>()
-        val read = HomeBackup.restore(ByteArrayInputStream(archive), copy, other, "/", { start(it, other) }, checking = { checking += it }) {
+        val read = HomeBackup.restore(ByteArrayInputStream(archive), copy, other, { "/" }, { start(it, other) }, checking = { checking += it }) {
             progress += it
         }
 
@@ -152,7 +152,7 @@ class HomeBackupTest {
         TarArchiveOutputStream(GzipCompressorOutputStream(bytes), "UTF-8").use { tar ->
             tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_GNU)
             for (entry in entries) {
-                val hasContent = !entry.isLink && !entry.isSymbolicLink
+                val hasContent = !entry.isDirectory && !entry.isLink && !entry.isSymbolicLink
                 if (hasContent) entry.size = 1
                 tar.putArchiveEntry(entry)
                 if (hasContent) tar.write('x'.code)
@@ -188,9 +188,10 @@ class HomeBackupTest {
             val at = File(home, name).apply { parentFile!!.mkdirs() }
             link(at, outside.path)
             for (prefix in listOf("", "./", "/", "../")) {
-                refused(archive(TarArchiveEntry("ok"), TarArchiveEntry("$prefix$name/sub/file", true)), home, "~/$name,", "in your home")
+                refused(archive(TarArchiveEntry("ok"), TarArchiveEntry("$prefix$name/sub/file", true)), home, "~/$name is", "in your home")
             }
-            refused(archive(TarArchiveEntry("ok"), tarLink("hard", "$name/file", TarConstants.LF_LINK)), home, "~/$name,")
+            refused(archive(TarArchiveEntry("ok"), tarLink("hard", "$name/file", TarConstants.LF_LINK)), home, "~/$name is")
+            refused(archive(TarArchiveEntry("ok"), TarArchiveEntry("$name/")), home, "~/$name is")
             assertTrue(at.delete())
         }
         assertEquals(0, outside.list()!!.size)
@@ -205,7 +206,7 @@ class HomeBackupTest {
         val archive = backUp(home)
         File(home, "data").deleteRecursively()
         link(File(home, "data"), tmp.newFolder("elsewhere").path)
-        refused(archive, home, "~/data,")
+        refused(archive, home, "~/data is")
     }
 
     @Test
@@ -213,8 +214,8 @@ class HomeBackupTest {
         val home = tmp.newFolder("home")
         val outside = tmp.newFolder("outside")
         link(File(home, "existing"), outside.path)
-        refused(archive(tarLink("way", "existing"), TarArchiveEntry("way/file")), home, "~/way,", "in the backup")
-        refused(archive(tarLink("way", "existing", TarConstants.LF_LINK), TarArchiveEntry("way/file")), home, "~/way,", "in the backup")
+        refused(archive(tarLink("way", "existing"), TarArchiveEntry("way/file")), home, "~/way is", "a link in it")
+        refused(archive(tarLink("way", "existing", TarConstants.LF_LINK), TarArchiveEntry("way/file")), home, "~/way is", "a link in it")
         assertEquals(0, outside.list()!!.size)
     }
 
@@ -223,14 +224,30 @@ class HomeBackupTest {
         val home = tmp.newFolder("home")
         val outside = tmp.newFolder("outside")
         try {
-            HomeBackup.restore(ByteArrayInputStream(archive(TarArchiveEntry("data/file"))), copy, home, "/", { started += it; start(it, home) },
+            HomeBackup.restore(ByteArrayInputStream(archive(TarArchiveEntry("data/file"))), copy, home, { "/" }, { started += it; start(it, home) },
                 ready = { link(File(home, "data"), outside.path) })
             fail()
         } catch (e: IOException) {
-            assertTrue(e.message!!, e.message!!.contains("~/data,"))
+            assertTrue(e.message!!, e.message!!.contains("~/data is"))
         }
         assertFalse(HomeBackup.RESTORE_COMMAND in started)
         assertEquals(0, outside.list()!!.size)
+    }
+
+    @Test
+    fun `the home that is checked last is the one it is extracted to`() {
+        val rootfs = tmp.newFolder("rootfs")
+        val outside = tmp.newFolder("outside")
+        val new = File(rootfs, "new").apply { mkdirs() }
+        File(rootfs, "old").mkdirs()
+        link(File(new, "data"), outside.path)
+        var home = "old"
+        val error = assertThrows(IOException::class.java) {
+            HomeBackup.restore(ByteArrayInputStream(archive(TarArchiveEntry("data/file"))), copy, rootfs, { "/$home" },
+                { started += it; start(it, File(rootfs, home)) }, ready = { home = "new" })
+        }
+        assertTrue(error.message!!, error.message!!.contains("~/data is"))
+        assertFalse(HomeBackup.RESTORE_COMMAND in started)
     }
 
     @Test
@@ -241,7 +258,7 @@ class HomeBackupTest {
         for (line in listOf("\"./\\303\\274/a\"", "\"x\" link to \"\\303\\274/a\"")) {
             val listing = BackupListing().apply { add((if ("link" in line) "h" else "-") + start.drop(1) + line) }
             val error = assertThrows(IOException::class.java) { listing.check(home, "/") }
-            assertTrue(error.message!!, error.message!!.contains("~/ü,"))
+            assertTrue(error.message!!, error.message!!.contains("~/ü is"))
         }
         BackupListing().apply { add("l" + start.drop(1) + "\"kept\" -> \"\\303\\274/a\"") }.check(home, "/")
         for (line in listOf("", "\"open", "\"open\\", "\"open\\\"")) {
@@ -405,7 +422,7 @@ class HomeBackupTest {
         val home = tmp.newFolder("home")
         val archive = backUp(home.also { write(File(it, "notes"), "x") })
         try {
-            HomeBackup.restore(ByteArrayInputStream(archive), copy, home, "/", { started += it; start(it, home) }, free = { 0 })
+            HomeBackup.restore(ByteArrayInputStream(archive), copy, home, { "/" }, { started += it; start(it, home) }, free = { 0 })
             fail()
         } catch (e: IOException) {
             assertEquals("Not enough free space to copy the backup.", e.message)
@@ -422,7 +439,7 @@ class HomeBackupTest {
         assertTrue(archive.size < 1 shl 20)
         var ready = false
         try {
-            HomeBackup.restore(ByteArrayInputStream(archive), copy, home, "/", { started += it; start(it, home) },
+            HomeBackup.restore(ByteArrayInputStream(archive), copy, home, { "/" }, { started += it; start(it, home) },
                 capacity = { 4L shl 20 }, ready = { ready = true })
             fail()
         } catch (e: IOException) {
@@ -475,12 +492,12 @@ class HomeBackupTest {
         val events = mutableListOf<Any>()
         val run = { command: List<String> -> events.add(command); start(command, home) }
 
-        HomeBackup.restore(ByteArrayInputStream(archive), copy, home, "/", run, ready = { events += "ready" })
+        HomeBackup.restore(ByteArrayInputStream(archive), copy, home, { "/" }, run, ready = { events += "ready" })
         assertEquals(HomeBackup.CHECK_COMMANDS + "ready" + listOf(HomeBackup.RESTORE_COMMAND), events)
 
         events.clear()
         try {
-            HomeBackup.restore(ByteArrayInputStream(archive.copyOf(archive.size / 2)), copy, home, "/", run, ready = { events += "ready" })
+            HomeBackup.restore(ByteArrayInputStream(archive.copyOf(archive.size / 2)), copy, home, { "/" }, run, ready = { events += "ready" })
             fail()
         } catch (e: IOException) {
             assertFalse("ready" in events)

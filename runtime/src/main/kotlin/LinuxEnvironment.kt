@@ -221,7 +221,7 @@ class LinuxEnvironment(
             var during: LinuxGate.Maintenance? = null
             val run = { command: List<String> -> start(command, mergeErrors = false, during) }
             HomeBackup.restore(
-                it, copy, installer.rootfsDir, guestUser().home, run,
+                it, copy, installer.rootfsDir, { guestUser().home }, run,
                 ready = { during = maintain() }, checking = checking, progress = progress,
             )
         }
