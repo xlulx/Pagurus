@@ -90,8 +90,7 @@ class LinuxEnvironment(
         val rootfs = installer.rootfsDir
         val sudo = File(rootfs, "usr/bin/sudo")
         if (Os.stat(sudo.path).st_mode and SET_USER_ID == 0) Os.chmod(sudo.path, SUDO_MODE)
-        // An update brings the image's /etc/passwd, so what it kept goes to the image's home.
-        HomeMove.run(rootfs)
+        HomeMove.run(rootfs, user)
         return user
     }
 
@@ -190,7 +189,7 @@ class LinuxEnvironment(
     fun backUpHome(uri: Uri, progress: (Long) -> Unit): Long {
         try {
             val output = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("cannot open $uri")
-            return output.use { HomeBackup.backUp(start(HomeBackup.backupCommand(setUpUser().home), mergeErrors = false), it, progress) }
+            return output.use { HomeBackup.backUp(start(HomeBackup.BACKUP_COMMAND, mergeErrors = false), it, progress) }
         } catch (e: Exception) {
             // A partial backup would look like a whole one.
             runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
