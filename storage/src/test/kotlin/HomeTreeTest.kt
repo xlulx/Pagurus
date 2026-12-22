@@ -255,6 +255,49 @@ class HomeTreeTest {
     }
 
     @Test
+    fun `a file that takes a checked one's name is not moved for it`() {
+        val file = write(File(home, "a"), "a")
+        write(File(home, ".proot-meta-file.a"), "meta")
+        tree.beforeMove = {
+            file.renameTo(File(home, "old"))
+            write(file, "other")
+        }
+
+        assertThrows(IOException::class.java) { rename("/home/pagurus/a", "b") }
+
+        assertEquals("other", file.readText())
+        assertEquals("meta", File(home, ".proot-meta-file.a").readText())
+        assertFalse(File(home, "b").exists())
+    }
+
+    @Test
+    fun `an empty folder at a fake-root record's name goes, one with something in it stops a delete first`() {
+        write(File(home, "a"), "a")
+        File(home, ".proot-meta-file.a").mkdirs()
+        write(File(home, "b"), "b")
+        val stuck = write(File(home, ".proot-meta-file.b/stuck"), "")
+
+        delete("/home/pagurus/a")
+        assertThrows(IOException::class.java) { delete("/home/pagurus/b") }
+
+        assertFalse(File(home, "a").exists())
+        assertFalse(File(home, ".proot-meta-file.a").exists())
+        assertEquals("b", File(home, "b").readText())
+        assertTrue(stuck.exists())
+    }
+
+    @Test
+    fun `an empty folder that comes to the new record's name goes once the move is done`() {
+        write(File(home, "a"), "a")
+        val record = File(home, ".proot-meta-file.b")
+        tree.beforeMove = { record.mkdir() }
+
+        assertEquals("/home/pagurus/b", rename("/home/pagurus/a", "b"))
+
+        assertFalse(record.exists())
+    }
+
+    @Test
     fun `a move that finds its name taken leaves the record of what took it`() {
         write(File(home, "a"), "a")
         write(File(home, "dir/a"), "other")

@@ -180,6 +180,22 @@ class LinuxFilesTest {
     }
 
     @Test
+    fun `an entry that is no longer at its name is not moved, nor what took its place`() {
+        val file = write("file", "old")
+        val found = linux.find("/file")!!
+        file.renameTo(File(rootfs, "moved"))
+
+        assertThrows(IOException::class.java) { linux.move(found, linux.root, "new") }
+        write("file", "other")
+        assertThrows(IOException::class.java) { linux.move(found, linux.root, "new") }
+        assertThrows(IOException::class.java) { linux.move(found, linux.root, "new", replace = true) }
+
+        assertEquals("other", file.readText())
+        assertEquals("old", File(rootfs, "moved").readText())
+        assertFalse(there(File(rootfs, "new")))
+    }
+
+    @Test
     fun `a folder that takes the name of the one being deleted stays`() {
         val dir = write("dir/file", "").parentFile!!
         val moved = File(rootfs, "moved")

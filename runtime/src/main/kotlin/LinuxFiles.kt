@@ -47,6 +47,8 @@ class LinuxFiles(private val rootfs: File) : AutoCloseable {
             it.decodeToString().takeIf { name -> name.toByteArray().contentEquals(it) }
         }
 
+        fun isEmpty() = rawNames().isEmpty()
+
         internal fun rawNames(): List<ByteArray> {
             val all = NativeFiles.names(fd) ?: throw AccessDeniedException(name)
             val names = ArrayList<ByteArray>()
@@ -130,8 +132,10 @@ class LinuxFiles(private val rootfs: File) : AutoCloseable {
     fun createFolder(folder: Entry, name: String, mode: Int): Entry =
         opened(NativeFiles.checked(NativeFiles.createFolder(folder.fd, name.toByteArray(), mode), name), folder, name.toByteArray())
 
+    /** Nothing is moved when [entry] is no longer at its name. */
     fun move(entry: Entry, folder: Entry, name: String, replace: Boolean = false) {
         val from = entry.above ?: throw IOException("the rootfs cannot be moved")
+        checkInPlace(entry, from)
         val moved = NativeFiles.rename(from.fd, entry.rawName, folder.fd, name.toByteArray(), replace)
         NativeFiles.checked(moved, name)
     }
@@ -155,7 +159,7 @@ class LinuxFiles(private val rootfs: File) : AutoCloseable {
 
     private fun checkInPlace(entry: Entry, folder: Entry) {
         val there = child(folder, entry.rawName)
-        if (there?.isSame(entry) != true) throw IOException("${entry.name} changed while deleting it")
+        if (there?.isSame(entry) != true) throw IOException("${entry.name} is no longer what was at its name")
     }
 
     /** Closes what [block] found when it ends. */

@@ -93,6 +93,7 @@ class HomeTree(rootfs: File, private val home: String) : AutoCloseable {
         for (name in names(item.path).orEmpty().dropLast(1)) direct = direct?.let { linux.child(it, name) }
         if (direct?.isSame(folder) != true) throw FileNotFoundException(item.path)
         try {
+            linux.child(folder, recordOf(item.name))?.let(::checkRemovable)
             linux.delete(item.entry)
             linux.child(folder, recordOf(item.name))?.let(::deleteRecord)
         } catch (e: AccessDeniedException) {
@@ -116,7 +117,7 @@ class HomeTree(rootfs: File, private val home: String) : AutoCloseable {
         if (record != null && recordOf(name).toByteArray().size > MAX_NAME_BYTES) {
             throw IOException("$name is too long to keep the owner and mode of ${item.name}")
         }
-        linux.child(folder, recordOf(name))?.let(::checkRecord)
+        linux.child(folder, recordOf(name))?.let { if (it.isFolder) throw inTheWay(it) }
         beforeMove()
         linux.move(item.entry, folder, name)
         // The name is the entry's now, and so is the record at it: one left by something gone is replaced or goes.
@@ -133,13 +134,16 @@ class HomeTree(rootfs: File, private val home: String) : AutoCloseable {
     }
 
     private fun deleteRecord(record: LinuxFiles.Entry) {
-        checkRecord(record)
+        checkRemovable(record)
         linux.delete(record)
     }
 
-    private fun checkRecord(record: LinuxFiles.Entry) {
-        if (record.isFolder) throw IOException("${record.name} is in the way")
+    /** proot makes no folders at these names: one with something in it is not ours to delete. */
+    private fun checkRemovable(record: LinuxFiles.Entry) {
+        if (record.isFolder && !record.isEmpty()) throw inTheWay(record)
     }
+
+    private fun inTheWay(record: LinuxFiles.Entry) = IOException("${record.name} is in the way")
 
     private fun folderOf(item: Item): LinuxFiles.Entry =
         item.entry.above?.takeIf { item.path != home } ?: throw FileNotFoundException("${item.path} cannot be changed")
