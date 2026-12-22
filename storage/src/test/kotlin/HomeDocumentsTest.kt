@@ -1,5 +1,6 @@
 package io.github.xlulx.pagurus.storage
 
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -11,7 +12,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.FileNotFoundException
-import java.io.RandomAccessFile
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Paths
 
@@ -21,10 +22,15 @@ class HomeDocumentsTest {
     private val rootfs by lazy { tmp.newFolder("rootfs") }
     private val home by lazy { File(rootfs, "home/pagurus").apply { mkdirs() } }
     private val identities = FakeIdentities()
-    private val documents by lazy { HomeDocuments(HomeTree(rootfs, "/home/pagurus"), identities) }
+    private val documents by lazy { HomeDocuments(rootfs, "/home/pagurus", identities) }
     private val root by lazy { home.mkdirs().let { documents.rootId!! } }
 
     private fun write(file: File, text: String) = file.apply { parentFile!!.mkdirs(); writeText(text) }
+
+    private fun text(id: String) = documents.open(id).read().use { it.readBytes().decodeToString() }
+
+    @After
+    fun close() = documents.close()
 
     private fun inode(file: File) = Files.getAttribute(file.toPath(), "unix:ino") as Long
 
@@ -38,8 +44,8 @@ class HomeDocumentsTest {
         assertTrue(documents.isRoot(root))
         val id = child(root, "notes.txt")
         assertEquals("${inode(file)}.0:/home/pagurus/notes.txt", id)
-        assertEquals("hello", documents.file(id).readText())
-        assertEquals(id, documents.entry(id)!!.id)
+        assertEquals("hello", text(id))
+        assertEquals(id, documents.document(id)!!.id)
         assertFalse(documents.isRoot(id))
     }
 
@@ -50,8 +56,8 @@ class HomeDocumentsTest {
 
         identities.reuse(file)
 
-        assertNull(documents.entry(id))
-        assertThrows(FileNotFoundException::class.java) { documents.file(id) }
+        assertNull(documents.document(id))
+        assertThrows(FileNotFoundException::class.java) { documents.open(id) }
         assertThrows(FileNotFoundException::class.java) { documents.delete(id) }
         assertTrue(file.exists())
         assertNotEquals(id, child(root, "notes.txt"))
@@ -65,14 +71,14 @@ class HomeDocumentsTest {
         val below = child(folder, "notes.txt")
 
         val renamed = documents.rename(folder, "lib")
-        assertNull(documents.entry(folder))
-        assertNull(documents.entry(below))
-        assertEquals("lib", documents.entry(renamed)!!.name)
+        assertNull(documents.document(folder))
+        assertNull(documents.document(below))
+        assertEquals("lib", documents.document(renamed)!!.name)
 
         val moved = documents.move(renamed, child(root, "dir"))
-        assertNull(documents.entry(renamed))
+        assertNull(documents.document(renamed))
         assertEquals(renamed.substringBefore(':'), moved.substringBefore(':'))
-        assertEquals("hello", documents.file(child(moved, "notes.txt")).readText())
+        assertEquals("hello", text(child(moved, "notes.txt")))
     }
 
     @Test
@@ -86,7 +92,7 @@ class HomeDocumentsTest {
         Files.delete(File(home, "link").toPath())
         Files.createSymbolicLink(File(home, "link").toPath(), Paths.get("b"))
 
-        assertNull(documents.entry(id))
+        assertNull(documents.document(id))
     }
 
     @Test
@@ -96,10 +102,10 @@ class HomeDocumentsTest {
 
         val path = "/home/pagurus/notes.txt"
         for (id in listOf(path, "0$inode.0:$path", "$inode.00:$path", "$inode.0:${path.drop(1)}", "$inode:$path", "-1.0:$path")) {
-            assertNull(id, documents.entry(id))
-            assertThrows(id, FileNotFoundException::class.java) { documents.file(id) }
+            assertNull(id, documents.document(id))
+            assertThrows(id, FileNotFoundException::class.java) { documents.open(id) }
         }
-        assertNull(documents.entry("$inode.0:/home/pagurus/../pagurus/notes.txt"))
+        assertNull(documents.document("$inode.0:/home/pagurus/../pagurus/notes.txt"))
     }
 
     @Test
@@ -109,7 +115,7 @@ class HomeDocumentsTest {
         assertEquals(0, ProcessBuilder("mkfifo", pipe.path).start().waitFor())
 
         assertEquals(listOf("notes.txt"), documents.children(root).map { it.name })
-        assertNull(documents.entry("${inode(pipe)}.0:/home/pagurus/pipe"))
+        assertNull(documents.document("${inode(pipe)}.0:/home/pagurus/pipe"))
     }
 
     @Test
@@ -128,14 +134,45 @@ class HomeDocumentsTest {
     }
 
     @Test
-    fun `tells whether an open file is the document's`() {
-        val file = write(File(home, "notes.txt"), "hello")
-        write(File(home, "other.txt"), "other")
-        val id = child(root, "notes.txt")
+    fun `what was checked is opened, whatever takes its path meanwhile`() {
+        val file = write(File(home, "src/notes.txt"), "hello")
+        val id = child(child(root, "src"), "notes.txt")
+        identities.afterLookup = {
+            File(home, "src").renameTo(File(home, "old"))
+            write(file, "other")
+        }
 
-        RandomAccessFile(file, "r").use { assertTrue(documents.opens(id, fd(file))) }
-        val other = File(home, "other.txt")
-        RandomAccessFile(other, "r").use { assertFalse(documents.opens(id, fd(other))) }
+        assertEquals("hello", documents.open(id).read().use { it.readBytes().decodeToString() })
+        assertNull(documents.document(id))
+    }
+
+    @Test
+    fun `what takes a checked document's path is not deleted for it`() {
+        val file = write(File(home, "notes.txt"), "hello")
+        val id = child(root, "notes.txt")
+        identities.afterLookup = {
+            file.renameTo(File(home, "old.txt"))
+            write(file, "other")
+        }
+
+        assertThrows(IOException::class.java) { documents.delete(id) }
+        assertEquals("other", file.readText())
+        assertEquals("hello", File(home, "old.txt").readText())
+    }
+
+    @Test
+    fun `a new document is the file made, not what a link put at its name leads to`() {
+        val folder = child(root.also { File(home, "src").mkdirs() }, "src")
+        val outside = tmp.newFolder("outside")
+        identities.afterLookup = {
+            File(home, "src").renameTo(File(home, "old"))
+            Files.createSymbolicLink(File(home, "src").toPath(), outside.toPath())
+        }
+
+        documents.create(folder, "main.kt", directory = false)
+
+        assertTrue(File(home, "old/main.kt").isFile)
+        assertEquals(0, outside.list()!!.size)
     }
 
     @Test
@@ -148,9 +185,4 @@ class HomeDocumentsTest {
         assertNull(documents.parentOf(root))
         assertEquals(file, child(folder, "main.kt"))
     }
-
-    /** The number this process opened [file] as; only that one is open on it. */
-    private fun fd(file: File): Int = File("/proc/self/fd").listFiles()!!.single {
-        runCatching { Files.readSymbolicLink(it.toPath()) }.getOrNull() == file.canonicalFile.toPath()
-    }.name.toInt()
 }

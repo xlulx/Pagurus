@@ -15,6 +15,12 @@ val compileSdkParts = providers.gradleProperty("pagurus.compileSdk").get().split
 val ndkVersionValue = providers.gradleProperty("pagurus.ndkVersion").get()
 
 subprojects {
+    tasks.withType<Test>().configureEach {
+        dependsOn(":runtime:buildHostLibrary")
+        val library = rootProject.layout.projectDirectory.file("runtime/build/host/libpagurus.so")
+        inputs.file(library).withPropertyName("hostLibrary").withPathSensitivity(PathSensitivity.NONE)
+        systemProperty("pagurus.hostLibrary", library.asFile.path)
+    }
     plugins.withId("com.android.application") {
         extensions.configure<ApplicationExtension> {
             compileSdk {

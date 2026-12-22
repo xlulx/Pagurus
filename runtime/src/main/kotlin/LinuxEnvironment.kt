@@ -7,6 +7,7 @@ import android.provider.DocumentsContract
 import android.system.Os
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -198,19 +199,19 @@ class LinuxEnvironment(
 
     /**
      * Linux stays open while the backup is copied and checked, so a source that is slow or never ends cannot keep it
-     * closed; [maintain] closes it only to extract the checked copy. [inLinux] gives the file behind a backup kept in
-     * Linux itself, read directly.
+     * closed; [maintain] closes it only to extract the checked copy. [inLinux] opens a backup kept in Linux itself,
+     * without its provider.
      */
     fun restoreHome(
         uri: Uri,
         maintain: () -> LinuxGate.Maintenance,
-        inLinux: (Uri) -> File? = { null },
+        inLinux: (Uri) -> InputStream? = { null },
         checking: (Long) -> Unit = {},
         progress: (Long) -> Unit,
     ): Long {
         val opening = CancellationSignal()
         val input = StalledInput(PROVIDER_IDLE_MS, "The backup", cancelOpen = opening::cancel) {
-            inLinux(uri)?.inputStream()
+            inLinux(uri)
                 ?: context.contentResolver.openAssetFileDescriptor(uri, "r", opening)?.createInputStream()
                 ?: throw IOException("cannot open $uri")
         }

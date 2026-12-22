@@ -12,18 +12,15 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
-import android.system.ErrnoException
-import android.system.Os
 import android.webkit.MimeTypeMap
-import io.github.xlulx.pagurus.runtime.FileIdentities
 import io.github.xlulx.pagurus.runtime.GuestUser
 import io.github.xlulx.pagurus.runtime.LinuxEnvironment
+import io.github.xlulx.pagurus.runtime.LinuxFiles
 import io.github.xlulx.pagurus.runtime.LinuxGate
-import io.github.xlulx.pagurus.runtime.NativeFileIdentities
 import io.github.xlulx.pagurus.runtime.RootfsInstaller
-import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.io.InputStream
 
 class HomeDocumentsProvider : DocumentsProvider() {
     override fun onCreate(): Boolean = true
@@ -45,7 +42,11 @@ class HomeDocumentsProvider : DocumentsProvider() {
 
     private fun addRoot(cursor: MatrixCursor, context: Context, installer: RootfsInstaller) {
         if (installer.installed() == null) return
-        val id = documents(installer, identities).rootId ?: return
+        val id = try {
+            documents(installer, identify).use { it.rootId }
+        } catch (_: IOException) {
+            null
+        } ?: return
         cursor.newRow()
             .add(Root.COLUMN_ROOT_ID, ROOT_ID)
             .add(Root.COLUMN_DOCUMENT_ID, id)
@@ -59,7 +60,7 @@ class HomeDocumentsProvider : DocumentsProvider() {
     override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor {
         val cursor = MatrixCursor(projection ?: DOCUMENT_COLUMNS)
         inLinux { documents ->
-            add(cursor, documents.entry(documentId) ?: throw FileNotFoundException(documentId), documents)
+            add(cursor, documents.document(documentId) ?: throw FileNotFoundException(documentId), documents)
         }
         return cursor
     }
@@ -74,31 +75,16 @@ class HomeDocumentsProvider : DocumentsProvider() {
     override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
         val flags = ParcelFileDescriptor.parseMode(mode)
         val use = enter()
-        val (documents, descriptor) = try {
-            val documents = documents()
-            val file = documents.file(documentId)
-            if (file.isDirectory) throw FileNotFoundException("$documentId is a folder")
-            // Only what is still the document is created or cut short. In use until the other app closes it.
-            documents to ParcelFileDescriptor.open(file, flags and CHECKED_FIRST.inv(), closed) { use.close() }
+        try {
+            return documents().use { documents ->
+                val entry = documents.open(documentId)
+                if (!entry.isFile) throw FileNotFoundException("$documentId is a folder")
+                // In use until the other app closes it.
+                ParcelFileDescriptor.open(entry.file, flags, closed) { use.close() }
+            }
         } catch (e: Throwable) {
             use.close()
             throw e
-        }
-        try {
-            if (!documents.opens(documentId, descriptor.fd)) throw FileNotFoundException(documentId)
-            if (flags and ParcelFileDescriptor.MODE_TRUNCATE != 0) truncate(descriptor)
-            return descriptor
-        } catch (e: Throwable) {
-            descriptor.close()
-            throw e
-        }
-    }
-
-    private fun truncate(descriptor: ParcelFileDescriptor) {
-        try {
-            Os.ftruncate(descriptor.fileDescriptor, 0)
-        } catch (e: ErrnoException) {
-            throw IOException(e)
         }
     }
 
@@ -154,30 +140,30 @@ class HomeDocumentsProvider : DocumentsProvider() {
         throw FileNotFoundException(e.message)
     }
 
-    private fun <T> inLinux(block: (HomeDocuments) -> T): T = enter().use { block(documents()) }
+    private fun <T> inLinux(block: (HomeDocuments) -> T): T = enter().use { documents().use(block) }
 
-    private fun add(cursor: MatrixCursor, entry: HomeTree.Entry, documents: HomeDocuments) {
+    private fun add(cursor: MatrixCursor, entry: HomeDocuments.Document, documents: HomeDocuments) {
         val changeable = Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_RENAME or Document.FLAG_SUPPORTS_MOVE
         val flags = when {
             documents.isRoot(entry.id) -> Document.FLAG_DIR_SUPPORTS_CREATE
-            entry.isDirectory -> Document.FLAG_DIR_SUPPORTS_CREATE or changeable
+            entry.isFolder -> Document.FLAG_DIR_SUPPORTS_CREATE or changeable
             else -> Document.FLAG_SUPPORTS_WRITE or changeable
         }
         cursor.newRow()
             .add(Document.COLUMN_DOCUMENT_ID, entry.id)
             .add(Document.COLUMN_DISPLAY_NAME, entry.name)
-            .add(Document.COLUMN_MIME_TYPE, if (entry.isDirectory) Document.MIME_TYPE_DIR else mimeType(entry.name))
-            .add(Document.COLUMN_SIZE, if (entry.isDirectory) null else entry.size)
+            .add(Document.COLUMN_MIME_TYPE, if (entry.isFolder) Document.MIME_TYPE_DIR else mimeType(entry.name))
+            .add(Document.COLUMN_SIZE, if (entry.isFolder) null else entry.size)
             .add(Document.COLUMN_LAST_MODIFIED, entry.lastModified)
             .add(Document.COLUMN_FLAGS, flags)
     }
 
-    internal var identities: FileIdentities = NativeFileIdentities
+    internal var identify: (LinuxFiles.Entry) -> LinuxFiles.Identity? = LinuxFiles.Entry::identity
 
     private fun documents(): HomeDocuments {
         val installer = installer(requireContext())
         if (installer.installed() == null) throw FileNotFoundException("Linux is not installed")
-        return documents(installer, identities)
+        return documents(installer, identify)
     }
 
     private fun changed(parentId: String?) {
@@ -189,8 +175,6 @@ class HomeDocumentsProvider : DocumentsProvider() {
 
     companion object {
         private const val ROOT_ID = "home"
-
-        private const val CHECKED_FIRST = ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE
 
         private val ROOT_COLUMNS = arrayOf(
             Root.COLUMN_ROOT_ID, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_TITLE, Root.COLUMN_SUMMARY, Root.COLUMN_ICON,
@@ -204,17 +188,21 @@ class HomeDocumentsProvider : DocumentsProvider() {
 
         fun authority(context: Context) = "${context.packageName}.documents"
 
-        /** The file behind one of these documents, for maintenance, which the provider itself refuses; else null. */
-        fun fileOf(context: Context, uri: Uri, identities: FileIdentities = NativeFileIdentities): File? {
+        /** One of these documents, for maintenance, which the provider itself refuses; null for other providers'. */
+        fun read(
+            context: Context,
+            uri: Uri,
+            identify: (LinuxFiles.Entry) -> LinuxFiles.Identity? = LinuxFiles.Entry::identity,
+        ): InputStream? {
             if (uri.authority != authority(context)) return null
             val id = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull() ?: return null
             val installer = installer(context)
             if (installer.installed() == null) throw FileNotFoundException("Linux is not installed")
-            return documents(installer, identities).file(id)
+            return documents(installer, identify).use { it.open(id).read() }
         }
 
-        private fun documents(installer: RootfsInstaller, identities: FileIdentities) =
-            HomeDocuments(HomeTree(installer.rootfsDir, GuestUser.of(installer.rootfsDir).home), identities)
+        private fun documents(installer: RootfsInstaller, identify: (LinuxFiles.Entry) -> LinuxFiles.Identity?) =
+            HomeDocuments(installer.rootfsDir, GuestUser.of(installer.rootfsDir).home, identify)
 
         fun rootsChanged(context: Context) {
             context.contentResolver.notifyChange(DocumentsContract.buildRootsUri(authority(context)), null)

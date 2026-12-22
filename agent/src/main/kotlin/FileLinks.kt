@@ -1,7 +1,9 @@
 package io.github.xlulx.pagurus.agent
 
+import io.github.xlulx.pagurus.runtime.LinuxFiles
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.net.URLDecoder
 
 object FileLinks {
@@ -38,15 +40,17 @@ object FileLinks {
     }
 
     /**
-     * Symbolic links are followed only while they stay in [rootfs]: guest links hold guest paths, which on the host
-     * lead elsewhere. [guestPath] is one [paths] or [guestPath] gave: it is not decoded again.
+     * The file at [guestPath] in [rootfs], where its links lead in Linux: never out of [rootfs]. [guestPath] is one
+     * [paths] or [guestPath] gave: it is not decoded again. Null when there is none to read.
      */
-    fun hostFile(rootfs: File, guestPath: String): File? {
+    fun open(rootfs: File, guestPath: String): InputStream? = file(rootfs, guestPath) { it.read() }
+
+    fun size(rootfs: File, guestPath: String): Long? = file(rootfs, guestPath) { it.size }
+
+    private fun <T : Any> file(rootfs: File, guestPath: String, use: (LinuxFiles.Entry) -> T): T? {
         val path = guestPath.takeIf { it.startsWith("/") }?.let(::normalized) ?: return null
         return try {
-            val root = rootfs.canonicalFile
-            val file = File(root, path.removePrefix("/")).canonicalFile
-            file.takeIf { it.path.startsWith(root.path + File.separator) && it.isFile }
+            LinuxFiles(rootfs).use { linux -> linux.find(path)?.takeIf { it.isFile }?.let(use) }
         } catch (e: IOException) {
             null
         }

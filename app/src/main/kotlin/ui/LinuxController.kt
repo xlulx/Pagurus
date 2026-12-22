@@ -31,6 +31,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.time.LocalDate
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -116,7 +117,7 @@ class LinuxController(
     internal var rootfsChanged: () -> Unit = {}
 
     /** The file behind a backup picked from Linux's own documents. */
-    internal var backupInLinux: (Uri) -> File? = { null }
+    internal var backupInLinux: (Uri) -> InputStream? = { null }
 
     private var checkedForUpdate = false
 
@@ -377,7 +378,7 @@ class LinuxController(
                     ChatController.existing()?.close()
                 }
                 rootfsChanged = { HomeDocumentsProvider.rootsChanged(context) }
-                backupInLinux = { HomeDocumentsProvider.fileOf(context, it) }
+                backupInLinux = { HomeDocumentsProvider.read(context, it) }
             }
     }
 }

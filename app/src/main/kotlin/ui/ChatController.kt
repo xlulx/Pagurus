@@ -191,7 +191,7 @@ class ChatController private constructor(private val context: Context) {
         renameConversation = ::rename,
         deleteConversation = ::delete,
         removeAttachment = ::removeAttachment,
-        fileSize = { path -> FileLinks.hostFile(rootfs(), path)?.length() },
+        fileSize = { path -> FileLinks.size(rootfs(), path) },
         openFile = { path -> export(path) { uri, name, type -> view(uri, name, type) } },
         shareFile = { path -> export(path) { uri, _, type -> share(uri, type) } },
     )
@@ -297,10 +297,12 @@ class ChatController private constructor(private val context: Context) {
         io.execute {
             val name = path.substringAfterLast('/')
             val uri = try {
-                val source = FileLinks.hostFile(rootfs(), path) ?: throw IOException()
+                val source = FileLinks.open(rootfs(), path) ?: throw IOException()
                 val copy = File(context.cacheDir, "$SHARED_DIR/${java.util.UUID.randomUUID()}/$name")
-                copy.parentFile!!.mkdirs()
-                source.copyTo(copy)
+                source.use {
+                    copy.parentFile!!.mkdirs()
+                    copy.outputStream().use(it::copyTo)
+                }
                 FileProvider.getUriForFile(context, "${context.packageName}.files", copy)
             } catch (e: IOException) {
                 main.post { toast(context.getString(R.string.file_unreadable, name)) }
@@ -331,9 +333,12 @@ class ChatController private constructor(private val context: Context) {
         io.execute {
             val name = path.substringAfterLast('/')
             val message = try {
-                val source = FileLinks.hostFile(rootfs(), path) ?: throw IOException()
-                val output = context.contentResolver.openOutputStream(target) ?: throw IOException()
-                output.use { out -> source.inputStream().use { it.copyTo(out) } }
+                // Opened before the target's provider runs, which could put another file at the path.
+                val source = FileLinks.open(rootfs(), path) ?: throw IOException()
+                source.use {
+                    val output = context.contentResolver.openOutputStream(target) ?: throw IOException()
+                    output.use { out -> it.copyTo(out) }
+                }
                 context.getString(R.string.file_saved, name)
             } catch (e: IOException) {
                 context.getString(R.string.file_unreadable, name)

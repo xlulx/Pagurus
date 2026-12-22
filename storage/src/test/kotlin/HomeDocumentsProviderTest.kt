@@ -3,6 +3,7 @@ package io.github.xlulx.pagurus.storage
 import android.Manifest
 import android.content.Context
 import android.content.pm.ProviderInfo
+import android.net.Uri
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
@@ -43,7 +44,7 @@ class HomeDocumentsProviderTest {
                     writePermission = Manifest.permission.MANAGE_DOCUMENTS
                 },
             ).get()
-            .apply { identities = this@HomeDocumentsProviderTest.identities }
+            .apply { identify = this@HomeDocumentsProviderTest.identities }
     }
     private val identities = FakeIdentities()
     private val base by lazy { LinuxEnvironment.baseDir(context) }
@@ -132,18 +133,18 @@ class HomeDocumentsProviderTest {
     }
 
     @Test
-    fun `a folder is told of a change that failed half way`() {
+    fun `a folder is told of a change that failed, as it may have been half done`() {
         install(user = true)
         val home = rootId()
         val folder = provider.createDocument(home, Document.MIME_TYPE_DIR, "src")
-        // A fake-root record that cannot go, once the folder has.
+        // A fake-root record that cannot go.
         File(base, "rootfs/home/pagurus/.proot-meta-file.src/stuck").apply { parentFile!!.mkdirs() }.writeText("")
         val resolver = shadowOf(context.contentResolver)
         resolver.notifiedUris.clear()
 
         assertThrows(IOException::class.java) { provider.deleteDocument(folder) }
 
-        assertFalse(File(base, "rootfs/home/pagurus/src").exists())
+        assertTrue(File(base, "rootfs/home/pagurus/src").exists())
         val children = DocumentsContract.buildChildDocumentsUri(HomeDocumentsProvider.authority(context), home)
         assertEquals(listOf(children), resolver.notifiedUris.map { it.uri })
     }
@@ -161,28 +162,38 @@ class HomeDocumentsProviderTest {
     }
 
     @Test
-    fun `a document opened for writing is cut short only once it is checked to be the same file`() {
+    fun `a document opened for writing is the file that was checked, not one that takes its place`() {
         install(user = true)
         val file = provider.createDocument(rootId(), "text/plain", "notes")
         val host = File(base, "rootfs/home/pagurus/notes.txt").apply { writeText("hello") }
+        val old = File(host.parentFile, "old.txt")
         identities.afterLookup = {
-            // Another file takes its place between the lookup and the open.
-            host.delete()
+            host.renameTo(old)
             host.writeText("other")
-            identities.reuse(host)
         }
 
+        ParcelFileDescriptor.AutoCloseOutputStream(provider.openDocument(file, "wt", null)).use { it.write("H".toByteArray()) }
+
+        assertEquals("H", old.readText())
+        assertEquals("other", host.readText())
         assertThrows(FileNotFoundException::class.java) { provider.openDocument(file, "wt", null) }
         assertEquals("other", host.readText())
+    }
 
-        val other = provider.queryChildDocuments(rootId(), null, null as String?).use {
-            it.moveToFirst()
-            it.getString(it.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID))
-        }
-        ParcelFileDescriptor.AutoCloseOutputStream(provider.openDocument(other, "w", null)).use {
-            it.write("OTH".toByteArray())
-        }
+    @Test
+    fun `writing without cutting short keeps the rest of the document`() {
+        install(user = true)
+        val file = provider.createDocument(rootId(), "text/plain", "notes")
+        val host = File(base, "rootfs/home/pagurus/notes.txt").apply { writeText("other") }
+        ParcelFileDescriptor.AutoCloseOutputStream(provider.openDocument(file, "w", null)).use { it.write("OTH".toByteArray()) }
         assertEquals("OTHer", host.readText())
+    }
+
+    @Test
+    fun `no root while the rootfs is not there`() {
+        install(user = true)
+        File(base, "rootfs").renameTo(File(base, "gone"))
+        assertEquals(0, provider.queryRoots(null).count)
     }
 
     @Test
@@ -215,15 +226,17 @@ class HomeDocumentsProviderTest {
     }
 
     @Test
-    fun `maintenance reads a document as the file behind it, and only this provider's`() {
+    fun `maintenance reads a document without the provider, and only this provider's`() {
         install(user = true)
         val authority = HomeDocumentsProvider.authority(context)
         val id = provider.createDocument(rootId(), "application/x-tar", "b.tar")
-        val own = DocumentsContract.buildDocumentUri(authority, id)
-        assertEquals(File(base, "rootfs/home/pagurus/b.tar"), HomeDocumentsProvider.fileOf(context, own, identities))
-        assertNull(HomeDocumentsProvider.fileOf(context, DocumentsContract.buildDocumentUri("other", id), identities))
-        assertNull(HomeDocumentsProvider.fileOf(context, DocumentsContract.buildRootsUri(authority), identities))
+        File(base, "rootfs/home/pagurus/b.tar").writeText("backup")
+        fun read(uri: Uri) = HomeDocumentsProvider.read(context, uri, identities)
+
+        assertEquals("backup", read(DocumentsContract.buildDocumentUri(authority, id))!!.use { it.readBytes().decodeToString() })
+        assertNull(read(DocumentsContract.buildDocumentUri("other", id)))
+        assertNull(read(DocumentsContract.buildRootsUri(authority)))
         val old = DocumentsContract.buildDocumentUri(authority, "/home/pagurus/b.tar")
-        assertThrows(FileNotFoundException::class.java) { HomeDocumentsProvider.fileOf(context, old, identities) }
+        assertThrows(FileNotFoundException::class.java) { read(old) }
     }
 }
