@@ -120,55 +120,48 @@ internal object Transcripts {
     }
 
     /**
-     * With its folder and what Claude Code keeps beside it, and the file a transcript leads to. All of it is found first,
-     * so a link that leads nowhere stops this before anything is gone. Transcripts go last: until then it can be tried
-     * again.
+     * With its folder and what Claude Code keeps beside it. Unlike reading, this follows no link in the home: what one
+     * leads to need not be this conversation's. All is found first, so a link stops this before anything is gone.
+     * Transcripts go last: until then it can be tried again.
      */
     fun delete(rootfs: File, home: String, id: String) {
         if (!isSessionId(id) || !rootfs.isDirectory) return
         LinuxFiles(rootfs).use { linux ->
-            val working = existing(linux, "$home/$FOLDERS")?.let { linux.child(it, id) }
-            val beside = ArrayList<LinuxFiles.Entry>()
+            val top = linux.find(home)?.takeIf { it.isFolder } ?: return
+            val content = ArrayList<LinuxFiles.Entry>()
             val transcripts = ArrayList<LinuxFiles.Entry>()
-            val projects = ArrayList<LinuxFiles.Entry>()
-            val linked = ArrayList<LinuxFiles.Entry>()
-            for (path in listOf(folder(home, id), home).map { project(home, it) }) {
-                val project = existing(linux, path) ?: continue
+            folderWithoutLinks(linux, top, FOLDERS)?.let { linux.child(it, id) }?.let(content::add)
+            for (cwd in listOf(folder(home, id), home)) {
+                val path = "$PROJECTS/${projectKey(cwd)}"
+                val project = folderWithoutLinks(linux, top, path) ?: continue
                 val transcript = linux.child(project, "$id.jsonl") ?: continue
-                val file = linux.find(transcript.name, from = project)
-                if (file?.isFile != true) {
-                    throw IOException("$path/${transcript.name} is not a file, or a link that leads to none in Linux.")
-                }
-                // A hard link is a link too, but its file has other names.
-                if (transcript.isLink && !HardLinks.isHidden(file.name)) transcripts += file
+                if (transcript.isFolder) throw IOException("Transcript is a directory: $id.jsonl")
+                if (transcript.isLink && !HardLinks.isName(linux.target(transcript))) refuse("$path/$id.jsonl")
                 transcripts += transcript
-                linux.child(project, id)?.let(beside::add)
-                // Where a link leads is not Claude Code's own folder.
-                (if (linux.find(path, followLast = false)?.isFolder == true) projects else linked) += project
+                linux.child(project, id)?.let(content::add)
             }
-            val all = listOfNotNull(working) + beside + transcripts
+            val all = content + transcripts
             all.forEach(linux::checkDeletable)
-            for (entry in all) {
-                // With links, one can be in another that went before it.
-                if (linux.child(entry.above!!, entry.name) != null) linux.delete(entry)
-            }
+            all.forEach(linux::delete)
             // The conversation is already gone: a project with others in it stays.
-            for (project in projects.filter { linked.none(it::isSame) }) runCatching { linux.deleteEmptyFolder(project) }
+            for (transcript in transcripts) runCatching { linux.deleteEmptyFolder(transcript.above!!) }
         }
     }
 
-    /** Null when there is no such folder; throws when a link on the way leads nowhere in Linux. */
-    private fun existing(linux: LinuxFiles, path: String): LinuxFiles.Entry? {
-        linux.find(path)?.let { return it.takeIf(LinuxFiles.Entry::isFolder) }
-        var way = ""
-        for (name in path.split('/').filter { it.isNotEmpty() }) {
-            way += "/$name"
-            if (linux.find(way) != null) continue
-            if (linux.find(way, followLast = false) != null) throw IOException("$way is a link that leads nowhere in Linux.")
-            break
+    /** Null when there is no such folder in [top]. */
+    private fun folderWithoutLinks(linux: LinuxFiles, top: LinuxFiles.Entry, path: String): LinuxFiles.Entry? {
+        var at = top
+        val names = path.split('/')
+        names.forEachIndexed { i, name ->
+            at = linux.child(at, name) ?: return null
+            if (at.isLink) refuse(names.take(i + 1).joinToString("/"))
+            if (!at.isFolder) return null
         }
-        return null
+        return at
     }
+
+    private fun refuse(link: String): Nothing =
+        throw IOException("~/$link is a link, and what it leads to may not be this conversation's.")
 
     /**
      * The conversation's last [MAX_LINES] lines: going through every line of a long one would take long. The mode is

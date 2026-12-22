@@ -21,8 +21,8 @@ object HardLinks {
     /** A file's own name is its hidden name with this added. */
     private const val FILE_SUFFIX = ".0002"
 
-    /** Whether [name] is a hidden file's, which other names may lead to as well. */
-    fun isHidden(name: String): Boolean = name.startsWith(PREFIX)
+    /** Whether a link to [target] is one of a file's names, and not a link to programs in Linux. */
+    fun isName(target: String): Boolean = target.substringAfterLast('/').startsWith(PREFIX)
 
     fun folder(rootfs: File): File = File(rootfs, FOLDER)
 

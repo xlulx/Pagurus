@@ -134,29 +134,6 @@ class AgentHarnessTest {
     }
 
     @Test
-    fun `a conversation found through links in Linux is deleted there too`() {
-        val rootfs = File(dir, "rootfs")
-        val home = "/home/pagurus"
-        val id = "22222222-2222-2222-2222-222222222222"
-        val claude = File(rootfs, "srv/claude")
-        val project = File(claude, "projects/${Transcripts.projectKey(ClaudeCode.conversationFolder(home, id))}").apply { mkdirs() }
-        File(project, "$id.jsonl").writeText("""{"type":"user","message":{"role":"user","content":"hi"}}""" + "\n")
-        File(project, "$id/subagents").mkdirs()
-        val draft = File(rootfs, "srv/agents/$id/draft.txt").apply { parentFile!!.mkdirs(); writeText("working copy") }
-        File(rootfs, "home/pagurus").mkdirs()
-        Files.createSymbolicLink(File(rootfs, "home/pagurus/.claude").toPath(), java.nio.file.Paths.get("/srv/claude"))
-        Files.createSymbolicLink(File(rootfs, "home/pagurus/agents").toPath(), java.nio.file.Paths.get("/srv/agents"))
-        assertEquals(listOf(id), ClaudeCode.conversations(rootfs, home).map { it.id })
-
-        ClaudeCode.deleteConversation(rootfs, home, id)
-
-        assertTrue(ClaudeCode.conversations(rootfs, home).isEmpty())
-        assertFalse(draft.parentFile!!.exists())
-        assertFalse(project.exists())
-        assertTrue(Files.isSymbolicLink(File(rootfs, "home/pagurus/.claude").toPath()))
-    }
-
-    @Test
     fun `nothing of a conversation is deleted when a link on the way leads out of Linux`() {
         val rootfs = File(dir, "rootfs")
         val home = "/home/pagurus"
@@ -197,56 +174,6 @@ class AgentHarnessTest {
     }
 
     @Test
-    fun `a folder a project link leads to stays, and so does a project with others in it`() = with(Conversation(dir)) {
-        val shared = File(rootfs, "srv/shared")
-        write(shared)
-        link(inFolder, "/srv/shared")
-        write(inHome)
-        File(inHome, "other").writeText("kept")
-
-        delete()
-
-        assertTrue(listed().isEmpty())
-        assertFalse(working.exists())
-        assertEquals(0, shared.list()!!.size)
-        assertTrue(Files.isSymbolicLink(inFolder.toPath()))
-        assertEquals(listOf("other"), inHome.list()!!.toList())
-    }
-
-    @Test
-    fun `nothing is deleted when a transcript is a link that leads to no file in Linux`() = with(Conversation(dir)) {
-        val outside = File(dir, "outside.jsonl").apply { writeText("keep") }
-        write(inHome)
-        for (target in listOf("missing", outside.path, "/home")) {
-            val broken = File(inFolder, "$id.jsonl")
-            link(broken, target)
-            assertThrows(IOException::class.java) { delete() }
-            assertEquals("working copy", draft.readText())
-            assertTrue(File(inHome, "$id/subagents").isDirectory)
-            assertTrue(Files.isSymbolicLink(broken.toPath()))
-            assertEquals(listOf(id), listed())
-            broken.delete()
-        }
-        assertEquals("keep", outside.readText())
-        delete()
-        assertTrue(listed().isEmpty())
-    }
-
-    @Test
-    fun `a transcript inside the conversation's own folder goes with it`() = with(Conversation(dir)) {
-        write(File(working, "history"))
-        link(inFolder, "/home/pagurus/agents/$id/history")
-        // The same folder by another way.
-        link(inHome, "../../agents/$id/history")
-        assertTrue(id in listed())
-
-        delete()
-
-        assertFalse(working.exists())
-        assertTrue(listed().isEmpty())
-    }
-
-    @Test
     fun `a working folder that is a link goes without what it leads to`() = with(Conversation(dir)) {
         write(inFolder)
         val elsewhere = File(rootfs, "srv/work").apply { parentFile!!.mkdirs() }
@@ -261,31 +188,65 @@ class AgentHarnessTest {
     }
 
     @Test
-    fun `the file a transcript leads to goes too, but not one with other names`() = with(Conversation(dir)) {
-        val elsewhere = write(File(rootfs, "srv/history"))
-        link(File(inFolder, "$id.jsonl"), "/srv/history/$id.jsonl")
-        // The same file by both ways.
-        link(File(inHome, "$id.jsonl"), "/srv/history/$id.jsonl")
-        delete()
-        assertFalse(elsewhere.exists())
-        assertTrue(listed().isEmpty())
-        assertFalse(inFolder.exists() || inHome.exists())
+    fun `nothing is deleted through a link in the home, and the link is named`() = with(Conversation(dir)) {
+        val homeFolder = File(rootfs, home)
+        for (way in listOf("agents", ".claude", ".claude/projects", ".claude/projects/${inFolder.name}", ".claude/projects/${inHome.name}")) {
+            val transcripts = listOf(write(inFolder), write(inHome))
+            val at = File(homeFolder, way)
+            val elsewhere = File(rootfs, "srv/elsewhere").apply { parentFile!!.mkdirs() }
+            assertTrue(at.renameTo(elsewhere))
+            link(at, "/srv/elsewhere")
+            assertEquals(setOf(id), listed().toSet())
 
-        val shared = File(rootfs, ".l2s/.l2s.name0001.0002").apply { parentFile!!.mkdirs(); writeText("shared") }
-        link(File(rootfs, ".l2s/.l2s.name0001"), ".l2s.name0001.0002")
-        link(File(inFolder, "$id.jsonl"), "/.l2s/.l2s.name0001")
+            val error = assertThrows(IOException::class.java) { delete() }
+
+            assertTrue(error.message!!, error.message!!.startsWith("~/$way is a link"))
+            assertTrue(at.delete())
+            assertTrue(elsewhere.renameTo(at))
+            assertTrue(transcripts.all { it.isFile && File(it.parentFile, "$id/subagents").isDirectory })
+            assertEquals("working copy", draft.readText())
+        }
         delete()
-        assertFalse(inFolder.exists())
-        assertEquals("shared", shared.readText())
+        assertFalse(working.exists() || inFolder.exists() || inHome.exists())
     }
 
     @Test
-    fun `a project another project's link leads to stays`() = with(Conversation(dir)) {
+    fun `a transcript that is a link stops the deletion, wherever it leads`() = with(Conversation(dir)) {
+        val outside = File(dir, "outside.jsonl").apply { writeText("keep") }
+        val other = File(inHome, "33333333-3333-3333-3333-333333333333.jsonl")
         write(inHome)
-        link(inFolder, inHome.name)
+        other.writeText("another conversation")
+        for (target in listOf("missing", outside.path, "/home", "../${inHome.name}/${other.name}")) {
+            val transcript = File(inFolder, "$id.jsonl")
+            link(transcript, target)
+            assertThrows(IOException::class.java) { delete() }
+            assertEquals("working copy", draft.readText())
+            assertTrue(File(inHome, "$id/subagents").isDirectory)
+            assertTrue(transcript.delete())
+        }
         delete()
+        assertFalse(working.exists())
+        assertEquals(listOf(other.name), inHome.list()!!.toList())
+        assertEquals("keep", outside.readText())
+    }
+
+    @Test
+    fun `a transcript with other hard links goes without them`() = with(Conversation(dir)) {
+        val file = File(rootfs, ".l2s/.l2s.name0001.0002").apply { parentFile!!.mkdirs(); writeText("shared") }
+        link(File(rootfs, ".l2s/.l2s.name0001"), ".l2s.name0001.0002")
+        link(File(inFolder, "$id.jsonl"), File(rootfs, ".l2s/.l2s.name0001").path)
+        delete()
+        assertFalse(working.exists() || inFolder.exists())
+        assertEquals("shared", file.readText())
+    }
+
+    @Test
+    fun `a home that is a link itself is no reason to refuse`() = with(Conversation(dir)) {
+        write(inFolder)
+        assertTrue(File(rootfs, home).renameTo(File(rootfs, "srv")))
+        link(File(rootfs, home), "/srv")
+        delete()
+        assertFalse(File(rootfs, "srv/agents/$id").exists())
         assertTrue(listed().isEmpty())
-        assertEquals(0, inHome.list()!!.size)
-        assertTrue(inFolder.isDirectory)
     }
 }
