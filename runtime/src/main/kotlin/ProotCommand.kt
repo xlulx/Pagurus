@@ -40,7 +40,7 @@ data class ProotCommand(
             for ((key, value) in FastPath.guestEnv(rootfs.path, binds, fastPathKey, fastPath)) add("$key=$value")
         }
         addAll(UMASK_WRAPPER)
-        // proot's fake root becomes the user; the environment above stays.
+        // proot's fake root becomes the user; the environment above stays, but HOME becomes the one in /etc/passwd.
         if (!user.isRoot) addAll(listOf(RUNUSER, "-u", user.name, "--"))
         addAll(command)
     }

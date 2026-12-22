@@ -17,9 +17,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 object HomeBackup {
     const val MIME_TYPE = "application/gzip"
 
-    val BACKUP_COMMAND = listOf(
+    /** [home] is given, as `$HOME` need not be it: runuser takes that from /etc/passwd. */
+    fun backupCommand(home: String) = listOf(
         "/bin/sh", "-c",
-        "cd \"\$HOME\" && exec tar --create --gzip --file=- --exclude=.claude/.credentials.json --warning=no-file-changed .",
+        "cd -- \"\$1\" && exec tar --create --gzip --file=- --exclude=.claude/.credentials.json --warning=no-file-changed .",
+        "sh", home,
     )
 
     /** Each reads the copy whole, before anything is extracted: tar can stop before gzip checks the stream's end. */
@@ -29,9 +31,10 @@ object HomeBackup {
         listOf("/bin/sh", "-c", "export LC_ALL=C; exec tar --list --verbose --numeric-owner --quoting-style=c --gzip --file=-"),
     )
 
-    val RESTORE_COMMAND = listOf(
+    fun restoreCommand(home: String) = listOf(
         "/bin/sh", "-c",
-        "cd \"\$HOME\" && exec tar --extract --gzip --file=- --no-same-owner",
+        "cd -- \"\$1\" && exec tar --extract --gzip --file=- --no-same-owner",
+        "sh", home,
     )
 
     fun fileName(date: LocalDate): String = "pagurus-home-$date.tar.gz"
@@ -49,9 +52,9 @@ object HomeBackup {
     /**
      * [copy] is outside Linux and removed afterwards; it stops growing while [free] space is below [SPACE_KEPT], and
      * so does the extraction. A backup that would take more than [capacity] once extracted is not extracted at all.
-     * [home] tells the guest path of the folder it is extracted to, in [rootfs]. [start] runs a command in Linux; [ready]
-     * is called once the copy has passed its checks, before it is extracted, and nothing else changes the home from
-     * then on. Returns the bytes read.
+     * [home] tells the guest path of the folder it is extracted to, in [rootfs], after doing what [start] would still
+     * change there. [start] runs a command in Linux; [ready] is called once the copy has passed its checks, before it is
+     * extracted, and nothing else changes the home from then on. Returns the bytes read.
      */
     fun restore(
         input: InputStream,
@@ -82,9 +85,10 @@ object HomeBackup {
         if (listing.onDisk > capacity()) throw IOException("The backup would take more space than the device has.")
         listing.check(rootfs, home())
         ready()
-        // Again, with the home asked for again: programs in Linux ran until now.
-        listing.check(rootfs, home())
-        copy.inputStream().use { feed(start(RESTORE_COMMAND), it, progress, free = free) }
+        // Again, as programs in Linux ran until now. What is checked last is what is extracted to.
+        val last = home()
+        listing.check(rootfs, last)
+        copy.inputStream().use { feed(start(restoreCommand(last)), it, progress, free = free) }
         read
     } finally {
         copy.delete()

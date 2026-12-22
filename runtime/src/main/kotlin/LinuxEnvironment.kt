@@ -189,7 +189,7 @@ class LinuxEnvironment(
     fun backUpHome(uri: Uri, progress: (Long) -> Unit): Long {
         try {
             val output = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("cannot open $uri")
-            return output.use { HomeBackup.backUp(start(HomeBackup.BACKUP_COMMAND, mergeErrors = false), it, progress) }
+            return output.use { HomeBackup.backUp(start(HomeBackup.backupCommand(setUpUser().home), mergeErrors = false), it, progress) }
         } catch (e: Exception) {
             // A partial backup would look like a whole one.
             runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
@@ -220,8 +220,10 @@ class LinuxEnvironment(
             val copy = File(context.cacheDir, RESTORE_COPY)
             var during: LinuxGate.Maintenance? = null
             val run = { command: List<String> -> start(command, mergeErrors = false, during) }
+            // Root's home may still have to move into it, links too: not between the last check and the extraction.
+            val home = { (if (during == null) setUpUser() else setUpUserIn()).home }
             HomeBackup.restore(
-                it, copy, installer.rootfsDir, { guestUser().home }, run,
+                it, copy, installer.rootfsDir, home, run,
                 ready = { during = maintain() }, checking = checking, progress = progress,
             )
         }
