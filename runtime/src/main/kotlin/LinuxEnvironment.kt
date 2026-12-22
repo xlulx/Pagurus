@@ -220,7 +220,10 @@ class LinuxEnvironment(
             val copy = File(context.cacheDir, RESTORE_COPY)
             var during: LinuxGate.Maintenance? = null
             val run = { command: List<String> -> start(command, mergeErrors = false, during) }
-            HomeBackup.restore(it, copy, run, ready = { during = maintain() }, checking = checking, progress = progress)
+            HomeBackup.restore(
+                it, copy, installer.rootfsDir, guestUser().home, run,
+                ready = { during = maintain() }, checking = checking, progress = progress,
+            )
         }
     }
 
